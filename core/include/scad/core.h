@@ -1,0 +1,30 @@
+// Stylus CAD - portable C++20 modelling core.
+// Nothing in core/ may include Android or JNI headers: the same code
+// builds for Android (via app/src/main/cpp) and for desktop tests.
+#pragma once
+
+#include <string>
+
+namespace scad {
+
+struct CheckResult {
+    bool ok = false;
+    std::string message;
+};
+
+// Version string of the linked Open CASCADE build, e.g. "7.9.3".
+std::string occtVersion();
+
+// Builds a 30 x 20 x 10 mm block, cuts a 10 mm hole through it and
+// checks the volume (expected 6000 - 250*pi = 5214.60 mm^3).
+CheckResult checkSolidModelling();
+
+// Meshes the same part the way the viewport will (0.1 mm chord tolerance)
+// and reports the triangle count.
+CheckResult checkMeshing();
+
+// Solves a tiny sketch with PlaneGCS: point A fixed at the origin,
+// point B horizontal from A at 50 mm. Expects B = (50, 0).
+CheckResult checkSketchSolver();
+
+}  // namespace scad

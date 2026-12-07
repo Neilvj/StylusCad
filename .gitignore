@@ -1,0 +1,10 @@
+.gradle/
+.idea/
+.kotlin/
+build/
+app/.cxx/
+local.properties
+*.iml
+# Downloaded and built dependencies (recreate with scripts/)
+third_party/*
+!third_party/README.md

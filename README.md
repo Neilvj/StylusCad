@@ -1,0 +1,98 @@
+# Stylus CAD – Phase 1
+
+A stylus-first parametric CAD app for Android. This is **Phase 1** of the
+development plan: the build environment and native C++ pipeline. The app
+is a self-test screen that proves every native library loads and works on
+a real tablet.
+
+## What's in the project
+
+```
+core/            Portable C++20 modelling engine (no Android code allowed here)
+  include/scad/  Public header
+  src/           OCCT and PlaneGCS code
+  tests/         Desktop test runner
+solver/          Builds PlaneGCS as its own shared library (LGPL)
+app/             Android app (Kotlin + Jetpack Compose)
+  src/main/cpp/  JNI bridge between Kotlin and core/
+scripts/         Download and build scripts for the dependencies
+third_party/     Filled by the scripts, not committed
+```
+
+## Step 1 – Install the tools
+
+1. Install **Android Studio** (latest stable).
+2. Open **Settings > Languages & Frameworks > Android SDK > SDK Tools**, tick
+   **Show Package Details**, and install:
+   - NDK (Side by side) **28.2.13676358**
+   - CMake **3.22.1** (or newer)
+3. Install **Git**. On Windows, use **Git Bash** to run the scripts below
+   (it comes with Git for Windows).
+4. Set `ANDROID_HOME` to your SDK folder (shown at the top of the SDK
+   settings page). In Git Bash, for example:
+   ```bash
+   export ANDROID_HOME="/c/Users/<you>/AppData/Local/Android/Sdk"
+   ```
+
+## Step 2 – Download and build the dependencies
+
+From the project folder:
+
+```bash
+bash scripts/fetch_deps.sh          # downloads OCCT, PlaneGCS, Eigen, Boost, lib3mf
+bash scripts/build_occt_android.sh  # 20-60 min the first time
+```
+
+The second script ends with a list of the OCCT toolkits it built.
+
+## Step 3 – Run the app
+
+1. Open the project folder in Android Studio and let Gradle sync.
+2. Plug in a tablet or phone with **USB debugging** on.
+3. Press **Run**. The self-test screen should show **PASS** on all four checks:
+
+| Check | Proves |
+| --- | --- |
+| Solid modelling (OCCT) | A 30×20×10 mm block with a 10 mm hole has the right volume (5214.60 mm³) |
+| Meshing (OCCT) | The part turns into triangles for the viewport (7 faces) |
+| Sketch solver (PlaneGCS) | A tiny sketch solves: point B lands 50 mm from A |
+| Renderer (Filament) | The 3D engine starts and reports its backend |
+
+## Step 4 – Check 16 KB page alignment
+
+Google Play requires native libraries that work on 16 KB-page devices.
+
+```bash
+bash scripts/check_16kb.sh app/build/outputs/apk/debug/app-debug.apk
+```
+
+Every line should say **OK**.
+
+## Desktop tests (optional, Linux / macOS / WSL)
+
+```bash
+bash scripts/run_core_tests.sh
+```
+
+Builds OCCT for your computer once, then runs the same checks without a
+device. Every new modelling feature should add a check to
+`core/tests/core_tests.cpp`.
+
+## If something fails
+
+- **OCCT configure stops on a missing toolkit or FreeType:** some data-exchange
+  toolkits depend on others. Add the module it names, or set `USE_FREETYPE=ON`
+  in `scripts/build_occt_android.sh`, and run it again.
+- **PlaneGCS stops on a missing FreeCAD header:** add a small stand-in file
+  with that path under `solver/shim/` (see the two already there). To build
+  without the solver for now, change `-DSCAD_WITH_PLANEGCS=ON` to `OFF` in
+  `app/build.gradle.kts`.
+- **App starts but "Load native core" fails:** the message names the missing
+  `.so` file. Check it exists in `third_party/install/occt-android/lib`.
+
+## Licences
+
+The app is closed-source-compatible: OCCT and PlaneGCS are linked as
+separate shared libraries (`libTK*.so`, `libplanegcs.so`) as the LGPL
+requires. See `third_party/README.md` for every licence. The Open Source
+Licenses screen comes in Phase 8.

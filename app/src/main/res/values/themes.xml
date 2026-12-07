@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.StylusCAD" parent="android:Theme.Material.NoActionBar" />
+</resources>
