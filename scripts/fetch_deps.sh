@@ -13,14 +13,14 @@ clone() {  # clone <dir> <tag> <url>
 # Open CASCADE (LGPL-2.1 + exception): solids, STEP/STL, meshing.
 clone occt "$OCCT_TAG" https://github.com/Open-Cascade-SAS/OCCT.git
 
-# PlaneGCS (LGPL-2.1): only the solver folder and the two headers it needs.
+# PlaneGCS (LGPL-2.1): only the solver folder and one Boost wrapper header.
+# FreeCAD's own config headers pull in Qt, so solver/shim stands in for them.
 if [ ! -d freecad ]; then
   echo "+ freecad/planegcs ($FREECAD_TAG)"
   git clone --depth 1 --branch "$FREECAD_TAG" --filter=blob:none --sparse https://github.com/FreeCAD/FreeCAD.git freecad
   git -C freecad sparse-checkout set --no-cone \
     /src/Mod/Sketcher/App/planegcs/ \
-    /src/Mod/Sketcher/SketcherGlobal.h \
-    /src/FCGlobal.h
+    /src/boost_graph_adjacency_list.hpp
 else
   echo "= freecad already present"
 fi

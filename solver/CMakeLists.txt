@@ -11,12 +11,17 @@ foreach(dir IN ITEMS PLANEGCS_DIR EIGEN_DIR BOOST_DIR)
   endif()
 endforeach()
 
+# PlaneGCS includes "../../SketcherGlobal.h" by relative path, so the
+# stand-in has to sit in FreeCAD's folder layout.
+file(COPY "${CMAKE_CURRENT_LIST_DIR}/shim/Mod/Sketcher/SketcherGlobal.h"
+     DESTINATION "${FREECAD_SRC}/Mod/Sketcher")
+
 file(GLOB PLANEGCS_SOURCES "${PLANEGCS_DIR}/*.cpp")
 
 add_library(planegcs SHARED ${PLANEGCS_SOURCES})
 target_include_directories(planegcs
   PUBLIC  ${PLANEGCS_DIR} ${FREECAD_SRC} ${EIGEN_DIR} ${BOOST_DIR}
-  # Fallback stand-ins for FreeCAD headers, searched last.
+  # Stand-ins for FreeCAD headers (FCConfig.h, Base/Console.h).
   PRIVATE ${CMAKE_CURRENT_LIST_DIR}/shim
 )
 target_compile_definitions(planegcs PRIVATE _USE_MATH_DEFINES)

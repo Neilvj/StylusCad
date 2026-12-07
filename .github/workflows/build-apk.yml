@@ -34,7 +34,7 @@ jobs:
       # until its version or build script changes.
       - name: Restore Open CASCADE build
         id: occt-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: third_party/install/occt-android
           key: occt-android-${{ hashFiles('scripts/common.sh', 'scripts/build_occt_android.sh') }}
@@ -45,6 +45,14 @@ jobs:
       - name: Build Open CASCADE for Android
         if: steps.occt-cache.outputs.cache-hit != 'true'
         run: bash scripts/build_occt_android.sh
+
+      # Saved straight away, so a later failing step doesn't throw it away.
+      - name: Save Open CASCADE build
+        if: steps.occt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: third_party/install/occt-android
+          key: ${{ steps.occt-cache.outputs.cache-primary-key }}
 
       - uses: gradle/actions/setup-gradle@v4
 
