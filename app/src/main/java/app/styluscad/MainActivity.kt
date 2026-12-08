@@ -1466,14 +1466,14 @@ private fun CadScreen(loadError: String?) {
             sketcher.message?.let {
                 Surface(
                     color = p.panel, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, Color(0xFFFF9F43)),
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 124.dp),
                 ) {
                     Text(it, color = p.text, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
                 }
             }
 
             if (sketcher.active) {
-                SketchToolOptions(sketcher, sketchColors, Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 16.dp).widthIn(max = 520.dp))
+                SketchToolOptions(sketcher, sketchColors, Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 72.dp).widthIn(max = 520.dp))
             }
 
             if (features.isNotEmpty()) TimelineBar(
@@ -1495,7 +1495,7 @@ private fun CadScreen(loadError: String?) {
                     onKey = { key -> changeTool(t.withKey(key, ::padInput)) },
                     onCancel = { closeTool() },
                     onOk = { commitTool() },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 16.dp),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 72.dp),
                 )
             }
 
@@ -1521,7 +1521,7 @@ private fun CadScreen(loadError: String?) {
                     },
                     onCancel = { cancelJoint() },
                     onOk = { commitJoint() },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 16.dp),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 72.dp),
                 )
             }
 
@@ -1539,7 +1539,7 @@ private fun CadScreen(loadError: String?) {
                     },
                     onCancel = { cancelMove() },
                     onOk = { commitMove() },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 16.dp),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 72.dp),
                 )
             }
 
@@ -1559,7 +1559,7 @@ private fun CadScreen(loadError: String?) {
                     },
                     onCancel = { cancelExtrude() },
                     onOk = { commitExtrude() },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 16.dp),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 72.dp),
                 )
             }
 
