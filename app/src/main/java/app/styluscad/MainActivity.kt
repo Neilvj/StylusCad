@@ -89,6 +89,7 @@ import app.styluscad.feature.PlaneFeature
 import app.styluscad.feature.PressPullFeature
 import app.styluscad.feature.Ref
 import app.styluscad.feature.SplitFeature
+import app.styluscad.feature.SectionValueBox
 import app.styluscad.feature.ParametersDialog
 import app.styluscad.feature.SettingsDialog
 import app.styluscad.model.Design
@@ -1694,7 +1695,7 @@ private fun CadScreen(loadError: String?) {
                     app.styluscad.feature.SectionOptions(section.axis, section.flip, sketchColors,
                         onAxis = { applySection(section.copy(axis = it)) }, onFlip = { applySection(section.copy(flip = it)) })
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        app.styluscad.feature.SectionValueBox(section.offsetText, sketchColors)
+                        SectionValueBox(section.offsetText, sketchColors)
                     }
                     app.styluscad.sketch.Keypad(true, sketchColors,
                         onKey = { key -> applySection(section.copy(offsetText = padInput(section.offsetText, section.fresh, key), fresh = false)) },
