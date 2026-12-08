@@ -192,7 +192,14 @@ class ModelViewer(private val surfaceView: SurfaceView) {
      * Shows a model from the C++ core: 7 floats per vertex (position in mm,
      * orientation quaternion), triangle indices, min/max bounds and edges.
      */
-    fun setModel(model: NativeCore.ModelData) {
+    fun setModel(model: NativeCore.ModelData, fit: Boolean = true) {
+        if (model.indices.isEmpty()) {
+            // Nothing to show (empty design).
+            clearMesh()
+            bounds = null
+            buildGrid(100f, 10f)
+            return
+        }
         val vertices = model.vertices
         val indices = model.indices
         val meshBounds = model.bounds
@@ -237,7 +244,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         bounds = meshBounds
         setEdges(model.edges)
         resizeGrid(meshBounds)
-        orbit.fit(meshBounds, aspect())
+        if (fit) orbit.fit(meshBounds, aspect())
     }
 
     private fun setEdges(segments: FloatArray) {

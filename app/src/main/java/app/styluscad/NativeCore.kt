@@ -20,8 +20,27 @@ object NativeCore {
 
     // ---- The model on screen (call from a worker thread) ----
 
-    /** Makes the built-in test bracket the current model. */
+    /** Makes the built-in test bracket the design (a solid). */
     external fun loadTestPart()
+
+    /** Empty design. */
+    external fun newDesign()
+
+    /** Shows the last committed design again (after a preview). */
+    external fun showCommittedDesign()
+
+    /** Steps the design back one change. False when there's nothing to undo. */
+    external fun undoDesign(): Boolean
+
+    /**
+     * Extrudes sketch profiles (layout in core.h). operation: 0 new body,
+     * 1 join, 2 cut. commit = false shows a preview only.
+     * Returns "" on success, otherwise a message for the user.
+     */
+    external fun extrude(
+        plane: Int, profile: DoubleArray, distance: Double,
+        symmetric: Boolean, flip: Boolean, operation: Int, commit: Boolean,
+    ): String
 
     /** Opens a .step/.stp/.stl file. Returns "" or an error message. */
     external fun loadModelFile(path: String): String

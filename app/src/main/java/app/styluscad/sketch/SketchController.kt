@@ -54,8 +54,9 @@ class SketchController {
     var version by mutableIntStateOf(0)
         private set
 
-    /** Finished sketches, shown greyed out. */
+    /** Finished sketches, shown greyed out unless hidden (used by a feature). */
     val finished = mutableStateListOf<Sketch>()
+    val hidden = mutableStateListOf<Sketch>()
 
     /** Boxes for the shape just drawn, until a value is typed or the next shape. */
     val pending = mutableStateListOf<DimTarget>()
@@ -89,7 +90,7 @@ class SketchController {
 
     fun clearAll() {
         sketch = null; draft = null; editing = null
-        pending.clear(); finished.clear(); undoStack.clear(); redoStack.clear()
+        pending.clear(); finished.clear(); hidden.clear(); undoStack.clear(); redoStack.clear()
         changed()
     }
 

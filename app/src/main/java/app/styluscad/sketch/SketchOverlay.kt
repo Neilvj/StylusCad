@@ -75,7 +75,7 @@ fun SketchOverlay(controller: SketchController, cam: CameraState?, colors: Sketc
 
     Box(modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
-            for (s in controller.finished) drawSketch(s, cam, colors.finished, showPoints = false)
+            for (s in controller.finished) if (s !in controller.hidden) drawSketch(s, cam, colors.finished, showPoints = false)
             if (active != null) {
                 val color = if (active.degreesOfFreedom == 0 && active.entities.isNotEmpty()) colors.constrained else colors.line
                 drawSketch(active, cam, color, showPoints = true)
@@ -233,12 +233,7 @@ private fun DimensionBox(controller: SketchController, target: DimTarget, anchor
         var text by remember(target.key) { mutableStateOf(shown) }
         var fresh by remember(target.key) { mutableStateOf(true) } // first key replaces the value
         fun press(key: String) {
-            text = when (key) {
-                "⌫" -> if (fresh) "" else text.dropLast(1)
-                "−" -> if (text.startsWith("-")) text.drop(1) else "-$text"
-                "." -> if ("." in text && !fresh) text else (if (fresh) "0." else "$text.")
-                else -> if (fresh || text == "0") key else text + key
-            }
+            text = padInput(text, fresh, key)
             fresh = false
         }
         fun apply() {
@@ -303,23 +298,46 @@ private fun NumberPad(
             ) {
                 Text("${text.ifEmpty { "0" }} $unit", color = colors.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             }
-            val rows = listOf(
-                listOf("7", "8", "9", "⌫"),
-                listOf("4", "5", "6", if (allowNegative) "−" else ""),
-                listOf("1", "2", "3", "."),
-            )
-            for (row in rows) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (key in row) PadKey(key, colors, enabled = key.isNotEmpty()) { onKey(key) }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PadKey("0", colors) { onKey("0") }
-                PadKey("Cancel", colors, weight = 1.2f) { onCancel() }
-                PadKey("Done", colors, weight = 1.8f, primary = true) { onDone() }
-            }
+            Keypad(allowNegative, colors, onKey, onCancel, onDone)
         }
     }
+}
+
+/** Digits, point, backspace (and minus), with Cancel and Done/OK. */
+@Composable
+fun Keypad(
+    allowNegative: Boolean,
+    colors: SketchColors,
+    onKey: (String) -> Unit,
+    onCancel: () -> Unit,
+    onDone: () -> Unit,
+    doneLabel: String = "Done",
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val rows = listOf(
+            listOf("7", "8", "9", "⌫"),
+            listOf("4", "5", "6", if (allowNegative) "−" else ""),
+            listOf("1", "2", "3", "."),
+        )
+        for (row in rows) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (key in row) PadKey(key, colors, enabled = key.isNotEmpty()) { onKey(key) }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PadKey("0", colors) { onKey("0") }
+            PadKey("Cancel", colors, weight = 1.2f) { onCancel() }
+            PadKey(doneLabel, colors, weight = 1.8f, primary = true) { onDone() }
+        }
+    }
+}
+
+/** What a key does to the typed text. The first key after opening replaces it. */
+fun padInput(text: String, fresh: Boolean, key: String): String = when (key) {
+    "⌫" -> if (fresh) "" else text.dropLast(1)
+    "−" -> if (text.startsWith("-")) text.drop(1) else "-$text"
+    "." -> if ("." in text && !fresh) text else (if (fresh) "0." else "$text.")
+    else -> if (fresh || text == "0") key else text + key
 }
 
 @Composable

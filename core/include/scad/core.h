@@ -58,6 +58,36 @@ Model testPartModel();
 // STL is taken as mm.
 std::string loadModelFile(const std::string& path, Model& out);
 
+// ---- The design: the solid being built ----
+//
+// One design at a time. Each call fills `out` with what to show.
+
+// Empty design.
+void designClear(Model& out);
+
+// The test bracket as the design (a real solid you can extrude onto).
+void designLoadTestPart(Model& out);
+
+// The committed design, as last shown.
+void designCurrent(Model& out);
+
+enum class ExtrudeOperation : int { NewBody = 0, Join = 1, Cut = 2 };
+
+// Extrudes closed sketch profiles. `plane`: 0 = XY, 1 = XZ, 2 = YZ (the
+// sketch's u, v axes as in Kotlin's SketchPlane; positive distance goes
+// towards a viewer facing the plane). Profile layout, all doubles:
+//   [regionCount, then per region: loopCount, then per loop:
+//      0 = polygon: pointCount, u0, v0, u1, v1, ...
+//      1 = circle:  cu, cv, radius ]
+// The first loop of a region is its outline, the rest are holes.
+// With commit = false the design is unchanged (a preview).
+// Returns "" on success, otherwise a message for the user.
+std::string designExtrude(int plane, const std::vector<double>& profile, double distanceMm, bool symmetric,
+                          bool flip, ExtrudeOperation operation, bool commit, Model& out);
+
+// Steps back one committed change. False when there's nothing to undo.
+bool designUndo(Model& out);
+
 // ---- Sketch solving ----
 //
 // The sketch itself lives in Kotlin; this just solves it. Geometry is a flat

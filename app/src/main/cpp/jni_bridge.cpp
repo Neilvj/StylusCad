@@ -54,11 +54,52 @@ Java_app_styluscad_NativeCore_checkSketchSolver(JNIEnv* env, jobject /*thiz*/) {
     return toJava(env, scad::checkSketchSolver());
 }
 
-JNIEXPORT void JNICALL
-Java_app_styluscad_NativeCore_loadTestPart(JNIEnv* /*env*/, jobject /*thiz*/) {
-    scad::Model model = scad::testPartModel();
+static void show(scad::Model&& model) {
     std::lock_guard lock(gModelMutex);
     gModel = std::move(model);
+}
+
+JNIEXPORT void JNICALL
+Java_app_styluscad_NativeCore_loadTestPart(JNIEnv* /*env*/, jobject /*thiz*/) {
+    scad::Model model;
+    scad::designLoadTestPart(model);
+    show(std::move(model));
+}
+
+JNIEXPORT void JNICALL
+Java_app_styluscad_NativeCore_newDesign(JNIEnv* /*env*/, jobject /*thiz*/) {
+    scad::Model model;
+    scad::designClear(model);
+    show(std::move(model));
+}
+
+JNIEXPORT void JNICALL
+Java_app_styluscad_NativeCore_showCommittedDesign(JNIEnv* /*env*/, jobject /*thiz*/) {
+    scad::Model model;
+    scad::designCurrent(model);
+    show(std::move(model));
+}
+
+JNIEXPORT jboolean JNICALL
+Java_app_styluscad_NativeCore_undoDesign(JNIEnv* /*env*/, jobject /*thiz*/) {
+    scad::Model model;
+    if (!scad::designUndo(model)) return JNI_FALSE;
+    show(std::move(model));
+    return JNI_TRUE;
+}
+
+// Returns "" on success (the result is then the model on screen), or an error.
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_extrude(JNIEnv* env, jobject /*thiz*/, jint plane, jdoubleArray jprofile,
+                                      jdouble distance, jboolean symmetric, jboolean flip, jint operation,
+                                      jboolean commit) {
+    std::vector<double> profile(std::size_t(env->GetArrayLength(jprofile)));
+    env->GetDoubleArrayRegion(jprofile, 0, jsize(profile.size()), profile.data());
+    scad::Model model;
+    const std::string error = scad::designExtrude(plane, profile, distance, symmetric, flip,
+                                                  scad::ExtrudeOperation(operation), commit, model);
+    if (error.empty()) show(std::move(model));
+    return toJava(env, error);
 }
 
 // Returns "" on success, otherwise an error message for the user.

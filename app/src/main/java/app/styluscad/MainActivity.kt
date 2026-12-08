@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,7 +58,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.styluscad.feature.ExtrudePanel
+import app.styluscad.feature.ExtrudeSettings
+import app.styluscad.sketch.Sketch
 import app.styluscad.sketch.SketchColors
+import app.styluscad.sketch.padInput
+import app.styluscad.sketch.profileData
 import app.styluscad.sketch.SketchController
 import app.styluscad.sketch.SketchOverlay
 import app.styluscad.sketch.SketchPlane
@@ -69,6 +75,7 @@ import app.styluscad.viewport.ModelViewer
 import app.styluscad.viewport.ViewCube
 import com.google.android.filament.Filament
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -131,6 +138,25 @@ private fun CadScreen(loadError: String?) {
     val sketcher = remember { SketchController() }
     var planeMenuOpen by remember { mutableStateOf(false) }
     var sketchCount by remember { mutableStateOf(0) }
+    var extrudeCount by remember { mutableStateOf(0) }
+
+    // Extrude panel state: the sketch being extruded, options, preview error.
+    var extrudeSketch by remember { mutableStateOf<Sketch?>(null) }
+    var extrudeSettings by remember { mutableStateOf(ExtrudeSettings()) }
+    var extrudeError by remember { mutableStateOf<String?>(null) }
+    var previewJob by remember { mutableStateOf<Job?>(null) }
+
+    // Design undo: what the screen looked like before each design change,
+    // one entry per change the C++ core can step back.
+    data class DesignSnapshot(
+        val name: String, val timeline: List<String>, val finished: List<Sketch>,
+        val hidden: List<Sketch>, val sketches: Int, val extrudes: Int,
+    )
+    val designHistory = remember { mutableStateListOf<DesignSnapshot>() }
+    fun rememberDesign() {
+        designHistory += DesignSnapshot(modelName, timelineSteps, sketcher.finished.toList(),
+            sketcher.hidden.toList(), sketchCount, extrudeCount)
+    }
     @Suppress("UNUSED_VARIABLE") val sketchVersion = sketcher.version
     val p = if (dark) Dark else Light
     val cubeColors = if (dark) {
@@ -162,6 +188,7 @@ private fun CadScreen(loadError: String?) {
             busy = null
             val model = result.second
             if (model != null) {
+                rememberDesign()
                 viewer?.setModel(model)
                 modelName = name
                 timelineSteps = listOf("Imported")
@@ -195,6 +222,73 @@ private fun CadScreen(loadError: String?) {
         if (sketcher.finish() != null) {
             sketchCount += 1
             timelineSteps = timelineSteps + "Sketch $sketchCount"
+        }
+    }
+
+    fun previewExtrude(settings: ExtrudeSettings) {
+        val sketch = extrudeSketch ?: return
+        previewJob?.cancel()
+        previewJob = scope.launch {
+            delay(150) // wait for typing to pause
+            val distance = settings.distanceText.toDoubleOrNull() ?: 0.0
+            val (profile, _) = sketch.profileData()
+            val result = withContext(Dispatchers.Default) {
+                val error = NativeCore.extrude(sketch.plane.ordinal, profile, distance, settings.symmetric,
+                    settings.flip, settings.operation.code, false)
+                error to (if (error.isEmpty()) NativeCore.currentModel() else null)
+            }
+            extrudeError = result.first.ifEmpty { null }
+            result.second?.let { viewer?.setModel(it, fit = false) }
+        }
+    }
+
+    fun startExtrude() {
+        val sketch = sketcher.finished.lastOrNull { it !in sketcher.hidden } ?: return
+        if (sketch.profileData().second == 0) {
+            sketcher.message = "This sketch has no closed shapes to extrude. Close the outline, or draw a rectangle or circle."
+            return
+        }
+        rightOpen = false
+        extrudeSketch = sketch
+        extrudeSettings = ExtrudeSettings()
+        extrudeError = null
+        previewExtrude(extrudeSettings)
+    }
+
+    fun cancelExtrude() {
+        previewJob?.cancel()
+        extrudeSketch = null
+        scope.launch {
+            val model = withContext(Dispatchers.Default) {
+                NativeCore.showCommittedDesign()
+                NativeCore.currentModel()
+            }
+            viewer?.setModel(model, fit = false)
+        }
+    }
+
+    fun commitExtrude() {
+        val sketch = extrudeSketch ?: return
+        val settings = extrudeSettings
+        val distance = settings.distanceText.toDoubleOrNull()
+        if (distance == null || distance <= 0) { extrudeError = "Type a distance above zero."; return }
+        previewJob?.cancel()
+        scope.launch {
+            val (profile, _) = sketch.profileData()
+            val result = withContext(Dispatchers.Default) {
+                val error = NativeCore.extrude(sketch.plane.ordinal, profile, distance, settings.symmetric,
+                    settings.flip, settings.operation.code, true)
+                error to (if (error.isEmpty()) NativeCore.currentModel() else null)
+            }
+            val model = result.second
+            if (model == null) { extrudeError = result.first; return@launch }
+            rememberDesign()
+            viewer?.setModel(model, fit = false)
+            extrudeCount += 1
+            timelineSteps = timelineSteps + "Extrude $extrudeCount"
+            sketcher.hidden += sketch
+            if (modelName == "Untitled") modelName = "Design"
+            extrudeSketch = null
         }
     }
 
@@ -241,6 +335,7 @@ private fun CadScreen(loadError: String?) {
                             NativeCore.loadTestPart()
                             NativeCore.currentModel()
                         }
+                        rememberDesign()
                         viewer?.setModel(model)
                         modelName = "Test bracket"
                         timelineSteps = listOf("Box", "Cylinder", "Cut")
@@ -249,16 +344,37 @@ private fun CadScreen(loadError: String?) {
                 onEngineCheck = { menuOpen = false; showChecks = true },
                 onNewDesign = {
                     menuOpen = false
-                    sketcher.clearAll()
-                    viewer?.clearModel()
-                    modelName = "Untitled"
-                    timelineSteps = emptyList()
-                    sketchCount = 0
+                    scope.launch {
+                        withContext(Dispatchers.Default) { NativeCore.newDesign() }
+                        rememberDesign()
+                        sketcher.clearAll()
+                        viewer?.clearModel()
+                        modelName = "Untitled"
+                        timelineSteps = emptyList()
+                        sketchCount = 0
+                        extrudeCount = 0
+                    }
                 },
                 sketching = sketcher.active,
-                canUndo = sketcher.active && sketcher.canUndo,
+                canUndo = if (sketcher.active) sketcher.canUndo else designHistory.isNotEmpty() && extrudeSketch == null,
                 canRedo = sketcher.active && sketcher.canRedo,
-                onUndo = { sketcher.undo() },
+                onUndo = {
+                    if (sketcher.active) sketcher.undo()
+                    else scope.launch {
+                        val model = withContext(Dispatchers.Default) {
+                            if (NativeCore.undoDesign()) NativeCore.currentModel() else null
+                        } ?: return@launch
+                        viewer?.setModel(model, fit = false)
+                        designHistory.removeLastOrNull()?.let { snap ->
+                            modelName = snap.name
+                            timelineSteps = snap.timeline
+                            sketcher.finished.clear(); sketcher.finished.addAll(snap.finished)
+                            sketcher.hidden.clear(); sketcher.hidden.addAll(snap.hidden)
+                            sketchCount = snap.sketches
+                            extrudeCount = snap.extrudes
+                        }
+                    }
+                },
                 onRedo = { sketcher.redo() },
                 planeMenuOpen = planeMenuOpen,
                 onSketch = { planeMenuOpen = true },
@@ -298,7 +414,14 @@ private fun CadScreen(loadError: String?) {
             Box(Modifier.align(Alignment.CenterEnd)) {
                 if (!rightOpen) EdgeHandle(p, "‹", "Open solid features", leftEdge = false) { rightOpen = true }
                 AnimatedVisibility(rightOpen, enter = slideInHorizontally { it }, exit = slideOutHorizontally { it }) {
-                    ToolDrawer(p, "SOLID", SolidTools, emptySet(), null, "Coming in Phases 5–6", {}) { rightOpen = false }
+                    val canExtrude = !sketcher.active && sketcher.finished.any { it !in sketcher.hidden }
+                    ToolDrawer(
+                        p, "SOLID", SolidTools,
+                        enabled = if (canExtrude) setOf("Extrude") else emptySet(),
+                        selected = if (extrudeSketch != null) "Extrude" else null,
+                        note = if (canExtrude) "More features coming" else "Finish a sketch first",
+                        onSelect = { if (it == "Extrude") startExtrude() },
+                    ) { rightOpen = false }
                 }
             }
 
@@ -337,6 +460,28 @@ private fun CadScreen(loadError: String?) {
                 color = p.muted, fontSize = 12.sp,
                 modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
             )
+
+            extrudeSketch?.let { sk ->
+                val number = sketcher.finished.indexOf(sk) + 1
+                ExtrudePanel(
+                    title = "Extrude · Sketch $number (${sk.plane.name})",
+                    settings = extrudeSettings,
+                    error = extrudeError,
+                    colors = sketchColors,
+                    onChange = { extrudeSettings = it; previewExtrude(it) },
+                    onKey = { key ->
+                        val next = extrudeSettings.copy(
+                            distanceText = padInput(extrudeSettings.distanceText, extrudeSettings.fresh, key),
+                            fresh = false,
+                        )
+                        extrudeSettings = next
+                        previewExtrude(next)
+                    },
+                    onCancel = { cancelExtrude() },
+                    onOk = { commitExtrude() },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 16.dp),
+                )
+            }
 
             busy?.let {
                 Surface(color = p.panel, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, p.border),

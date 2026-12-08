@@ -12,6 +12,7 @@
 #include <gp_Vec.hxx>
 
 #include "scad/core.h"
+#include "design_state.h"
 #include "tessellate.h"
 
 namespace scad {
@@ -39,6 +40,7 @@ std::string loadStep(const std::string& path, Model& out) {
     if (out.mesh.indices.empty()) {
         return "The STEP file has no surfaces that can be shown.";
     }
+    detail::designSetShape(shape, out);  // a real solid: extrude and cut work on it
     return {};
 }
 
@@ -79,6 +81,7 @@ std::string loadStl(const std::string& path, Model& out) {
         mesh.indices.insert(mesh.indices.end(), {base, base + 1, base + 2});
     }
     if (mesh.indices.empty()) return "The STL file has no usable triangles.";
+    detail::designSetMesh(out);  // shown, but no solid operations
     return {};
 }
 
