@@ -258,7 +258,7 @@ private fun DimensionBox(controller: SketchController, target: DimTarget, anchor
             },
             text = text,
             unit = if (target.kind == DimKind.Angle) "°" else "mm",
-            allowNegative = target.kind == DimKind.Angle,
+            allowNegative = true,
             colors = colors,
             onKey = ::press,
             onDone = ::apply,
@@ -311,10 +311,10 @@ private fun NumberPad(
     }
 }
 
-/** Digits, point, backspace (and minus), with Cancel and Done/OK. */
+/** Digits, point, backspace and minus, with Cancel and Done/OK. */
 @Composable
 fun Keypad(
-    allowNegative: Boolean,
+    @Suppress("UNUSED_PARAMETER") allowNegative: Boolean = true,
     colors: SketchColors,
     onKey: (String) -> Unit,
     onCancel: () -> Unit,
@@ -324,7 +324,7 @@ fun Keypad(
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val rows = listOf(
             listOf("7", "8", "9", "⌫"),
-            listOf("4", "5", "6", if (allowNegative) "−" else ""),
+            listOf("4", "5", "6", "−"),
             listOf("1", "2", "3", "."),
         )
         for (row in rows) {

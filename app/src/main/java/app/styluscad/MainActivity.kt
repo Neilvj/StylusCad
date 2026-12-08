@@ -353,11 +353,11 @@ private fun CadScreen(loadError: String?) {
         previewJob?.cancel()
         previewJob = scope.launch {
             delay(150) // wait for typing to pause
-            val distance = settings.distance ?: 0.0
+            val distance = settings.absoluteDistance
             val (profile, _) = sketch.profileData()
             val result = withContext(Dispatchers.Default) {
                 val error = NativeCore.extrude(sketch.plane.ordinal, profile, distance, settings.offset, settings.symmetric,
-                    settings.flip, settings.operation.code, false)
+                    settings.effectiveFlip, settings.operation.code, false)
                 val tool = if (error.isEmpty() && settings.operation == ExtrudeOp.Cut) {
                     NativeCore.cutToolVertices() to NativeCore.cutToolIndices()
                 } else null
@@ -405,8 +405,8 @@ private fun CadScreen(loadError: String?) {
     fun commitExtrude() {
         val sketch = extrudeSketch ?: return
         val settings = extrudeSettings
-        val distance = settings.distance
-        if (distance == null || distance <= 0) { extrudeError = "Type a distance above zero."; return }
+        if (settings.distance == null || settings.absoluteDistance == 0.0) { extrudeError = "Type a distance other than zero."; return }
+        val distance = settings.absoluteDistance
         if (settings.offsetText.isNotEmpty() && settings.offsetText != "-" && settings.offsetText.toDoubleOrNull() == null) {
             extrudeError = "The start offset isn't a number."; return
         }
@@ -415,7 +415,7 @@ private fun CadScreen(loadError: String?) {
             val (profile, _) = sketch.profileData()
             val result = withContext(Dispatchers.Default) {
                 val error = NativeCore.extrude(sketch.plane.ordinal, profile, distance, settings.offset, settings.symmetric,
-                    settings.flip, settings.operation.code, true)
+                    settings.effectiveFlip, settings.operation.code, true)
                 error to (if (error.isEmpty()) NativeCore.currentModel() else null)
             }
             val model = result.second

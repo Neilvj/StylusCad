@@ -252,7 +252,8 @@ class SketchController {
     fun setDimension(t: DimTarget, value: Double): Boolean {
         val s = sketch ?: return false
         if (t.kind != DimKind.Angle && value <= 0) {
-            message = "Use a value above zero."
+            message = if (t.kind == DimKind.Diameter) "A diameter has to be above zero."
+            else "A length has to be above zero. To go the other way, type a negative angle instead."
             return false
         }
         val before = s.copy()

@@ -57,6 +57,10 @@ data class ExtrudeSettings(
     val fresh: Boolean = true, // first key replaces the value of the selected field
 ) {
     val distance get() = distanceText.toDoubleOrNull()
+
+    /** A negative distance extrudes the other way, as if Flipped were toggled. */
+    val effectiveFlip get() = flip xor ((distance ?: 0.0) < 0)
+    val absoluteDistance get() = kotlin.math.abs(distance ?: 0.0)
     val offset get() = offsetText.toDoubleOrNull() ?: 0.0
 
     /** Applies a keypad key to whichever field is selected. */
@@ -128,7 +132,7 @@ fun ExtrudePanel(
         }
         if (error != null) Text(error, color = Color(0xFFFF9F43), fontSize = 13.sp)
         Keypad(
-            allowNegative = settings.field == ExtrudeField.Offset,
+            allowNegative = true,
             colors = colors, onKey = onKey, onCancel = onCancel, onDone = onOk, doneLabel = "OK",
         )
     }
