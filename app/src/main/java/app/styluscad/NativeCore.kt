@@ -18,11 +18,26 @@ object NativeCore {
     external fun checkMeshing(): String
     external fun checkSketchSolver(): String
 
+    // ---- The model on screen (call from a worker thread) ----
+
+    /** Makes the built-in test bracket the current model. */
+    external fun loadTestPart()
+
+    /** Opens a .step/.stp/.stl file. Returns "" or an error message. */
+    external fun loadModelFile(path: String): String
+
     /** 7 floats per vertex: x, y, z (mm), then orientation quaternion. */
-    external fun testPartVertices(): FloatArray
-    external fun testPartIndices(): IntArray
+    external fun modelVertices(): FloatArray
+    external fun modelIndices(): IntArray
     /** min x, y, z, max x, y, z in mm. */
-    external fun testPartBounds(): FloatArray
+    external fun modelBounds(): FloatArray
+    /** Edge segments, 6 floats each. Empty for STL. */
+    external fun modelEdges(): FloatArray
+
+    /** Everything the viewer needs, read in one go. */
+    class ModelData(val vertices: FloatArray, val indices: IntArray, val bounds: FloatArray, val edges: FloatArray)
+
+    fun currentModel() = ModelData(modelVertices(), modelIndices(), modelBounds(), modelEdges())
 
     /** Runs every core check. Call from a background thread. */
     fun runChecks(): List<Check> = listOf(

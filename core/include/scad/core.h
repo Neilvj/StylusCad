@@ -40,7 +40,22 @@ struct Mesh {
     float max[3] = {0, 0, 0};
 };
 
+// A model ready to show: surfaces plus the B-Rep edges as line segments
+// (x0, y0, z0, x1, y1, z1 per segment, mm). STL files have no edges.
+struct Model {
+    Mesh mesh;
+    std::vector<float> edges;
+};
+
 // Meshes the test part (block with hole) for the viewport.
 Mesh tessellateTestPart(double chordToleranceMm = 0.05);
+
+// The test part as a full model, with edges.
+Model testPartModel();
+
+// Opens a .step/.stp or .stl file. Returns an empty string on success,
+// otherwise a short error for the user. Units: STEP is converted to mm,
+// STL is taken as mm.
+std::string loadModelFile(const std::string& path, Model& out);
 
 }  // namespace scad

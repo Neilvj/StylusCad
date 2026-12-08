@@ -3,7 +3,15 @@
 #include <algorithm>
 #include <cmath>
 
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
+#include <Bnd_Box.hxx>
+#include <GCPnts_TangentialDeflection.hxx>
+#include <Standard_Failure.hxx>
+#include <TopExp.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopoDS_Edge.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Tool.hxx>
 #include <Poly_Triangulation.hxx>
@@ -14,10 +22,11 @@
 #include <gp_Pnt.hxx>
 #include <gp_Trsf.hxx>
 
+#include "tessellate.h"
 #include "test_part.h"
 
 namespace scad {
-namespace {
+namespace detail {
 
 // Unit quaternion whose rotation takes +Z to the normal n.
 // Same convention and bias as Filament's SurfaceOrientation.
@@ -71,16 +80,26 @@ void normalToQuaternion(const gp_Dir& n, float out[4]) {
     out[0] = float(x); out[1] = float(y); out[2] = float(z); out[3] = float(w);
 }
 
-}  // namespace
+}  // namespace detail
 
-Mesh tessellateTestPart(double chordToleranceMm) {
-    const TopoDS_Shape part = detail::makeTestPart();
-    BRepMesh_IncrementalMesh(part, chordToleranceMm, Standard_False, 0.3, Standard_True);
+namespace detail {
 
-    Mesh mesh;
+double defaultChordTolerance(const TopoDS_Shape& shape) {
+    Bnd_Box box;
+    BRepBndLib::Add(shape, box);
+    if (box.IsVoid()) return 0.05;
+    // About 1/1500 of the model's size: smooth curves, modest triangle count.
+    return std::max(0.01, std::sqrt(box.SquareExtent()) / 1500.0);
+}
+
+void tessellateShape(const TopoDS_Shape& shape, double chordToleranceMm, Model& model) {
+    BRepMesh_IncrementalMesh(shape, chordToleranceMm, Standard_False, 0.3, Standard_True);
+
+    Mesh& mesh = model.mesh;
+    mesh = Mesh{};
     for (int i = 0; i < 3; ++i) { mesh.min[i] = 1e30f; mesh.max[i] = -1e30f; }
 
-    for (TopExp_Explorer it(part, TopAbs_FACE); it.More(); it.Next()) {
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
         const TopoDS_Face face = TopoDS::Face(it.Current());
         TopLoc_Location loc;
         Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(face, loc);
@@ -118,7 +137,41 @@ Mesh tessellateTestPart(double chordToleranceMm) {
                                 {base + std::uint32_t(a - 1), base + std::uint32_t(b - 1), base + std::uint32_t(c - 1)});
         }
     }
-    return mesh;
+
+    // Edges: each B-Rep edge sampled along its true curve.
+    model.edges.clear();
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+    for (int i = 1; i <= edges.Extent(); ++i) {
+        const TopoDS_Edge edge = TopoDS::Edge(edges(i));
+        if (BRep_Tool::Degenerated(edge)) continue;
+        try {
+            BRepAdaptor_Curve curve(edge);
+            GCPnts_TangentialDeflection points(curve, 0.2, chordToleranceMm);
+            for (int k = 1; k < points.NbPoints(); ++k) {
+                const gp_Pnt a = points.Value(k);
+                const gp_Pnt b = points.Value(k + 1);
+                model.edges.insert(model.edges.end(), {float(a.X()), float(a.Y()), float(a.Z()),
+                                                       float(b.X()), float(b.Y()), float(b.Z())});
+            }
+        } catch (const Standard_Failure&) {
+            // An edge without usable geometry is skipped, not fatal.
+        }
+    }
+}
+
+}  // namespace detail
+
+Model testPartModel() {
+    Model model;
+    detail::tessellateShape(detail::makeTestPart(), 0.05, model);
+    return model;
+}
+
+Mesh tessellateTestPart(double chordToleranceMm) {
+    Model model;
+    detail::tessellateShape(detail::makeTestPart(), chordToleranceMm, model);
+    return model.mesh;
 }
 
 }  // namespace scad

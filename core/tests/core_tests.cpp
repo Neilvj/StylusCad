@@ -28,5 +28,10 @@ int main() {
     std::printf("[%s] Viewport mesh: %zu vertices, %zu triangles\n", meshOk ? "PASS" : "FAIL",
                 mesh.vertices.size() / scad::Mesh::kFloatsPerVertex, mesh.indices.size() / 3);
     if (!meshOk) ++failures;
+
+    const scad::Model model = scad::testPartModel();
+    const bool edgesOk = model.edges.size() >= 6 * 12;  // at least 12 box edges
+    std::printf("[%s] Edges: %zu segments\n", edgesOk ? "PASS" : "FAIL", model.edges.size() / 6);
+    if (!edgesOk) ++failures;
     return failures == 0 ? 0 : 1;
 }

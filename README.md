@@ -4,8 +4,10 @@ A stylus-first parametric CAD app for Android.
 
 **Current build:** Phase 1 (native pipeline) plus a first look at Phases 2–3:
 the app opens on the dark/light CAD interface with a test bracket in 3D.
-Orbit with one finger, pan and zoom with two, double-tap to fit. The menu
-button (≡) runs the engine check. Tool drawers and timeline are visual only.
+Orbit with one finger (no end stops), pan and zoom with two, double-tap to
+fit. View cube with arrows and home, ground grid with X/Y/Z axes. The menu
+(≡) opens STEP/STL files, switches back to the test bracket and runs the
+engine check. Tool drawers and timeline are visual only.
 
 Filament materials live in `app/src/main/materials/` and are compiled to
 `app/src/main/assets/materials/` with `scripts/compile_materials.sh`.

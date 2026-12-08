@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /** Colours the cube needs from the current theme. */
 data class CubeColors(val face: Color, val faceLit: Color, val edge: Color, val text: Color, val accent: Color)
@@ -45,11 +44,9 @@ private class Projector(yawDeg: Double, pitchDeg: Double) {
     init {
         val y = yawDeg * PI / 180; val p = pitchDeg * PI / 180
         ex = cos(p) * cos(y); ey = cos(p) * sin(y); ez = sin(p)
-        // forward f = -e; right = f x Z; up = right x f
-        val fx = -ex; val fy = -ey; val fz = -ez
-        val l = sqrt(fy * fy + fx * fx).coerceAtLeast(1e-9)
-        rx = fy / l; ry = -fx / l
-        ux = ry * fz; uy = -rx * fz; uz = rx * fy - ry * fx
+        // Same camera frame as OrbitCamera: right never tilts, up follows pitch.
+        rx = -sin(y); ry = cos(y)
+        ux = -sin(p) * cos(y); uy = -sin(p) * sin(y); uz = cos(p)
     }
 
     fun x(px: Double, py: Double, @Suppress("UNUSED_PARAMETER") pz: Double) = px * rx + py * ry

@@ -5,6 +5,7 @@ import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceView
+import app.styluscad.NativeCore
 import com.google.android.filament.Box
 import com.google.android.filament.Camera
 import com.google.android.filament.Colors
@@ -54,6 +55,10 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     private val lineMaterial: Material
     private val gridInstance: MaterialInstance
     private val axesInstance: MaterialInstance
+    private val edgesInstance: MaterialInstance
+    private var edgesEntity = 0
+    private var edgeVertices: VertexBuffer? = null
+    private var edgeIndices: IndexBuffer? = null
     private val grid = EntityManager.get().create()
     private var gridVertices: VertexBuffer? = null
     private var gridIndices: IndexBuffer? = null
@@ -86,11 +91,14 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         material = loadMaterial("materials/model.filamat")
         materialInstance = material.createInstance()
         materialInstance.setParameter("roughness", 0.55f)
+        // Push faces back a touch so edge lines drawn on them stay visible.
+        materialInstance.setPolygonOffset(1f, 1f)
         lineMaterial = loadMaterial("materials/lines.filamat")
         gridInstance = lineMaterial.createInstance()
         axesInstance = lineMaterial.createInstance()
         axesInstance.setParameter("tint", 1f, 1f, 1f, 1f)
-        buildGrid()
+        edgesInstance = lineMaterial.createInstance()
+        buildGrid(100f, 10f)
 
         // Soft light from all round plus a sun from above-front, Z up.
         indirectLight = IndirectLight.Builder()
@@ -145,17 +153,22 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         if (dark) {
             materialInstance.setParameter("baseColor", Colors.RgbType.SRGB, 0.62f, 0.68f, 0.75f)
             gridInstance.setParameter("tint", 0.55f, 0.62f, 0.70f, 1f)
+            edgesInstance.setParameter("tint", 0.08f, 0.10f, 0.12f, 1f)
         } else {
             materialInstance.setParameter("baseColor", Colors.RgbType.SRGB, 0.55f, 0.60f, 0.66f)
             gridInstance.setParameter("tint", 0.30f, 0.35f, 0.40f, 1f)
+            edgesInstance.setParameter("tint", 0.12f, 0.14f, 0.17f, 1f)
         }
     }
 
     /**
-     * Shows a mesh from the C++ core: 7 floats per vertex (position in mm,
-     * orientation quaternion), triangle indices, and min/max bounds.
+     * Shows a model from the C++ core: 7 floats per vertex (position in mm,
+     * orientation quaternion), triangle indices, min/max bounds and edges.
      */
-    fun setMesh(vertices: FloatArray, indices: IntArray, meshBounds: FloatArray) {
+    fun setModel(model: NativeCore.ModelData) {
+        val vertices = model.vertices
+        val indices = model.indices
+        val meshBounds = model.bounds
         clearMesh()
         val vertexCount = vertices.size / 7
         val vb = VertexBuffer.Builder()
@@ -195,7 +208,58 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         vertexBuffer = vb
         indexBuffer = ib
         bounds = meshBounds
+        setEdges(model.edges)
+        resizeGrid(meshBounds)
         orbit.fit(meshBounds, aspect())
+    }
+
+    private fun setEdges(segments: FloatArray) {
+        val vertexCount = segments.size / 3
+        if (vertexCount < 2) return
+        val vb = VertexBuffer.Builder()
+            .bufferCount(2)
+            .vertexCount(vertexCount)
+            .attribute(VertexBuffer.VertexAttribute.POSITION, 0, VertexBuffer.AttributeType.FLOAT3, 0, 12)
+            .attribute(VertexBuffer.VertexAttribute.COLOR, 1, VertexBuffer.AttributeType.FLOAT4, 0, 16)
+            .build(engine)
+        vb.setBufferAt(engine, 0, floatBuffer(segments))
+        vb.setBufferAt(engine, 1, floatBuffer(FloatArray(vertexCount * 4) { 1f }))
+        val ib = IndexBuffer.Builder()
+            .indexCount(vertexCount)
+            .bufferType(IndexBuffer.Builder.IndexType.UINT)
+            .build(engine)
+        ib.setBuffer(engine, intBuffer(IntArray(vertexCount) { it }))
+
+        val b = bounds ?: return
+        edgesEntity = EntityManager.get().create()
+        RenderableManager.Builder(1)
+            .boundingBox(
+                Box(
+                    (b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2,
+                    (b[3] - b[0]) / 2 + 1, (b[4] - b[1]) / 2 + 1, (b[5] - b[2]) / 2 + 1,
+                )
+            )
+            .geometry(0, RenderableManager.PrimitiveType.LINES, vb, ib, 0, vertexCount)
+            .material(0, edgesInstance)
+            .castShadows(false)
+            .receiveShadows(false)
+            .build(engine, edgesEntity)
+        scene.addEntity(edgesEntity)
+        edgeVertices = vb
+        edgeIndices = ib
+    }
+
+    /** Grid sized to the model: about ten major squares across it, round steps. */
+    private fun resizeGrid(b: FloatArray) {
+        val size = maxOf(b[3] - b[0], b[4] - b[1], b[5] - b[2], 20f) * 1.5f
+        val raw = size / 10f
+        val magnitude = Math.pow(10.0, Math.floor(Math.log10(raw.toDouble()))).toFloat()
+        val step = listOf(1f, 2f, 5f, 10f).map { it * magnitude }.first { it >= raw }
+        val extent = maxOf(
+            kotlin.math.ceil(size / step) * step,
+            kotlin.math.ceil(maxOf(-b[0], -b[1], b[3], b[4], 0f) * 1.2f / step) * step,
+        )
+        buildGrid(extent, step)
     }
 
     fun fitView() {
@@ -212,11 +276,9 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         choreographer.removeFrameCallback(frameCallback)
         uiHelper.detach()
         clearMesh()
-        scene.removeEntity(grid)
-        engine.destroyEntity(grid)
+        clearGrid()
         EntityManager.get().destroy(grid)
-        gridVertices?.let { engine.destroyVertexBuffer(it) }
-        gridIndices?.let { engine.destroyIndexBuffer(it) }
+        engine.destroyMaterialInstance(edgesInstance)
         engine.destroyMaterialInstance(gridInstance)
         engine.destroyMaterialInstance(axesInstance)
         engine.destroyMaterial(lineMaterial)
@@ -234,6 +296,16 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     }
 
     private fun clearMesh() {
+        if (edgesEntity != 0) {
+            scene.removeEntity(edgesEntity)
+            engine.destroyEntity(edgesEntity)
+            EntityManager.get().destroy(edgesEntity)
+            edgesEntity = 0
+        }
+        edgeVertices?.let { engine.destroyVertexBuffer(it) }
+        edgeIndices?.let { engine.destroyIndexBuffer(it) }
+        edgeVertices = null
+        edgeIndices = null
         if (renderable != 0) {
             scene.removeEntity(renderable)
             engine.destroyEntity(renderable)
@@ -259,21 +331,30 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         }
         camera.setProjection(orbit.fovDeg, aspect(), 0.5, 20_000.0, Camera.Fov.VERTICAL)
         val e = orbit.eye()
-        camera.lookAt(e[0], e[1], e[2], orbit.targetX, orbit.targetY, orbit.targetZ, 0.0, 0.0, 1.0)
+        val u = orbit.up()
+        camera.lookAt(e[0], e[1], e[2], orbit.targetX, orbit.targetY, orbit.targetZ, u[0], u[1], u[2])
         if (renderer.beginFrame(chain, frameTimeNanos)) {
             renderer.render(view)
             renderer.endFrame()
         }
     }
 
+    private fun clearGrid() {
+        scene.removeEntity(grid)
+        engine.destroyEntity(grid) // removes the renderable component, keeps the entity id
+        gridVertices?.let { engine.destroyVertexBuffer(it) }
+        gridIndices?.let { engine.destroyIndexBuffer(it) }
+        gridVertices = null
+        gridIndices = null
+    }
+
     /**
-     * Ground grid on the XY plane (10 mm squares, every 5th line stronger)
-     * plus the axes: X red, Y green, Z blue. Negative halves are dimmer.
+     * Ground grid on the XY plane (every 5th line stronger) plus the axes:
+     * X red, Y green, Z blue. Negative halves are dimmer.
      */
-    private fun buildGrid() {
-        val extent = 100f
-        val step = 10f
-        val z = -0.02f // just under the ground so the part's base wins
+    private fun buildGrid(extent: Float, step: Float) {
+        clearGrid()
+        val z = -0.0002f * extent // just under the ground so the part's base wins
         val positions = ArrayList<Float>()
         val colors = ArrayList<Float>()
         fun line(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float,
@@ -312,9 +393,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
             .indexCount(vertexCount)
             .bufferType(IndexBuffer.Builder.IndexType.UINT)
             .build(engine)
-        val iData = ByteBuffer.allocateDirect(vertexCount * 4).order(ByteOrder.nativeOrder())
-        iData.asIntBuffer().put(IntArray(vertexCount) { it })
-        ib.setBuffer(engine, iData)
+        ib.setBuffer(engine, intBuffer(IntArray(vertexCount) { it }))
 
         RenderableManager.Builder(2)
             .boundingBox(Box(0f, 0f, extent / 4, extent, extent, extent / 4))
@@ -328,6 +407,12 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         scene.addEntity(grid)
         gridVertices = vb
         gridIndices = ib
+    }
+
+    private fun intBuffer(values: IntArray): ByteBuffer {
+        val buffer = ByteBuffer.allocateDirect(values.size * 4).order(ByteOrder.nativeOrder())
+        buffer.asIntBuffer().put(values)
+        return buffer
     }
 
     private fun floatBuffer(values: FloatArray): ByteBuffer {

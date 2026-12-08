@@ -2,6 +2,8 @@
 // Keep it thin - convert types, call the core, return.
 #include <jni.h>
 
+#include <mutex>
+#include <vector>
 #include <string>
 
 #include "scad/core.h"
@@ -17,10 +19,15 @@ jstring toJava(JNIEnv* env, const scad::CheckResult& r) {
     return toJava(env, std::string(r.ok ? "PASS: " : "FAIL: ") + r.message);
 }
 
-// Meshed once, then handed to Kotlin in three calls.
-const scad::Mesh& testPartMesh() {
-    static const scad::Mesh mesh = scad::tessellateTestPart();
-    return mesh;
+// The model on screen. Loaded on a worker thread, then read by Kotlin
+// in a few calls, so access is guarded.
+std::mutex gModelMutex;
+scad::Model gModel;
+
+jfloatArray toJava(JNIEnv* env, const std::vector<float>& v) {
+    jfloatArray out = env->NewFloatArray(jsize(v.size()));
+    env->SetFloatArrayRegion(out, 0, jsize(v.size()), v.data());
+    return out;
 }
 
 }  // namespace
@@ -47,17 +54,39 @@ Java_app_styluscad_NativeCore_checkSketchSolver(JNIEnv* env, jobject /*thiz*/) {
     return toJava(env, scad::checkSketchSolver());
 }
 
+JNIEXPORT void JNICALL
+Java_app_styluscad_NativeCore_loadTestPart(JNIEnv* /*env*/, jobject /*thiz*/) {
+    scad::Model model = scad::testPartModel();
+    std::lock_guard lock(gModelMutex);
+    gModel = std::move(model);
+}
+
+// Returns "" on success, otherwise an error message for the user.
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_loadModelFile(JNIEnv* env, jobject /*thiz*/, jstring jpath) {
+    const char* chars = env->GetStringUTFChars(jpath, nullptr);
+    const std::string path(chars);
+    env->ReleaseStringUTFChars(jpath, chars);
+
+    scad::Model model;
+    const std::string error = scad::loadModelFile(path, model);
+    if (error.empty()) {
+        std::lock_guard lock(gModelMutex);
+        gModel = std::move(model);
+    }
+    return toJava(env, error);
+}
+
 JNIEXPORT jfloatArray JNICALL
-Java_app_styluscad_NativeCore_testPartVertices(JNIEnv* env, jobject /*thiz*/) {
-    const auto& v = testPartMesh().vertices;
-    jfloatArray out = env->NewFloatArray(jsize(v.size()));
-    env->SetFloatArrayRegion(out, 0, jsize(v.size()), v.data());
-    return out;
+Java_app_styluscad_NativeCore_modelVertices(JNIEnv* env, jobject /*thiz*/) {
+    std::lock_guard lock(gModelMutex);
+    return toJava(env, gModel.mesh.vertices);
 }
 
 JNIEXPORT jintArray JNICALL
-Java_app_styluscad_NativeCore_testPartIndices(JNIEnv* env, jobject /*thiz*/) {
-    const auto& i = testPartMesh().indices;
+Java_app_styluscad_NativeCore_modelIndices(JNIEnv* env, jobject /*thiz*/) {
+    std::lock_guard lock(gModelMutex);
+    const auto& i = gModel.mesh.indices;
     jintArray out = env->NewIntArray(jsize(i.size()));
     env->SetIntArrayRegion(out, 0, jsize(i.size()), reinterpret_cast<const jint*>(i.data()));
     return out;
@@ -65,12 +94,17 @@ Java_app_styluscad_NativeCore_testPartIndices(JNIEnv* env, jobject /*thiz*/) {
 
 // min x, y, z then max x, y, z (mm)
 JNIEXPORT jfloatArray JNICALL
-Java_app_styluscad_NativeCore_testPartBounds(JNIEnv* env, jobject /*thiz*/) {
-    const auto& m = testPartMesh();
-    const float b[6] = {m.min[0], m.min[1], m.min[2], m.max[0], m.max[1], m.max[2]};
-    jfloatArray out = env->NewFloatArray(6);
-    env->SetFloatArrayRegion(out, 0, 6, b);
-    return out;
+Java_app_styluscad_NativeCore_modelBounds(JNIEnv* env, jobject /*thiz*/) {
+    std::lock_guard lock(gModelMutex);
+    const auto& m = gModel.mesh;
+    return toJava(env, std::vector<float>{m.min[0], m.min[1], m.min[2], m.max[0], m.max[1], m.max[2]});
+}
+
+// Line segments: x0, y0, z0, x1, y1, z1 each.
+JNIEXPORT jfloatArray JNICALL
+Java_app_styluscad_NativeCore_modelEdges(JNIEnv* env, jobject /*thiz*/) {
+    std::lock_guard lock(gModelMutex);
+    return toJava(env, gModel.edges);
 }
 
 }  // extern "C"

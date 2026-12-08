@@ -17,21 +17,21 @@ enum class StandardView(val yawDeg: Double, val pitchDeg: Double) {
     Back(90.0, 0.0),
     Right(0.0, 0.0),
     Left(180.0, 0.0),
-    Top(-90.0, OrbitCamera.MAX_PITCH),
-    Bottom(-90.0, -OrbitCamera.MAX_PITCH),
+    Top(-90.0, 90.0),
+    Bottom(-90.0, -90.0),
 }
 
 /** Arrows around the view cube. */
 enum class ViewStep { Left, Right, Up, Down }
 
 /**
- * Orbit camera around a target point. Z is up, like the Fusion setup.
+ * Orbit camera around a target point, Z up like the Fusion setup.
  * Angles in degrees; yaw is where the eye sits around Z (0 = on +X).
+ * Pitch is not limited: the camera can roll right over the top or bottom,
+ * because its up vector is worked out from both angles.
  */
 class OrbitCamera {
     companion object {
-        /** Just short of straight down, so "Z up" stays well defined. */
-        const val MAX_PITCH = 89.9
         private const val ANIMATION_NS = 350_000_000L
     }
 
@@ -61,10 +61,19 @@ class OrbitCamera {
         )
     }
 
+    /** Camera up direction (always at right angles to the view). */
+    fun up(): DoubleArray {
+        val yaw = yawDeg * PI / 180
+        val pitch = pitchDeg * PI / 180
+        return doubleArrayOf(-sin(pitch) * cos(yaw), -sin(pitch) * sin(yaw), cos(pitch))
+    }
+
     fun orbit(dxPx: Float, dyPx: Float) {
         cancelAnimation()
-        yawDeg -= dxPx * 0.3
-        pitchDeg = (pitchDeg + dyPx * 0.3).coerceIn(-MAX_PITCH, MAX_PITCH)
+        // Upside down, left and right swap, so keep following the finger.
+        val upsideDown = cos(pitchDeg * PI / 180) < 0
+        yawDeg -= dxPx * 0.3 * (if (upsideDown) -1 else 1)
+        pitchDeg += dyPx * 0.3
     }
 
     fun zoom(factor: Float) {
@@ -73,12 +82,11 @@ class OrbitCamera {
 
     /** Moves the target so the model follows the fingers. */
     fun pan(dxPx: Float, dyPx: Float, viewHeightPx: Int) {
-        val e = eye()
-        var fx = targetX - e[0]; var fy = targetY - e[1]; var fz = targetZ - e[2]
-        val fl = sqrt(fx * fx + fy * fy + fz * fz); fx /= fl; fy /= fl; fz /= fl
-        var rx = fy; var ry = -fx; val rz = 0.0                     // f x Z
-        val rl = sqrt(rx * rx + ry * ry); rx /= rl; ry /= rl
-        val ux = ry * fz - rz * fy; val uy = rz * fx - rx * fz; val uz = rx * fy - ry * fx
+        // Screen right is (-sin yaw, cos yaw, 0) at any pitch; up from up().
+        val yaw = yawDeg * PI / 180
+        val rx = -sin(yaw); val ry = cos(yaw); val rz = 0.0
+        val u = up()
+        val ux = u[0]; val uy = u[1]; val uz = u[2]
 
         val mmPerPx = 2 * distance * tan(fovDeg * PI / 360) / max(viewHeightPx, 1)
         targetX += (-rx * dxPx + ux * dyPx) * mmPerPx
@@ -100,14 +108,17 @@ class OrbitCamera {
 
     fun animateTo(view: StandardView) = animateTo(view.yawDeg, view.pitchDeg)
 
-    /** Side arrows turn 90° around Z; up/down go to top/bottom or back to the side. */
+    /** Each arrow turns the view 90°, with no end stop in any direction. */
     fun step(step: ViewStep) {
-        val snappedYaw = snapYaw(yawDeg)
+        val yaw = snap90(yawDeg - StandardView.Front.yawDeg) + StandardView.Front.yawDeg
+        val pitch = snap90(pitchDeg)
+        val upsideDown = cos(pitch * PI / 180) < 0
+        val side = if (upsideDown) -90.0 else 90.0
         when (step) {
-            ViewStep.Left -> animateTo(snappedYaw - 90, 0.0)
-            ViewStep.Right -> animateTo(snappedYaw + 90, 0.0)
-            ViewStep.Up -> animateTo(snappedYaw, if (pitchDeg < -1) 0.0 else MAX_PITCH)
-            ViewStep.Down -> animateTo(snappedYaw, if (pitchDeg > 1) 0.0 else -MAX_PITCH)
+            ViewStep.Left -> animateTo(yaw - side, pitch)
+            ViewStep.Right -> animateTo(yaw + side, pitch)
+            ViewStep.Up -> animateTo(yaw, pitch + 90)
+            ViewStep.Down -> animateTo(yaw, pitch - 90)
         }
     }
 
@@ -129,12 +140,8 @@ class OrbitCamera {
     private fun animateTo(yaw: Double, pitch: Double) {
         animFromYaw = yawDeg
         animFromPitch = pitchDeg
-        // Turn the short way round.
-        var delta = (yaw - yawDeg) % 360.0
-        if (delta > 180) delta -= 360
-        if (delta < -180) delta += 360
-        animToYaw = yawDeg + delta
-        animToPitch = pitch.coerceIn(-MAX_PITCH, MAX_PITCH)
+        animToYaw = yawDeg + shortest(yaw - yawDeg)
+        animToPitch = pitchDeg + shortest(pitch - pitchDeg)
         animPending = true
     }
 
@@ -143,9 +150,13 @@ class OrbitCamera {
         animPending = false
     }
 
-    /** Nearest of the four side views (front, right, back, left). */
-    private fun snapYaw(yaw: Double): Double {
-        val offset = yaw - StandardView.Front.yawDeg
-        return StandardView.Front.yawDeg + (offset / 90.0).roundToInt() * 90.0
+    /** Turn the short way round: an angle change between -180 and 180. */
+    private fun shortest(delta: Double): Double {
+        var d = delta % 360.0
+        if (d > 180) d -= 360
+        if (d < -180) d += 360
+        return d
     }
+
+    private fun snap90(angle: Double) = (angle / 90.0).roundToInt() * 90.0
 }

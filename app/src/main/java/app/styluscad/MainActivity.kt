@@ -1,11 +1,15 @@
 package app.styluscad
 
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.system.Os
 import android.system.OsConstants
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInHorizontally
@@ -31,6 +35,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,11 +46,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,6 +63,8 @@ import app.styluscad.viewport.ModelViewer
 import app.styluscad.viewport.ViewCube
 import com.google.android.filament.Filament
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.io.File
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
@@ -101,6 +111,13 @@ private fun CadScreen(loadError: String?) {
     var timelineOpen by remember { mutableStateOf(false) }
     var showChecks by remember { mutableStateOf(false) }
     var viewer by remember { mutableStateOf<ModelViewer?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var modelName by remember { mutableStateOf("Test bracket") }
+    var timelineSteps by remember { mutableStateOf(listOf("Box", "Cylinder", "Cut")) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var importError by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var camYaw by remember { mutableStateOf(-45.0) }
     var camPitch by remember { mutableStateOf(35.26) }
     val p = if (dark) Dark else Light
@@ -110,14 +127,44 @@ private fun CadScreen(loadError: String?) {
         CubeColors(Color(0xFFDDE3E9), Color(0xFFFFFFFF), Color(0xFF5B6672), Color(0xFF101317), p.accent)
     }
 
-    // Mesh the part on a worker thread, then hand it to the viewer.
+    // Mesh the test part on a worker thread, then hand it to the viewer.
     LaunchedEffect(viewer) {
         val v = viewer ?: return@LaunchedEffect
         if (loadError != null) return@LaunchedEffect
-        val mesh = withContext(Dispatchers.Default) {
-            Triple(NativeCore.testPartVertices(), NativeCore.testPartIndices(), NativeCore.testPartBounds())
+        val model = withContext(Dispatchers.Default) {
+            NativeCore.loadTestPart()
+            NativeCore.currentModel()
         }
-        v.setMesh(mesh.first, mesh.second, mesh.third)
+        v.setModel(model)
+    }
+
+    // Opening a file: copy it into the app's cache (Android hands us a
+    // content link, not a path), then let the C++ core read it.
+    val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null || loadError != null) return@rememberLauncherForActivityResult
+        val name = displayName(context, uri) ?: "model"
+        busy = "Opening $name…"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val ext = name.substringAfterLast('.', "").lowercase()
+                val copy = File(context.cacheDir, "import.$ext")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    copy.outputStream().use { input.copyTo(it) }
+                }
+                val error = NativeCore.loadModelFile(copy.absolutePath)
+                copy.delete()
+                if (error.isEmpty()) null to NativeCore.currentModel() else error to null
+            }
+            busy = null
+            val model = result.second
+            if (model != null) {
+                viewer?.setModel(model)
+                modelName = name
+                timelineSteps = listOf("Imported")
+            } else {
+                importError = result.first
+            }
+        }
     }
     LaunchedEffect(dark, viewer) { viewer?.setDarkTheme(dark) }
     DisposableEffect(Unit) { onDispose { viewer?.destroy() } }
@@ -139,7 +186,24 @@ private fun CadScreen(loadError: String?) {
                 p = p,
                 dark = dark,
                 fingerDraw = fingerDraw,
-                onMenu = { showChecks = true },
+                title = modelName,
+                menuOpen = menuOpen,
+                onMenu = { menuOpen = true },
+                onMenuDismiss = { menuOpen = false },
+                onOpenFile = { menuOpen = false; openFile.launch(arrayOf("*/*")) },
+                onTestPart = {
+                    menuOpen = false
+                    scope.launch {
+                        val model = withContext(Dispatchers.Default) {
+                            NativeCore.loadTestPart()
+                            NativeCore.currentModel()
+                        }
+                        viewer?.setModel(model)
+                        modelName = "Test bracket"
+                        timelineSteps = listOf("Box", "Cylinder", "Cut")
+                    }
+                },
+                onEngineCheck = { menuOpen = false; showChecks = true },
                 onFingerDraw = { fingerDraw = !fingerDraw },
                 onTheme = { dark = !dark },
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
@@ -171,13 +235,20 @@ private fun CadScreen(loadError: String?) {
                 }
             }
 
-            Timeline(p, timelineOpen, { timelineOpen = !timelineOpen }, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+            Timeline(p, timelineSteps, timelineOpen, { timelineOpen = !timelineOpen }, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
 
             Text(
                 "1 finger: orbit · 2 fingers: pan and zoom · double-tap: fit",
                 color = p.muted, fontSize = 12.sp,
                 modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
             )
+
+            busy?.let {
+                Surface(color = p.panel, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, p.border),
+                    modifier = Modifier.align(Alignment.Center)) {
+                    Text(it, color = p.text, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp))
+                }
+            }
 
             if (loadError != null) {
                 Text(
@@ -189,6 +260,14 @@ private fun CadScreen(loadError: String?) {
         }
 
         if (showChecks) EngineChecksDialog(loadError) { showChecks = false }
+        importError?.let { message ->
+            AlertDialog(
+                onDismissRequest = { importError = null },
+                confirmButton = { TextButton(onClick = { importError = null }) { Text("OK") } },
+                title = { Text("Couldn't open the file") },
+                text = { Text(message) },
+            )
+        }
     }
 }
 
@@ -197,7 +276,13 @@ private fun TopBar(
     p: Palette,
     dark: Boolean,
     fingerDraw: Boolean,
+    title: String,
+    menuOpen: Boolean,
     onMenu: () -> Unit,
+    onMenuDismiss: () -> Unit,
+    onOpenFile: () -> Unit,
+    onTestPart: () -> Unit,
+    onEngineCheck: () -> Unit,
     onFingerDraw: () -> Unit,
     onTheme: () -> Unit,
     modifier: Modifier = Modifier,
@@ -209,9 +294,16 @@ private fun TopBar(
         modifier = modifier,
     ) {
         Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            BarButton(p, "≡", enabled = true, onClick = onMenu)
-            Text("Test bracket", color = p.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
-                modifier = Modifier.padding(horizontal = 12.dp))
+            Box {
+                BarButton(p, "≡", enabled = true, onClick = onMenu)
+                DropdownMenu(expanded = menuOpen, onDismissRequest = onMenuDismiss) {
+                    DropdownMenuItem(text = { Text("Open STEP or STL file…") }, onClick = onOpenFile)
+                    DropdownMenuItem(text = { Text("Show test bracket") }, onClick = onTestPart)
+                    DropdownMenuItem(text = { Text("Engine check") }, onClick = onEngineCheck)
+                }
+            }
+            Text(title, color = p.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
+                modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 220.dp))
             BarButton(p, "Undo", enabled = false) {}
             BarButton(p, "Redo", enabled = false) {}
             Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(28.dp).background(p.border))
@@ -285,7 +377,7 @@ private fun ToolDrawer(p: Palette, title: String, tools: List<String>, note: Str
 }
 
 @Composable
-private fun Timeline(p: Palette, open: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+private fun Timeline(p: Palette, steps: List<String>, open: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         color = p.panel,
         shape = RoundedCornerShape(if (open) 14.dp else 22.dp),
@@ -300,8 +392,8 @@ private fun Timeline(p: Palette, open: Boolean, onToggle: () -> Unit, modifier: 
             if (open) {
                 Text("TIMELINE", color = p.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.width(4.dp))
-                listOf("Box", "Cylinder", "Cut").forEachIndexed { i, step ->
-                    val last = i == 2
+                steps.forEachIndexed { i, step ->
+                    val last = i == steps.lastIndex
                     Box(
                         Modifier.clip(RoundedCornerShape(8.dp))
                             .background(if (last) p.selectedFill else p.background)
@@ -310,10 +402,10 @@ private fun Timeline(p: Palette, open: Boolean, onToggle: () -> Unit, modifier: 
                     ) { Text(step, color = p.text, fontSize = 12.sp) }
                 }
             } else {
-                repeat(3) { i ->
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (i == 2) p.accent else p.muted))
+                repeat(steps.size) { i ->
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (i == steps.lastIndex) p.accent else p.muted))
                 }
-                Text("3 steps", color = p.muted, fontSize = 12.sp)
+                Text(if (steps.size == 1) "1 step" else "${steps.size} steps", color = p.muted, fontSize = 12.sp)
             }
         }
     }
@@ -337,3 +429,9 @@ private fun EngineChecksDialog(loadError: String?, onDismiss: () -> Unit) {
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { lines.forEach { Text(it, fontSize = 14.sp) } } },
     )
 }
+
+/** The file name the user sees, e.g. "bracket.step". */
+private fun displayName(context: android.content.Context, uri: Uri): String? =
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) c.getString(0) else null
+    }
