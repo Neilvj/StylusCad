@@ -346,7 +346,7 @@ object ProjectFile {
                     is SketchEntity.Circle -> JSONObject().put("type", "circle").put("c", pi(e.center)).put("r", e.radius)
                     is SketchEntity.Arc -> JSONObject().put("type", "arc").put("c", pi(e.center))
                         .put("a", pi(e.start)).put("b", pi(e.end)).put("r", e.radius)
-                }
+                }.put("construction", e.construction)
             }))
             .put("constraints", JSONArray(s.constraints.map { c ->
                 JSONObject()
@@ -382,7 +382,7 @@ object ProjectFile {
                 "circle" -> SketchEntity.Circle(s.points[e.getInt("c")], e.getDouble("r"))
                 "arc" -> SketchEntity.Arc(s.points[e.getInt("c")], s.points[e.getInt("a")], s.points[e.getInt("b")], e.getDouble("r"))
                 else -> SketchEntity.Line(s.points[e.getInt("a")], s.points[e.getInt("b")])
-            }
+            }.also { it.construction = e.optBoolean("construction", false) }
         }
         val cons = obj.getJSONArray("constraints")
         fun pt(i: Int) = if (i >= 0) s.points[i] else null

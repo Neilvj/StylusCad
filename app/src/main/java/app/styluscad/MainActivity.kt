@@ -551,6 +551,23 @@ private fun CadScreen(loadError: String?) {
         leftOpen = true
     }
 
+    // Project tool: a tap on the model copies that edge/face/corner into the sketch.
+    sketcher.projectHandler = { x, y ->
+        val cam = camera.value
+        val sk = sketcher.sketch
+        if (cam != null && sk != null) {
+            val (origin, dir) = cam.ray(x, y)
+            val owner = sketcher.editOf?.let { sketchOwner[it] } ?: activeComponent?.id ?: 1
+            scope.launch {
+                val items = withContext(Dispatchers.Default) {
+                    val sel = Selection.from(NativeCore.select(origin, dir, cam.mmPerPixelAt(cam.target) * 16, 7))
+                    sel?.let { NativeCore.project(owner, sk.frame, it.ref.encode()) }
+                }
+                if (items == null) sketcher.message = "Tap an edge, face or corner of a part." else sketcher.addProjected(items)
+            }
+        }
+    }
+
     // Sketch on a face: the next tap picks a flat face.
     var facePick by remember { mutableStateOf(false) }
 

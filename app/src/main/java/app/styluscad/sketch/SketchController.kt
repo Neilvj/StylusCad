@@ -17,7 +17,7 @@ import kotlin.math.roundToLong
 enum class SketchTool(val label: String, val draws: Boolean) {
     Line("Line", true), Arc("Arc", true), Circle("Circle", true), Rectangle("Rectangle", true),
     Select("Select", false), Dimension("Dimension", false), Constraint("Constraint", false),
-    Trim("Trim", false), Offset("Offset", false),
+    Trim("Trim", false), Offset("Offset", false), Fillet("Fillet", false), Project("Project", false),
 }
 
 /** Constraints the user can add by tapping geometry. */
@@ -93,9 +93,17 @@ class SketchController {
     /** Trim tool: the piece that would go (sketch u, v polyline), shown while the pen is near. */
     var trimPreview by mutableStateOf<List<DoubleArray>?>(null)
         private set
-    /** Offset: the new pieces for the distance being typed (on a copy of the sketch). */
-    var offsetPreview by mutableStateOf<Pair<Sketch, List<SketchEntity>>?>(null)
+    /** Offset, fillet, pattern: the new pieces for the values being typed (on a copy of the sketch). */
+    var opPreview by mutableStateOf<Pair<Sketch, List<SketchEntity>>?>(null)
         private set
+    /** Fillet tool: the corner tapped, waiting for a radius. */
+    var filletTarget by mutableStateOf<SketchPoint?>(null)
+    /** Selection bar: waiting for the mirror line to be tapped. */
+    var mirrorPending by mutableStateOf(false)
+    /** Selection bar: the pattern panel is open. */
+    var patternOpen by mutableStateOf(false)
+    /** Project tool: what to do with a tap on the model (set by the screen, which can reach the model). */
+    var projectHandler: ((Float, Float) -> Unit)? = null
 
     /** Select tool: the box being dragged (screen x0, y0, x1, y1), or null. */
     var selectBox by mutableStateOf<FloatArray?>(null)
@@ -258,7 +266,8 @@ class SketchController {
             // A tap, not a shape: select what's under the pen, whatever the tool.
             val tol = cam.mmPerPixelAt(s.toWorld(d.startX, d.startY)) * 20
             val e = s.entities.minByOrNull { distanceTo(it, d.startX, d.startY) }
-            toggleSelect(if (e != null && distanceTo(e, d.startX, d.startY) < tol) e else null)
+            val hit = if (e != null && distanceTo(e, d.startX, d.startY) < tol) e else null
+            if (!mirrorTap(s, hit)) toggleSelect(hit)
             changed()
             return
         }
@@ -460,7 +469,7 @@ class SketchController {
         when (tool) {
             SketchTool.Select -> {
                 val hit = pickAt(s, sx, sy, cam, wantPoints = false)
-                toggleSelect(hit?.entity)
+                if (!mirrorTap(s, hit?.entity)) toggleSelect(hit?.entity)
             }
             SketchTool.Dimension -> {
                 val e = pickAt(s, sx, sy, cam, wantPoints = false)?.entity ?: run { message = "Tap a line, circle or arc."; return }
@@ -471,6 +480,14 @@ class SketchController {
                 val before = s.copy()
                 val error = s.trim(hit.entity!!, hit.u, hit.v, cam.mmPerPixelAt(s.toWorld(hit.u, hit.v)) * 20)
                 settle(s, before, error)
+            }
+            SketchTool.Project -> projectHandler?.invoke(sx, sy)
+            SketchTool.Fillet -> {
+                val p = pickAt(s, sx, sy, cam, wantPoints = true)?.point
+                val corner = p?.takeIf { pt -> s.entities.count { it is SketchEntity.Line && (it.start === pt || it.end === pt) } == 2 }
+                if (corner == null) { message = "Tap a corner where two lines meet."; return }
+                filletTarget = corner
+                changed()
             }
             SketchTool.Offset -> {
                 val e = pickAt(s, sx, sy, cam, wantPoints = false)?.entity ?: run { message = "Tap the shape to offset."; return }
@@ -589,16 +606,86 @@ class SketchController {
 
     fun endHover() { trimPreview = null }
 
-    /** Shows the offset copy for [distance] without changing the sketch. */
-    fun previewOffset(distance: Double?) {
-        val s = sketch
-        val e = offsetTarget
-        if (s == null || e == null || distance == null) { offsetPreview = null; return }
-        val index = s.entities.indexOf(e)
-        if (index < 0) { offsetPreview = null; return }
+    /**
+     * Runs a change on a copy of the sketch and keeps the pieces it adds, to
+     * show before the change is made. [op] gets the copy and maps from the
+     * real sketch's pieces and points to the copy's.
+     */
+    private fun previewWith(op: (Sketch, (SketchEntity) -> SketchEntity, (SketchPoint) -> SketchPoint) -> String?) {
+        val s = sketch ?: run { opPreview = null; return }
         val copy = s.copy()
         val before = copy.entities.size
-        offsetPreview = if (copy.offset(copy.entities[index], distance) == null) copy to copy.entities.drop(before) else null
+        val ok = op(copy, { e -> copy.entities[s.entities.indexOf(e)] }, { p -> copy.points[s.points.indexOf(p)] }) == null
+        opPreview = if (ok) copy to copy.entities.drop(before) else null
+    }
+
+    /** Shows the offset copy for [distance] without changing the sketch. */
+    fun previewOffset(distance: Double?) {
+        val e = offsetTarget
+        if (e == null || distance == null) { opPreview = null; return }
+        previewWith { c, me, _ -> c.offset(me(e), distance) }
+    }
+
+    fun previewFillet(radius: Double?) {
+        val p = filletTarget
+        if (p == null || radius == null) { opPreview = null; return }
+        previewWith { c, _, mp -> c.filletCorner(mp(p), radius) }
+    }
+
+    fun applyFillet(radius: Double) {
+        val s = sketch ?: return
+        val p = filletTarget ?: return
+        val before = s.copy()
+        val error = s.filletCorner(p, radius)
+        settle(s, before, error)
+        if (error == null) { filletTarget = null; opPreview = null }
+    }
+
+    fun previewPattern(round: Boolean, alongV: Boolean, count: Int?, spacing: Double?) {
+        val items = selection.toList()
+        if (items.isEmpty() || count == null || spacing == null) { opPreview = null; return }
+        previewWith { c, me, _ -> c.pattern(items.map(me), round, alongV, count, spacing) }
+    }
+
+    fun applyPattern(round: Boolean, alongV: Boolean, count: Int, spacing: Double) {
+        val s = sketch ?: return
+        val before = s.copy()
+        val error = s.pattern(selection.toList(), round, alongV, count, spacing)
+        settle(s, before, error)
+        if (error == null) { patternOpen = false; opPreview = null; selection.clear() }
+    }
+
+    /** Turns the selected pieces into construction geometry, or back. */
+    fun toggleConstruction() {
+        val s = sketch ?: return
+        if (selection.isEmpty()) return
+        val before = s.copy()
+        val on = !selection.all { it.construction }
+        selection.forEach { it.construction = on }
+        settle(s, before, null)
+        message = if (on) "Construction: helper lines that don't make shapes." else "Back to normal geometry."
+    }
+
+    /** Adds geometry projected from the model. */
+    fun addProjected(items: DoubleArray) {
+        val s = sketch ?: return
+        val before = s.copy()
+        val n = s.addProjected(items)
+        if (n == 0) { message = "Nothing to project there."; return }
+        settle(s, before, null)
+        message = "Projected onto the sketch (fixed to the part)."
+    }
+
+    /** A tap while the mirror line is awaited. True when it was used. */
+    private fun mirrorTap(s: Sketch, e: SketchEntity?): Boolean {
+        if (!mirrorPending) return false
+        val line = e as? SketchEntity.Line ?: run { message = "Tap a line to mirror across."; return true }
+        val before = s.copy()
+        val error = s.mirror(selection.toList(), line)
+        mirrorPending = false
+        settle(s, before, error)
+        if (error == null) selection.clear()
+        return true
     }
 
     /** Adds a tapped piece to the selection, or drops it if already in; nothing tapped clears it. */
@@ -737,11 +824,14 @@ class SketchController {
         val error = s.offset(e, distance)
         settle(s, before, error)
         if (sketch === s) offsetTarget = null
-        offsetPreview = null
+        opPreview = null
         return error == null
     }
 
-    fun cancelPicks() { picks.clear(); offsetTarget = null; offsetPreview = null; changed() }
+    fun cancelPicks() {
+        picks.clear(); offsetTarget = null; filletTarget = null; mirrorPending = false; patternOpen = false; opPreview = null
+        changed()
+    }
 
     // ---- Snapping ----
 

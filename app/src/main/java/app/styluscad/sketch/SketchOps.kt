@@ -419,3 +419,152 @@ fun Sketch.offset(e: SketchEntity, distance: Double): String? {
     }
     return null
 }
+
+// ---- Mirror, pattern, corner fillet, projected geometry ----
+
+/** An existing point at (x, y), or a new one. */
+private fun Sketch.pointNear(x: Double, y: Double): SketchPoint =
+    points.firstOrNull { hypot(it.x - x, it.y - y) < 1e-6 } ?: addPoint(x, y)
+
+/** Copies pieces through a point mapping (arcs flipped when [flips]). */
+private fun Sketch.copyPieces(items: List<SketchEntity>, flips: Boolean, m: (SketchPoint) -> SketchPoint) {
+    for (e in items) {
+        val n = when (e) {
+            is SketchEntity.Line -> SketchEntity.Line(m(e.start), m(e.end)).also { entities += it }
+            is SketchEntity.Circle -> SketchEntity.Circle(m(e.center), e.radius).also { entities += it }
+            is SketchEntity.Arc -> (if (flips) SketchEntity.Arc(m(e.center), m(e.end), m(e.start), e.radius)
+                else SketchEntity.Arc(m(e.center), m(e.start), m(e.end), e.radius)).also { addArc(it) }
+        }
+        n.construction = e.construction
+    }
+}
+
+/**
+ * Mirrors pieces across a line. Points on the line are shared, so a half
+ * outline mirrored becomes one closed shape.
+ */
+fun Sketch.mirror(items: List<SketchEntity>, axis: SketchEntity.Line): String? {
+    val dx0 = axis.end.x - axis.start.x; val dy0 = axis.end.y - axis.start.y
+    val len = hypot(dx0, dy0)
+    if (len < 1e-9) return "That line has no length."
+    val dx = dx0 / len; val dy = dy0 / len
+    val pieces = items.filter { it !== axis }
+    if (pieces.isEmpty()) return "Select what to mirror first, then tap the mirror line."
+    val map = HashMap<SketchPoint, SketchPoint>()
+    copyPieces(pieces, flips = true) { p ->
+        map.getOrPut(p) {
+            val rx = p.x - axis.start.x; val ry = p.y - axis.start.y
+            val along = rx * dx + ry * dy
+            val off = -rx * dy + ry * dx
+            if (kotlin.math.abs(off) < 1e-6) p
+            else pointNear(axis.start.x + along * dx + off * dy, axis.start.y + along * dy - off * dx)
+        }
+    }
+    return null
+}
+
+/**
+ * Copies pieces in a row along u (or v), [spacing] mm apart, or round the
+ * sketch origin over [spacing] degrees (360 = evenly all round). [count]
+ * includes the originals.
+ */
+fun Sketch.pattern(items: List<SketchEntity>, round: Boolean, alongV: Boolean, count: Int, spacing: Double): String? {
+    if (items.isEmpty()) return "Select what to copy first."
+    if (count < 2) return "Use a count of 2 or more."
+    if (count > 100) return "Use a count of 100 or fewer."
+    val step = if (!round) spacing else if (kotlin.math.abs(kotlin.math.abs(spacing) - 360) < 1e-9) spacing / count else spacing / (count - 1)
+    for (k in 1 until count) {
+        val map = HashMap<SketchPoint, SketchPoint>()
+        copyPieces(items, flips = false) { p ->
+            map.getOrPut(p) {
+                if (round) {
+                    val a = Math.toRadians(step * k)
+                    pointNear(p.x * cos(a) - p.y * sin(a), p.x * sin(a) + p.y * cos(a))
+                } else {
+                    pointNear(p.x + if (alongV) 0.0 else step * k, p.y + if (alongV) step * k else 0.0)
+                }
+            }
+        }
+    }
+    return null
+}
+
+/** Rounds the corner at [p] where two lines meet with an arc of radius [r]. */
+fun Sketch.filletCorner(p: SketchPoint, r: Double): String? {
+    if (r <= 0) return "Use a radius above zero."
+    val lines = entities.filterIsInstance<SketchEntity.Line>().filter { it.start === p || it.end === p }
+    if (lines.size != 2) return "Tap a corner where exactly two lines meet."
+    val (l1, l2) = lines
+    val a = if (l1.start === p) l1.end else l1.start
+    val b = if (l2.start === p) l2.end else l2.start
+    val la = hypot(a.x - p.x, a.y - p.y); val lb = hypot(b.x - p.x, b.y - p.y)
+    val d1x = (a.x - p.x) / la; val d1y = (a.y - p.y) / la
+    val d2x = (b.x - p.x) / lb; val d2y = (b.y - p.y) / lb
+    val theta = kotlin.math.acos((d1x * d2x + d1y * d2y).coerceIn(-1.0, 1.0))
+    if (theta < Math.toRadians(1.0) || theta > Math.toRadians(179.0)) return "Those lines are (almost) in line; there's no corner to round."
+    val t = r / kotlin.math.tan(theta / 2)
+    if (t >= la - 1e-6 || t >= lb - 1e-6) return "That radius is too big for these lines."
+    val bx = d1x + d2x; val by = d1y + d2y
+    val bl = hypot(bx, by)
+    val dist = r / sin(theta / 2)
+    val t1 = addPoint(p.x + d1x * t, p.y + d1y * t)
+    val t2 = addPoint(p.x + d2x * t, p.y + d2y * t)
+    val c = addPoint(p.x + bx / bl * dist, p.y + by / bl * dist)
+    val n1 = SketchEntity.Line(a, t1).also { it.construction = l1.construction }
+    val n2 = SketchEntity.Line(t2, b).also { it.construction = l2.construction }
+    entities += n1; entities += n2
+    for ((old, new) in listOf(l1 to n1, l2 to n2)) {
+        for (k in constraints.filter { it.owner === old && (it.type == ConstraintType.Horizontal || it.type == ConstraintType.Vertical) }) {
+            constraints += Constraint(k.type, new.start, new.end, owner = new)
+        }
+    }
+    val cross = (t1.x - c.x) * (t2.y - c.y) - (t1.y - c.y) * (t2.x - c.x)
+    val arc = if (cross > 0) SketchEntity.Arc(c, t1, t2, r) else SketchEntity.Arc(c, t2, t1, r)
+    addArc(arc)
+    constraints += Constraint(ConstraintType.Tangent, n1.start, n1.end, circle = arc, c = c)
+    constraints += Constraint(ConstraintType.Tangent, n2.start, n2.end, circle = arc, c = c)
+    constraints += Constraint(ConstraintType.Radius, c, circle = arc, value = r, owner = arc)
+    remove(listOf(l1, l2))
+    return null
+}
+
+/**
+ * Adds geometry projected from the model (see NativeCore.project): fixed
+ * in place, so it can be snapped to and used in closed shapes.
+ */
+fun Sketch.addProjected(items: DoubleArray): Int {
+    fun fixed(x: Double, y: Double): SketchPoint =
+        points.firstOrNull { it.fixed && hypot(it.x - x, it.y - y) < 1e-6 } ?: SketchPoint(x, y, fixed = true).also { points += it }
+    var i = 0
+    var added = 0
+    while (i < items.size) {
+        when (items[i].toInt()) {
+            0 -> {
+                val a = fixed(items[i + 1], items[i + 2]); val b = fixed(items[i + 3], items[i + 4])
+                if (a !== b) { entities += SketchEntity.Line(a, b); added++ }
+                i += 5
+            }
+            1 -> {
+                val circle = SketchEntity.Circle(fixed(items[i + 1], items[i + 2]), items[i + 3])
+                entities += circle
+                constraints += Constraint(ConstraintType.Radius, circle.center, circle = circle, value = circle.radius, internal = true)
+                added++; i += 4
+            }
+            2 -> {
+                val c = circleThrough(items[i + 1], items[i + 2], items[i + 3], items[i + 4], items[i + 5], items[i + 6])
+                if (c != null) {
+                    val s0 = fixed(items[i + 1], items[i + 2]); val e0 = fixed(items[i + 5], items[i + 6])
+                    val center = fixed(c[0], c[1])
+                    val cross = (items[i + 5] - items[i + 1]) * (items[i + 4] - items[i + 2]) - (items[i + 6] - items[i + 2]) * (items[i + 3] - items[i + 1])
+                    val arc = if (cross < 0) SketchEntity.Arc(center, s0, e0, c[2]) else SketchEntity.Arc(center, e0, s0, c[2])
+                    addArc(arc)
+                    added++
+                }
+                i += 7
+            }
+            3 -> { fixed(items[i + 1], items[i + 2]); added++; i += 3 }
+            else -> i = items.size
+        }
+    }
+    return added
+}

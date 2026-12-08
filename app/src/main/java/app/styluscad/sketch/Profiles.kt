@@ -65,11 +65,12 @@ private sealed class Loop {
 /** Every closed outline of the sketch (circles and joined lines/arcs). */
 private fun Sketch.loops(): List<Loop> {
     val loops = ArrayList<Loop>()
-    entities.filterIsInstance<SketchEntity.Circle>().forEach { loops += Loop.Circle(it) }
+    // Construction geometry never makes a shape.
+    entities.filterIsInstance<SketchEntity.Circle>().filter { !it.construction }.forEach { loops += Loop.Circle(it) }
 
     // Loops of lines and arcs: connected groups where every spot joins exactly
     // two of them. Ends on the same spot count as joined even as separate points.
-    val edges = entities.filter { it is SketchEntity.Line || it is SketchEntity.Arc }
+    val edges = entities.filter { (it is SketchEntity.Line || it is SketchEntity.Arc) && !it.construction }
     val canon = HashMap<SketchPoint, SketchPoint>()
     val reps = ArrayList<SketchPoint>()
     for (x in edges) for (p in x.ends) if (p !in canon) {

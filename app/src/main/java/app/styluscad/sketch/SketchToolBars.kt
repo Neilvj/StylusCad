@@ -35,6 +35,54 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
     @Suppress("UNUSED_VARIABLE") val version = controller.version
     val shape = RoundedCornerShape(14.dp)
     val panel = Modifier.background(colors.panel, shape).border(1.dp, colors.border, shape).padding(8.dp)
+    // Mirror: waiting for the line.
+    if (controller.mirrorPending) {
+        Row(modifier.then(panel), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Tap the line to mirror across.", color = colors.text, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp))
+            Chip("Cancel", false, colors) { controller.cancelPicks() }
+        }
+        return
+    }
+    // Pattern of the selection: row or round, with a live preview.
+    if (controller.patternOpen && controller.selection.isNotEmpty()) {
+        var round by remember { mutableStateOf(false) }
+        var alongV by remember { mutableStateOf(false) }
+        var countText by remember { mutableStateOf("3") }
+        var spacingText by remember { mutableStateOf("20") }
+        var field by remember { mutableStateOf(0) }
+        var fresh by remember { mutableStateOf(true) }
+        fun spacing() = if (round) app.styluscad.model.Values.number(spacingText) else app.styluscad.model.Values.length(spacingText)
+        androidx.compose.runtime.LaunchedEffect(round, alongV, countText, spacingText) {
+            controller.previewPattern(round, alongV, app.styluscad.model.Values.number(countText)?.toInt(), spacing())
+        }
+        Column(modifier.width(280.dp).then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Pattern of ${controller.selection.size} piece(s)", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Chip("Row", !round, colors) { round = false; spacingText = "20"; fresh = true }
+                Chip("Round", round, colors) { round = true; spacingText = "360"; fresh = true }
+                if (!round) {
+                    Chip("Along U", !alongV, colors) { alongV = false }
+                    Chip("Along V", alongV, colors) { alongV = true }
+                }
+            }
+            if (round) Text("Round the sketch origin.", color = colors.muted, fontSize = 11.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PadField("Count", countText, "", field == 0, colors, Modifier.weight(1f)) { field = 0; fresh = true }
+                PadField(if (round) "Total angle" else "Spacing", spacingText,
+                    if (round) "°" else app.styluscad.model.Design.unit.label, field == 1, colors, Modifier.weight(1f)) { field = 1; fresh = true }
+            }
+            Keypad(true, colors, onKey = { k ->
+                if (field == 0) countText = padInput(countText, fresh, k) else spacingText = padInput(spacingText, fresh, k)
+                fresh = false
+            }, onCancel = { controller.cancelPicks() }, onDone = {
+                val c = app.styluscad.model.Values.number(countText)?.toInt()
+                val sp = spacing()
+                if (c == null || sp == null) controller.message = "Count and spacing need numbers."
+                else controller.applyPattern(round, alongV, c, sp)
+            }, doneLabel = "OK")
+        }
+        return
+    }
     // Something selected (with any tool): what can be done with it.
     val chosen = controller.selection.toList()
     if (chosen.isNotEmpty()) {
@@ -62,6 +110,9 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
                     Chip("Tangent…", false, colors) { controller.constrainSelected(ConstraintTool.Tangent) }
                     if (sel !is SketchEntity.Line) Chip("Concentric…", false, colors) { controller.constrainSelected(ConstraintTool.Concentric) }
                 }
+                Chip(if (chosen.all { it.construction }) "Normal line" else "Construction", false, colors) { controller.toggleConstruction() }
+                Chip("Mirror…", false, colors) { controller.mirrorPending = true; controller.message = "Tap the line to mirror across." }
+                Chip("Pattern…", false, colors) { controller.patternOpen = true }
                 Chip("Delete", false, colors) { controller.deleteSelected() }
                 Chip("Remove constraints", false, colors) { controller.clearSelectedConstraints() }
             }
@@ -89,6 +140,26 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
         SketchTool.Trim -> Hint("Tap the piece of a line, circle or arc to cut away, up to where it crosses something.", colors, modifier.then(panel))
         SketchTool.Dimension -> Hint("Tap a line, circle or arc to add its dimension.", colors, modifier.then(panel))
         SketchTool.Arc -> Hint("Draw the arc as one stroke: start, bend, end.", colors, modifier.then(panel))
+        SketchTool.Project -> Hint("Tap an edge, face or corner of a part: it's copied onto the sketch, fixed in place.", colors, modifier.then(panel))
+        SketchTool.Fillet -> {
+            if (controller.filletTarget == null) {
+                Hint("Tap a corner where two lines meet to round it.", colors, modifier.then(panel))
+            } else {
+                var text by remember(controller.filletTarget) { mutableStateOf("2") }
+                var fresh by remember(controller.filletTarget) { mutableStateOf(true) }
+                androidx.compose.runtime.LaunchedEffect(controller.filletTarget, text) { controller.previewFillet(app.styluscad.model.Values.length(text)) }
+                Column(modifier.width(260.dp).then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Corner radius", color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Row { PadField("Radius", text, app.styluscad.model.Design.unit.label, true, colors, Modifier.weight(1f)) {} }
+                    Keypad(true, colors, onKey = { text = padInput(text, fresh, it); fresh = false },
+                        onCancel = { controller.cancelPicks() },
+                        onDone = {
+                            val r = app.styluscad.model.Values.length(text)
+                            if (r == null) controller.message = "Type a radius." else controller.applyFillet(r)
+                        }, doneLabel = "OK")
+                }
+            }
+        }
         SketchTool.Offset -> {
             if (controller.offsetTarget == null) {
                 Hint("Tap a line, arc or circle; its whole shape is copied at a distance.", colors, modifier.then(panel))
@@ -115,6 +186,21 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
             }
         }
         else -> {}
+    }
+}
+
+@Composable
+private fun PadField(label: String, text: String, unit: String, on: Boolean, colors: SketchColors, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    Column(
+        modifier
+            .background(if (on) colors.panel else colors.border.copy(alpha = 0.35f), shape)
+            .then(if (on) Modifier.border(2.dp, colors.line, shape) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Text(label.uppercase(), color = colors.muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        Text("${text.ifEmpty { "0" }} $unit".trimEnd(), color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

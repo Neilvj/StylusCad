@@ -28,6 +28,9 @@ enum class SketchPlane(val label: String, val view: StandardView) {
 class SketchPoint(var x: Double, var y: Double, val fixed: Boolean = false)
 
 sealed class SketchEntity {
+    /** Construction (helper) geometry: drawn dashed, never part of a closed shape. */
+    var construction = false
+
     class Line(val start: SketchPoint, val end: SketchPoint) : SketchEntity() {
         val length get() = hypot(end.x - start.x, end.y - start.y)
         /** Angle against +u, degrees, -180..180. */
@@ -271,7 +274,7 @@ class Sketch(val frame: DoubleArray, val label: String) {
                 is SketchEntity.Circle -> if (e.center === drop) SketchEntity.Circle(keep, e.radius) else e
                 is SketchEntity.Arc -> if (drop in e.allPoints) SketchEntity.Arc(p(e.center), p(e.start), p(e.end), e.radius) else e
             }
-            if (ne !== e) { emap[e] = ne; entities[i] = ne }
+            if (ne !== e) { ne.construction = e.construction; emap[e] = ne; entities[i] = ne }
         }
         val list = constraints.map { it.mapped(::p) { e -> emap[e] ?: e } }
         constraints.clear()
@@ -288,7 +291,7 @@ class Sketch(val frame: DoubleArray, val label: String) {
         s.placement = placement
         val map = HashMap<SketchPoint, SketchPoint>()
         map[origin] = s.origin
-        for (p in points) if (p !== origin) map[p] = s.addPoint(p.x, p.y)
+        for (p in points) if (p !== origin) map[p] = if (p.fixed) SketchPoint(p.x, p.y, fixed = true).also { s.points += it } else s.addPoint(p.x, p.y)
         val emap = HashMap<SketchEntity, SketchEntity>()
         for (e in entities) {
             val ne = when (e) {
@@ -296,6 +299,7 @@ class Sketch(val frame: DoubleArray, val label: String) {
                 is SketchEntity.Circle -> SketchEntity.Circle(map.getValue(e.center), e.radius)
                 is SketchEntity.Arc -> SketchEntity.Arc(map.getValue(e.center), map.getValue(e.start), map.getValue(e.end), e.radius)
             }
+            ne.construction = e.construction
             emap[e] = ne
             s.entities += ne
         }

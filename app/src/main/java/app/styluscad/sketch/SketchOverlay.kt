@@ -94,6 +94,9 @@ fun SketchOverlay(
                 // Offset: the whole connected shape lights up, as that's what gets copied.
                 val offsetShape = controller.offsetTarget?.let { active.chainEntities(it) }.orEmpty()
                 val marked = controller.selection.toList() + offsetShape + controller.picks.mapNotNull { it.entity }
+                controller.filletTarget?.let { p ->
+                    cam.project(active.toWorld(p.x, p.y))?.let { drawCircle(mark, radius = 10f, center = Offset(it[0], it[1]), style = Stroke(3f)) }
+                }
                 for (e in marked) drawEntity(active, e, cam, mark, 6f)
                 for (pk in controller.picks) pk.point?.let { p ->
                     cam.project(active.toWorld(p.x, p.y))?.let { drawCircle(mark, radius = 9f, center = Offset(it[0], it[1])) }
@@ -104,7 +107,7 @@ fun SketchOverlay(
                     drawPolyline(pts.mapNotNull { p -> cam.project(active.toWorld(p[0], p[1]))?.let { Offset(it[0], it[1]) } },
                         Color(0xFFE5534B), closed = false, width = 6f)
                 }
-                controller.offsetPreview?.let { (copy, pieces) ->
+                controller.opPreview?.let { (copy, pieces) ->
                     val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))
                     for (e in pieces) {
                         val pts: List<DoubleArray> = when (e) {
@@ -188,16 +191,19 @@ fun SketchOverlay(
 
 private fun DrawScope.drawEntity(s: Sketch, e: SketchEntity, cam: CameraState, color: Color, width: Float = 2.5f) {
     fun scr(x: Double, y: Double) = cam.project(s.toWorld(x, y))?.let { Offset(it[0], it[1]) }
+    // Construction geometry: thin and dashed.
+    val dash = if (e.construction) PathEffect.dashPathEffect(floatArrayOf(10f, 7f)) else null
+    val w = if (e.construction) width * 0.6f else width
     when (e) {
         is SketchEntity.Line -> {
             val a = scr(e.start.x, e.start.y) ?: return
             val b = scr(e.end.x, e.end.y) ?: return
-            drawLine(color, a, b, strokeWidth = width)
+            drawLine(color, a, b, strokeWidth = w, pathEffect = dash)
         }
-        is SketchEntity.Circle -> drawPolyline(circlePoints(e.center.x, e.center.y, e.radius).mapNotNull { scr(it[0], it[1]) }, color, closed = true, width = width)
+        is SketchEntity.Circle -> drawPolyline(circlePoints(e.center.x, e.center.y, e.radius).mapNotNull { scr(it[0], it[1]) }, color, closed = true, dash = dash, width = w)
         is SketchEntity.Arc -> {
             val n = (e.sweep / (2 * PI) * 72).toInt().coerceAtLeast(4)
-            drawPolyline((0..n).map { e.pointAt(it.toDouble() / n) }.mapNotNull { scr(it[0], it[1]) }, color, closed = false, width = width)
+            drawPolyline((0..n).map { e.pointAt(it.toDouble() / n) }.mapNotNull { scr(it[0], it[1]) }, color, closed = false, dash = dash, width = w)
         }
     }
 }
@@ -251,7 +257,7 @@ private fun DrawScope.drawSketch(s: Sketch, cam: CameraState, color: Color, show
     for (e in s.entities) drawEntity(s, e, cam, color)
     if (showPoints) {
         for (p in s.points) {
-            if (p.fixed) continue
+            if (p === s.origin) continue
             val c = scr(p.x, p.y) ?: continue
             drawCircle(color, radius = 4f, center = c)
         }
