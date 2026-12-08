@@ -82,6 +82,13 @@ import app.styluscad.feature.ToolField
 import app.styluscad.feature.ToolPanel
 import app.styluscad.feature.ToolState
 import app.styluscad.feature.encode
+import app.styluscad.feature.CombineFeature
+import app.styluscad.feature.DraftFeature
+import app.styluscad.feature.Frames
+import app.styluscad.feature.PlaneFeature
+import app.styluscad.feature.PressPullFeature
+import app.styluscad.feature.Ref
+import app.styluscad.feature.SplitFeature
 import app.styluscad.feature.ParametersDialog
 import app.styluscad.feature.SettingsDialog
 import app.styluscad.model.Design
@@ -162,7 +169,10 @@ private val Light = Palette(
 )
 
 private val SketchTools = SketchTool.entries.map { it.label }
-private val SolidTools = listOf("Extrude", "Revolve", "Fillet", "Chamfer", "Shell", "Hole", "Pattern", "Move", "Joint", "Measure")
+private val SolidTools = listOf(
+    "Extrude", "Revolve", "Fillet", "Chamfer", "Shell", "Hole", "Pattern", "Combine", "Press/pull", "Draft", "Split",
+    "Plane", "Move", "Joint", "Measure",
+)
 
 @Composable
 private fun CadScreen(loadError: String?) {
@@ -262,6 +272,22 @@ private fun CadScreen(loadError: String?) {
         NavigatorColors(Color(0xCCFFFFFF), Color(0xFFD3D9E0), Color(0xFF101317))
     }
     var viewsMenuOpen by remember { mutableStateOf(false) }
+
+    // Section view: display only; the design isn't changed.
+    data class SectionState(val on: Boolean = false, val axis: Int = 1, val offsetText: String = "0", val flip: Boolean = false, val fresh: Boolean = true)
+    var section by remember { mutableStateOf(SectionState()) }
+    var sectionOpen by remember { mutableStateOf(false) }
+    fun applySection(s: SectionState) {
+        section = s
+        val offset = Values.length(s.offsetText) ?: return
+        scope.launch {
+            val model = withContext(Dispatchers.Default) {
+                NativeCore.setSection(s.on, s.axis, offset, s.flip)
+                NativeCore.currentModel()
+            }
+            viewer?.setModel(model, fit = false)
+        }
+    }
 
     // Start with an empty design; the test bracket is in the menu.
     LaunchedEffect(viewer) { viewer?.clearModel() }
@@ -912,13 +938,51 @@ private fun CadScreen(loadError: String?) {
                     t.also { it.value(0) ?: return null; it.value(1) ?: return null }.stored(0), t.stored(1), t.option("Result") == "Join", number(PatternFeature::class.java))
             }
             SolidTool.Measure -> null
+            SolidTool.Combine -> {
+                val target = t.target ?: return null
+                if (t.refs.isEmpty()) return null
+                CombineFeature(target.componentId, target.point, t.refs, listOf("Join", "Cut", "Intersect").indexOf(t.option("Operation")).coerceAtLeast(0),
+                    t.option("Tools") == "Keep", (old as? CombineFeature)?.number ?: nextNumber(CombineFeature::class.java))
+            }
+            SolidTool.PressPull -> {
+                val face = t.refs.firstOrNull() ?: return null
+                t.value(0) ?: return null
+                PressPullFeature(t.componentId, face, t.stored(0), (old as? PressPullFeature)?.number ?: nextNumber(PressPullFeature::class.java))
+            }
+            SolidTool.Draft -> {
+                if (t.refs.isEmpty()) return null
+                t.value(0) ?: return null
+                DraftFeature(t.componentId, t.refs, listOf("X", "Y", "Z").indexOf(t.option("Pull")).coerceAtLeast(0), t.stored(0),
+                    (old as? DraftFeature)?.number ?: nextNumber(DraftFeature::class.java))
+            }
+            SolidTool.Split -> {
+                val body = t.refs.firstOrNull() ?: return null
+                val base = t.option("Plane")
+                val number = (old as? SplitFeature)?.number ?: nextNumber(SplitFeature::class.java)
+                if (base in listOf("XY", "XZ", "YZ")) {
+                    t.value(0) ?: return null
+                    SplitFeature(t.componentId, body, base, t.stored(0), null, number)
+                } else {
+                    val plane = features.filterIsInstance<PlaneFeature>().firstOrNull { it.label == base } ?: return null
+                    val f = plane.frame() ?: return null
+                    val from = components.firstOrNull { it.id == plane.componentId }?.placement ?: NativeCore.IDENTITY
+                    val to = components.firstOrNull { it.id == t.componentId }?.placement ?: NativeCore.IDENTITY
+                    SplitFeature(t.componentId, body, base, "0", Frames.moved(f, from, to), number)
+                }
+            }
+            SolidTool.Plane -> {
+                val base = t.option("Base")
+                val frame = if (base == "Face") t.planeBase ?: return null else Frames.standard(base) ?: return null
+                t.value(0) ?: return null; t.value(1) ?: return null
+                PlaneFeature(t.componentId, base, frame, t.stored(0), t.stored(1), (old as? PlaneFeature)?.number ?: nextNumber(PlaneFeature::class.java))
+            }
         }
     }
 
     /** Outlines of what's been tapped, and the measuring line. */
     fun refreshHighlight(t: ToolState?) {
         scope.launch {
-            val refs = t?.refs.orEmpty()
+            val refs = t?.refs.orEmpty() + listOfNotNull(t?.target)
             val outlines = withContext(Dispatchers.Default) { refs.map { NativeCore.refOutline(it.encode()) } }
             highlight = outlines
             if (t?.tool == SolidTool.Measure && refs.isNotEmpty()) {
@@ -953,7 +1017,7 @@ private fun CadScreen(loadError: String?) {
     }
 
     fun changeTool(t: ToolState) {
-        val refsChanged = t.refs != toolState?.refs
+        val refsChanged = t.refs != toolState?.refs || t.target != toolState?.target
         toolState = t
         if (refsChanged) refreshHighlight(t)
         if (t.tool != SolidTool.Measure) previewTool(t)
@@ -976,9 +1040,10 @@ private fun CadScreen(loadError: String?) {
             return
         }
         // Shell works on the active component straight away (no taps = closed hollow).
-        val t = ToolState.start(tool, if (tool == SolidTool.Shell) id else 0)
+        val t = ToolState.start(tool, if (tool == SolidTool.Shell || tool == SolidTool.Plane) id else 0)
+            .copy(planeNames = features.filterIsInstance<PlaneFeature>().map { it.label })
         highlight = emptyList(); measureLine = null
-        if (tool == SolidTool.Shell) changeTool(t) else toolState = t
+        if (tool == SolidTool.Shell || tool == SolidTool.Plane) changeTool(t) else toolState = t
     }
 
     fun closeTool() {
@@ -1065,6 +1130,34 @@ private fun CadScreen(loadError: String?) {
                     changeTool(current.copy(refs = refs, measureText = null))
                 }
                 SolidTool.Revolve -> {}
+                SolidTool.Combine -> {
+                    if (current.target == null) {
+                        changeTool(current.copy(target = sel.ref, componentId = sel.ref.componentId))
+                    } else {
+                        val existing = current.refs.indexOfFirst { it.componentId == sel.ref.componentId && it.sameAs(sel.ref) }
+                        changeTool(current.copy(refs = if (existing >= 0) current.refs.filterIndexed { i, _ -> i != existing } else current.refs + sel.ref))
+                    }
+                }
+                SolidTool.Draft -> {
+                    if (!sameComponent && current.refs.isNotEmpty()) { toolError = "Pick on one component at a time."; return@launch }
+                    val outline = withContext(Dispatchers.Default) { NativeCore.refOutline(sel.ref.encode()) }
+                    val existing = current.refs.indexOfFirst { r ->
+                        r.componentId == sel.ref.componentId &&
+                            withContext(Dispatchers.Default) { NativeCore.refOutline(r.encode()) }.contentEquals(outline)
+                    }
+                    val refs = if (existing >= 0) current.refs.filterIndexed { i, _ -> i != existing } else current.refs + sel.ref
+                    changeTool(current.copy(refs = refs, componentId = sel.ref.componentId))
+                }
+                SolidTool.PressPull -> {
+                    if (!sel.planar) { toolError = "Press/pull works on flat faces."; return@launch }
+                    changeTool(current.copy(refs = listOf(sel.ref), componentId = sel.ref.componentId))
+                }
+                SolidTool.Split -> changeTool(current.copy(refs = listOf(sel.ref), componentId = sel.ref.componentId))
+                SolidTool.Plane -> {
+                    if (current.option("Base") != "Face") { toolError = "Choose Face as the base to start from a face."; return@launch }
+                    if (!sel.planar) { toolError = "Tap a flat face."; return@launch }
+                    changeTool(current.copy(planeBase = sel.frame, componentId = sel.ref.componentId))
+                }
             }
         }
     }
@@ -1146,6 +1239,30 @@ private fun CadScreen(loadError: String?) {
                         moveError = null
                         moveOpen = true
                         previewMove(moveSettings)
+                    }
+                    is CombineFeature -> {
+                        val t = ToolState.start(SolidTool.Combine, f.targetId)
+                        changeTool(t.copy(target = Ref(f.targetId, 0, f.targetPoint), refs = f.tools, editing = index, options = mapOf(
+                            "Operation" to listOf("Join", "Cut", "Intersect")[f.operation], "Tools" to (if (f.keepTools) "Keep" else "Use up"))))
+                    }
+                    is PressPullFeature -> {
+                        val t = ToolState.start(SolidTool.PressPull, f.componentId)
+                        changeTool(t.copy(fields = listOf(t.fields[0].copy(text = Values.showLength(f.distanceText))), refs = listOf(f.face), editing = index))
+                    }
+                    is DraftFeature -> {
+                        val t = ToolState.start(SolidTool.Draft, f.componentId)
+                        changeTool(t.copy(fields = listOf(t.fields[0].copy(text = f.angleText)), refs = f.faces, editing = index,
+                            options = mapOf("Pull" to listOf("X", "Y", "Z")[f.axis])))
+                    }
+                    is SplitFeature -> {
+                        val t = ToolState.start(SolidTool.Split, f.componentId)
+                        changeTool(t.copy(fields = listOf(t.fields[0].copy(text = Values.showLength(f.offsetText))), refs = listOf(f.body), editing = index,
+                            options = mapOf("Plane" to f.base), planeNames = features.take(index).filterIsInstance<PlaneFeature>().map { it.label }))
+                    }
+                    is PlaneFeature -> {
+                        val t = ToolState.start(SolidTool.Plane, f.componentId)
+                        changeTool(t.copy(fields = listOf(t.fields[0].copy(text = Values.showLength(f.offsetText)), t.fields[1].copy(text = f.angleText)),
+                            options = mapOf("Base" to f.base), planeBase = if (f.base == "Face") f.baseFrame else null, editing = index))
                     }
                     else -> { cancelEdit(); sketcher.message = "This step has no values to change." }
                 }
@@ -1258,6 +1375,23 @@ private fun CadScreen(loadError: String?) {
                         drawCircle(mark, 6f, pa); drawCircle(mark, 6f, pb)
                     }
                 }
+                // Construction planes: a see-through square with its name.
+                for (pf in features.filterIsInstance<PlaneFeature>()) {
+                    val f = pf.frame() ?: continue
+                    val m = components.firstOrNull { it.id == pf.componentId }?.placement ?: NativeCore.IDENTITY
+                    val half = 30.0
+                    val corners = listOf(-1.0 to -1.0, 1.0 to -1.0, 1.0 to 1.0, -1.0 to 1.0).mapNotNull { (a, b) ->
+                        val local = doubleArrayOf(f[0] + (f[3] * a + f[6] * b) * half, f[1] + (f[4] * a + f[7] * b) * half, f[2] + (f[5] * a + f[8] * b) * half)
+                        cam.project(app.styluscad.sketch.applyPlacement(m, local))?.let { androidx.compose.ui.geometry.Offset(it[0], it[1]) }
+                    }
+                    if (corners.size == 4) {
+                        val path = androidx.compose.ui.graphics.Path().apply {
+                            moveTo(corners[0].x, corners[0].y); corners.drop(1).forEach { lineTo(it.x, it.y) }; close()
+                        }
+                        drawPath(path, Color(0xFFE3B341).copy(alpha = 0.10f))
+                        drawPath(path, Color(0xFFE3B341), style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
+                    }
+                }
                 // Where a hole goes.
                 val t = toolState
                 if (t?.tool == SolidTool.Hole && t.holeFrame != null) {
@@ -1338,6 +1472,21 @@ private fun CadScreen(loadError: String?) {
                 onSketch = { planeMenuOpen = true },
                 onPlaneMenuDismiss = { planeMenuOpen = false },
                 onPlane = { startSketch(it) },
+                constructionPlanes = features.filterIsInstance<PlaneFeature>().map { it.label },
+                onConstructionPlane = { name ->
+                    planeMenuOpen = false
+                    val pf = features.filterIsInstance<PlaneFeature>().firstOrNull { it.label == name }
+                    val frame = pf?.frame()
+                    if (pf == null || frame == null) sketcher.message = "That plane's values don't work out."
+                    else scope.launch {
+                        withContext(Dispatchers.Default) { NativeCore.setActiveComponent(pf.componentId) }
+                        refreshComponents()
+                        val placement = components.firstOrNull { it.id == pf.componentId }?.placement ?: NativeCore.IDENTITY
+                        sketcher.start(frame, name, placement)
+                        viewer?.lookFrom(app.styluscad.sketch.rotate(placement, Frames.normal(frame)))
+                        leftOpen = true
+                    }
+                },
                 onFacePlane = {
                     planeMenuOpen = false
                     if (components.none { it.bodies > 0 }) sketcher.message = "There's no part to sketch on yet."
@@ -1379,6 +1528,8 @@ private fun CadScreen(loadError: String?) {
                             DropdownMenuItem(text = { Text(label) }, onClick = { viewsMenuOpen = false; viewer?.stepView(step) })
                         }
                         DropdownMenuItem(text = { Text("Fit to screen") }, onClick = { viewsMenuOpen = false; viewer?.fitView() })
+                        DropdownMenuItem(text = { Text(if (section.on) "Section view (on)…" else "Section view…") },
+                            onClick = { viewsMenuOpen = false; sectionOpen = true; applySection(section.copy(on = true)) })
                     }
                 }
             }
@@ -1459,7 +1610,11 @@ private fun CadScreen(loadError: String?) {
                         p, "SOLID", SolidTools,
                         enabled = buildSet {
                             if (canExtrude) { add("Extrude"); add("Revolve") }
-                            if (idle && hasBodies) { add("Fillet"); add("Chamfer"); add("Shell"); add("Hole"); add("Pattern"); add("Measure") }
+                            if (idle && hasBodies) {
+                                add("Fillet"); add("Chamfer"); add("Shell"); add("Hole"); add("Pattern"); add("Measure")
+                                add("Combine"); add("Press/pull"); add("Draft"); add("Split")
+                            }
+                            if (idle) add("Plane")
                             if (idle && activeComponent != null) add("Move")
                             if (idle && components.count { it.bodies > 0 } >= 2) add("Joint")
                         },
@@ -1526,6 +1681,28 @@ private fun CadScreen(loadError: String?) {
                 onEdit = { editStep(it) }, onDelete = { deleteStep(it) },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp, start = 140.dp, end = 140.dp),
             )
+
+            if (sectionOpen) {
+                val shape = RoundedCornerShape(14.dp)
+                Column(
+                    Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 72.dp).width(280.dp)
+                        .background(p.panel, shape).border(1.5.dp, p.accent, shape).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Section view", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Shows the model cut open. Nothing is changed.", color = p.muted, fontSize = 12.sp)
+                    app.styluscad.feature.SectionOptions(section.axis, section.flip, sketchColors,
+                        onAxis = { applySection(section.copy(axis = it)) }, onFlip = { applySection(section.copy(flip = it)) })
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        app.styluscad.feature.SectionValueBox(section.offsetText, sketchColors)
+                    }
+                    app.styluscad.sketch.Keypad(true, sketchColors,
+                        onKey = { key -> applySection(section.copy(offsetText = padInput(section.offsetText, section.fresh, key), fresh = false)) },
+                        onCancel = { sectionOpen = false; applySection(section.copy(on = false)) },
+                        onDone = { sectionOpen = false }, doneLabel = "Keep")
+                    Text("Cancel turns the section off.", color = p.muted, fontSize = 11.sp)
+                }
+            }
 
             toolState?.let { t ->
                 val number = (features.getOrNull(t.editing)?.label)
@@ -1717,6 +1894,8 @@ private fun TopBar(
     onPlaneMenuDismiss: () -> Unit,
     onPlane: (SketchPlane) -> Unit,
     onFacePlane: () -> Unit,
+    constructionPlanes: List<String>,
+    onConstructionPlane: (String) -> Unit,
     onFinishSketch: () -> Unit,
     onFingerDraw: () -> Unit,
     onTheme: () -> Unit,
@@ -1762,6 +1941,9 @@ private fun TopBar(
                             DropdownMenuItem(text = { Text("Sketch on ${plane.label}") }, onClick = { onPlane(plane) })
                         }
                         DropdownMenuItem(text = { Text("Sketch on a face… (tap it)") }, onClick = onFacePlane)
+                        constructionPlanes.forEach { name ->
+                            DropdownMenuItem(text = { Text("Sketch on $name") }, onClick = { onConstructionPlane(name) })
+                        }
                     }
                 }
             }

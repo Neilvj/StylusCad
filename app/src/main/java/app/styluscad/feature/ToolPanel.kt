@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,8 +30,28 @@ enum class SolidTool(val label: String, val selectKinds: Int) {
     Shell("Shell", 1),
     Hole("Hole", 1),
     Pattern("Pattern", 1),
+    Combine("Combine", 1),
+    PressPull("Press/pull", 1),
+    Draft("Draft", 1),
+    Split("Split", 1),
+    Plane("Plane", 1),
     Measure("Measure", 7),
 }
+
+/** Hole sizes for metric screws (mm): clearance, tap drill, heat-set insert hole and depth, cap screw counterbore and depth. */
+data class HoleSize(val name: String, val clearance: Double, val tap: Double, val insert: Double?, val insertDepth: Double?,
+                    val bore: Double, val boreDepth: Double)
+
+val HoleSizes = listOf(
+    HoleSize("M2", 2.4, 1.6, 3.2, 4.0, 4.4, 2.3),
+    HoleSize("M2.5", 2.9, 2.05, 3.6, 5.0, 5.5, 2.8),
+    HoleSize("M3", 3.4, 2.5, 4.0, 5.7, 6.5, 3.4),
+    HoleSize("M4", 4.5, 3.3, 5.6, 8.1, 8.0, 4.4),
+    HoleSize("M5", 5.5, 4.2, 6.4, 9.5, 9.5, 5.4),
+    HoleSize("M6", 6.6, 5.0, 8.0, 12.7, 11.0, 6.4),
+    HoleSize("M8", 9.0, 6.8, null, null, 14.0, 8.6),
+    HoleSize("M10", 11.0, 8.5, null, null, 17.5, 10.6),
+)
 
 /** A number the panel edits. */
 data class ToolField(val label: String, val text: String, val unit: String)
@@ -49,6 +72,12 @@ data class ToolState(
     val fresh: Boolean = true,
     val editing: Int = -1,
     val measureText: String? = null,
+    /** Combine: the body to keep (component and a point on it). */
+    val target: Ref? = null,
+    /** Plane on a face: the face's plane (component coordinates). */
+    val planeBase: DoubleArray? = null,
+    /** Split: construction planes to offer, by name. */
+    val planeNames: List<String> = emptyList(),
 ) {
     /** A field's value: mm for lengths (unit "mm"), plain otherwise. */
     fun value(i: Int): Double? = fields.getOrNull(i)?.let {
@@ -70,11 +99,16 @@ data class ToolState(
         SolidTool.Revolve -> listOf("Operation" to emptyList(), "Axis" to listOf("U axis", "V axis", "Sketch line"))
         SolidTool.Hole -> listOf("Depth" to listOf("Distance", "Through all"), "Type" to listOf("Plain", "Counterbore"))
         SolidTool.Pattern -> listOf("Type" to listOf("Row", "Round"), "Axis" to listOf("X", "Y", "Z"), "Result" to listOf("New bodies", "Join"))
+        SolidTool.Combine -> listOf("Operation" to listOf("Join", "Cut", "Intersect"), "Tools" to listOf("Use up", "Keep"))
+        SolidTool.Draft -> listOf("Pull" to listOf("X", "Y", "Z"))
+        SolidTool.Split -> listOf("Plane" to (listOf("XY", "XZ", "YZ") + planeNames))
+        SolidTool.Plane -> listOf("Base" to listOf("XY", "XZ", "YZ", "Face"))
         else -> emptyList()
     }
 
     /** Fields that apply with the current options. */
     val shownFields: List<Int> get() = when (tool) {
+        SolidTool.Split -> if (option("Plane") in listOf("XY", "XZ", "YZ")) listOf(0) else emptyList()
         SolidTool.Hole -> buildList {
             add(0)
             if (option("Depth") != "Through all") add(1)
@@ -91,6 +125,11 @@ data class ToolState(
         SolidTool.Hole -> if (holeFrame == null) "Tap the face where the hole goes." else "Tap again to move it."
         SolidTool.Pattern -> if (refs.isEmpty()) "Tap the body to copy." else "Body chosen · tap another to change"
         SolidTool.Measure -> if (refs.isEmpty()) "Tap a face, edge or corner. Tap a second to measure between them." else null
+        SolidTool.Combine -> if (target == null) "Tap the body to keep (the target)." else "${refs.size} tool body(s) · tap bodies to combine with it"
+        SolidTool.PressPull -> if (refs.isEmpty()) "Tap a flat face. Positive pulls out, negative pushes in." else "Face chosen · tap another to change"
+        SolidTool.Draft -> if (refs.isEmpty()) "Tap the side faces to tilt (they must run along the pull direction)." else "${refs.size} face(s)"
+        SolidTool.Split -> if (refs.isEmpty()) "Tap the body to split." else "Body chosen · tap another to change"
+        SolidTool.Plane -> if (option("Base") == "Face" && planeBase == null) "Tap a flat face to start from." else null
     }
 
     companion object {
@@ -106,6 +145,12 @@ data class ToolState(
             SolidTool.Pattern -> ToolState(tool, listOf(ToolField("Count", "3", ""), ToolField("Spacing", "20", "mm")),
                 options = mapOf("Type" to "Row", "Axis" to "X", "Result" to "New bodies"), componentId = componentId)
             SolidTool.Measure -> ToolState(tool, emptyList(), componentId = componentId)
+            SolidTool.Combine -> ToolState(tool, emptyList(), options = mapOf("Operation" to "Join", "Tools" to "Use up"), componentId = componentId)
+            SolidTool.PressPull -> ToolState(tool, listOf(ToolField("Distance", "5", "mm")), componentId = componentId)
+            SolidTool.Draft -> ToolState(tool, listOf(ToolField("Angle", "3", "°")), options = mapOf("Pull" to "Z"), componentId = componentId)
+            SolidTool.Split -> ToolState(tool, listOf(ToolField("Offset", "0", "mm")), options = mapOf("Plane" to "XY"), componentId = componentId)
+            SolidTool.Plane -> ToolState(tool, listOf(ToolField("Offset", "10", "mm"), ToolField("Tilt", "0", "°")),
+                options = mapOf("Base" to "XY"), componentId = componentId)
         }
     }
 }
@@ -170,7 +215,29 @@ fun ToolPanel(
             return@Column
         }
 
+        // Ready-made screw holes.
+        if (state.tool == SolidTool.Hole) {
+            Label("Screw size (fills the values)", colors)
+            Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (fit in listOf("Clearance", "Tap drill", "Insert", "Cap screw")) {
+                    SmallChip(fit, state.option("Fit").ifEmpty { "Clearance" } == fit, colors) { onChange(state.copy(options = state.options + ("Fit" to fit))) }
+                }
+            }
+            Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (size in HoleSizes) SmallChip(size.name, false, colors) { onChange(holePreset(state, size)) }
+            }
+            if (state.option("Fit") == "Insert") Text("Insert sizes are typical; check your insert's datasheet.", color = colors.muted, fontSize = 11.sp)
+        }
+
         val shown = state.shownFields
+        if (state.fields.isEmpty() || shown.isEmpty()) {
+            if (error != null) Text(error, color = Color(0xFFFF9F43), fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onCancel) { Text("Cancel") }
+                TextButton(onClick = onOk) { Text("OK") }
+            }
+            return@Column
+        }
         for (row in shown.chunked(2)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (i in row) {
@@ -186,7 +253,59 @@ fun ToolPanel(
     }
 }
 
+@Composable
+private fun SmallChip(label: String, on: Boolean, colors: SketchColors, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    androidx.compose.foundation.layout.Box(
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+        modifier = Modifier
+            .heightIn(min = 40.dp)
+            .background(if (on) colors.line.copy(alpha = 0.25f) else colors.border.copy(alpha = 0.35f), shape)
+            .then(if (on) Modifier.border(1.dp, colors.line, shape) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+    ) {
+        Text(label, color = colors.text, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+    }
+}
+
+/** Fills the hole values for a screw size, shown in the current unit. */
+private fun holePreset(state: ToolState, size: HoleSize): ToolState {
+    val fmt = app.styluscad.model.Values::fmtLength
+    val f = state.fields.toMutableList()
+    var options = state.options
+    when (state.option("Fit").ifEmpty { "Clearance" }) {
+        "Tap drill" -> { f[0] = f[0].copy(text = fmt(size.tap)); options = options + ("Type" to "Plain") }
+        "Insert" -> {
+            f[0] = f[0].copy(text = fmt(size.insert ?: size.clearance))
+            size.insertDepth?.let { f[1] = f[1].copy(text = fmt(it)); options = options + ("Depth" to "Distance") }
+            options = options + ("Type" to "Plain")
+        }
+        "Cap screw" -> {
+            f[0] = f[0].copy(text = fmt(size.clearance))
+            f[2] = f[2].copy(text = fmt(size.bore)); f[3] = f[3].copy(text = fmt(size.boreDepth))
+            options = options + ("Type" to "Counterbore")
+        }
+        else -> { f[0] = f[0].copy(text = fmt(size.clearance)); options = options + ("Type" to "Plain") }
+    }
+    return state.copy(fields = f, options = options + ("Fit" to state.option("Fit").ifEmpty { "Clearance" }), field = 0, fresh = true)
+}
+
 /** Round patterns usually turn round Z. */
 @Suppress("UNUSED_PARAMETER")
 private fun axisDefault(type: String, s: ToolState): Map<String, String> =
     if (type == "Round") s.options + ("Axis" to "Z") else s.options
+
+/** Section view options: which axis it cuts across, and which side stays. */
+@Composable
+fun SectionOptions(axis: Int, flip: Boolean, colors: SketchColors, onAxis: (Int) -> Unit, onFlip: (Boolean) -> Unit) {
+    Label("Cut across", colors)
+    Segmented(listOf("X", "Y", "Z"), listOf("X", "Y", "Z")[axis], colors) { onAxis(listOf("X", "Y", "Z").indexOf(it)) }
+    Label("Keep", colors)
+    Segmented(listOf("Below", "Above"), if (flip) "Above" else "Below", colors) { onFlip(it == "Above") }
+}
+
+@Composable
+fun androidx.compose.foundation.layout.RowScope.SectionValueBox(text: String, colors: SketchColors) {
+    ValueBox("Position", text, true, colors) {}
+}

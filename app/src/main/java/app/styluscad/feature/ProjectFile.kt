@@ -447,6 +447,17 @@ object ProjectFile {
             is MoveFeature -> JSONObject().put("type", "move").put("component", f.componentId).put("name", f.name)
                 .put("x", f.settings.xText).put("y", f.settings.yText).put("z", f.settings.zText)
                 .put("angle", f.settings.angleText).put("axis", f.settings.axis)
+            is CombineFeature -> JSONObject().put("type", "combine").put("target", f.targetId).put("targetPoint", JSONArray(f.targetPoint.toList()))
+                .put("tools", refsJson(f.tools)).put("operation", f.operation).put("keepTools", f.keepTools).put("number", f.number)
+            is PressPullFeature -> JSONObject().put("type", "pressPull").put("component", f.componentId).put("face", refsJson(listOf(f.face)))
+                .put("distance", f.distanceText).put("number", f.number)
+            is DraftFeature -> JSONObject().put("type", "draft").put("component", f.componentId).put("faces", refsJson(f.faces))
+                .put("axis", f.axis).put("angle", f.angleText).put("number", f.number)
+            is SplitFeature -> JSONObject().put("type", "split").put("component", f.componentId).put("body", refsJson(listOf(f.body)))
+                .put("base", f.base).put("offset", f.offsetText).put("frame", f.frame?.let { JSONArray(it.toList()) } ?: JSONObject.NULL)
+                .put("number", f.number)
+            is PlaneFeature -> JSONObject().put("type", "plane").put("component", f.componentId).put("base", f.base)
+                .put("baseFrame", JSONArray(f.baseFrame.toList())).put("offset", f.offsetText).put("angle", f.angleText).put("number", f.number)
             is JointFeature -> JSONObject().put("type", "joint").put("name", f.name).put("kind", f.record.kind.name)
                 .put("moving", f.record.movingId).put("movingFrame", JSONArray(f.record.movingFrame.toList()))
                 .put("fixed", f.record.fixedId).put("fixedFrame", JSONArray(f.record.fixedFrame.toList()))
@@ -484,6 +495,16 @@ object ProjectFile {
             }
             "move" -> MoveFeature(id, o.optString("name"), MoveSettings(xText = o.optString("x", "0"), yText = o.optString("y", "0"),
                 zText = o.optString("z", "0"), angleText = o.optString("angle", "0"), axis = o.optInt("axis", 2)))
+            "combine" -> CombineFeature(o.optInt("target", 1), doublesOf(o.optJSONArray("targetPoint")), refsFrom(o.optJSONArray("tools")),
+                o.optInt("operation"), o.optBoolean("keepTools"), n)
+            "pressPull" -> refsFrom(o.optJSONArray("face")).firstOrNull()?.let { PressPullFeature(id, it, o.optString("distance", "5 [mm]"), n) }
+            "draft" -> DraftFeature(id, refsFrom(o.optJSONArray("faces")), o.optInt("axis", 2), o.optString("angle", "3"), n)
+            "split" -> refsFrom(o.optJSONArray("body")).firstOrNull()?.let {
+                SplitFeature(id, it, o.optString("base", "XY"), o.optString("offset", "0 [mm]"),
+                    if (o.isNull("frame")) null else doublesOf(o.optJSONArray("frame")), n)
+            }
+            "plane" -> PlaneFeature(id, o.optString("base", "XY"), doublesOf(o.optJSONArray("baseFrame")), o.optString("offset", "0 [mm]"),
+                o.optString("angle", "0"), n)
             "joint" -> JointKind.entries.firstOrNull { it.name == o.optString("kind") }?.let { kind ->
                 JointFeature(JointRecord(kind, o.getInt("moving"), doublesOf(o.optJSONArray("movingFrame")), o.getInt("fixed"),
                     doublesOf(o.optJSONArray("fixedFrame")), o.optBoolean("flip"), o.optDouble("value", 0.0)), o.optString("name"))

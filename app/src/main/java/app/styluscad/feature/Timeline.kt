@@ -249,3 +249,101 @@ object Timeline {
         return list
     }
 }
+
+// ---- Combine, press/pull, draft, split, construction planes ----
+
+/** Plane maths on frames (origin, u, v: 9 numbers). */
+object Frames {
+    fun standard(name: String): DoubleArray? = app.styluscad.sketch.SketchPlane.entries.firstOrNull { it.name == name }?.frame
+
+    fun normal(f: DoubleArray) = doubleArrayOf(
+        f[4] * f[8] - f[5] * f[7], f[5] * f[6] - f[3] * f[8], f[3] * f[7] - f[4] * f[6],
+    )
+
+    /** Moved [offset] mm along its normal, then tilted [angleDeg] about its u axis. */
+    fun shifted(f: DoubleArray, offset: Double, angleDeg: Double): DoubleArray {
+        val n = normal(f)
+        val a = Math.toRadians(angleDeg)
+        val c = kotlin.math.cos(a); val s = kotlin.math.sin(a)
+        return doubleArrayOf(
+            f[0] + n[0] * offset, f[1] + n[1] * offset, f[2] + n[2] * offset,
+            f[3], f[4], f[5],
+            f[6] * c + n[0] * s, f[7] * c + n[1] * s, f[8] * c + n[2] * s,
+        )
+    }
+
+    /** A frame from one component's coordinates into another's (placements 3x4). */
+    fun moved(f: DoubleArray, from: DoubleArray, to: DoubleArray): DoubleArray {
+        val o = app.styluscad.sketch.unapplyPlacement(to, app.styluscad.sketch.applyPlacement(from, f.copyOfRange(0, 3)))
+        val u = app.styluscad.sketch.unrotate(to, app.styluscad.sketch.rotate(from, f.copyOfRange(3, 6)))
+        val v = app.styluscad.sketch.unrotate(to, app.styluscad.sketch.rotate(from, f.copyOfRange(6, 9)))
+        return o + u + v
+    }
+}
+
+data class CombineFeature(
+    val targetId: Int, val targetPoint: DoubleArray, val tools: List<Ref>, val operation: Int, val keepTools: Boolean, val number: Int,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "Combine $number"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean) = NativeCore.combine(targetId, targetPoint, tools.encode(), operation, keepTools, commit)
+}
+
+data class PressPullFeature(
+    val componentId: Int, val face: Ref, val distanceText: String, val number: Int,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "Press/pull $number"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean): String {
+        val d = Values.length(distanceText) ?: return "The distance isn't a value."
+        return NativeCore.pressPull(componentId, face.encode(), d, commit)
+    }
+}
+
+data class DraftFeature(
+    val componentId: Int, val faces: List<Ref>, val axis: Int, val angleText: String, val number: Int,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "Draft $number"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean): String {
+        val a = Values.number(angleText) ?: return "The angle isn't a value."
+        return NativeCore.draft(componentId, faces.encode(), axis, a, commit)
+    }
+}
+
+/** base: XY, XZ or YZ (moved by offset), or a construction plane's frame kept in [frame]. */
+data class SplitFeature(
+    val componentId: Int, val body: Ref, val base: String, val offsetText: String, val frame: DoubleArray?, val number: Int,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "Split $number"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean): String {
+        val plane = Frames.standard(base)?.let { f ->
+            Frames.shifted(f, Values.length(offsetText) ?: return "The offset isn't a value.", 0.0)
+        } ?: frame ?: return "The split plane is missing."
+        return NativeCore.split(componentId, body.encode(), plane, commit)
+    }
+}
+
+/** A plane to sketch on or split with: a standard plane or a face, moved and tilted. */
+data class PlaneFeature(
+    val componentId: Int, val base: String, val baseFrame: DoubleArray, val offsetText: String, val angleText: String, val number: Int,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "Plane $number"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean): String {
+        if (frame() == null) return "The plane's values don't work out."
+        return ""
+    }
+    /** The plane in its component's coordinates. */
+    fun frame(): DoubleArray? {
+        val off = Values.length(offsetText) ?: return null
+        val angle = Values.number(angleText) ?: return null
+        return Frames.shifted(baseFrame, off, angle)
+    }
+}
