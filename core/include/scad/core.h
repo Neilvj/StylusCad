@@ -80,10 +80,12 @@ enum class ExtrudeOperation : int { NewBody = 0, Join = 1, Cut = 2 };
 //      0 = polygon: pointCount, u0, v0, u1, v1, ...
 //      1 = circle:  cu, cv, radius ]
 // The first loop of a region is its outline, the rest are holes.
+// startOffsetMm moves the start away from the sketch plane along its normal
+// (negative = behind it), before the distance is applied.
 // With commit = false the design is unchanged (a preview).
 // Returns "" on success, otherwise a message for the user.
-std::string designExtrude(int plane, const std::vector<double>& profile, double distanceMm, bool symmetric,
-                          bool flip, ExtrudeOperation operation, bool commit, Model& out);
+std::string designExtrude(int plane, const std::vector<double>& profile, double distanceMm, double startOffsetMm,
+                          bool symmetric, bool flip, ExtrudeOperation operation, bool commit, Model& out);
 
 // Steps back one committed change. False when there's nothing to undo.
 bool designUndo(Model& out);

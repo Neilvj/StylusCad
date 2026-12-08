@@ -91,12 +91,12 @@ Java_app_styluscad_NativeCore_undoDesign(JNIEnv* /*env*/, jobject /*thiz*/) {
 // Returns "" on success (the result is then the model on screen), or an error.
 JNIEXPORT jstring JNICALL
 Java_app_styluscad_NativeCore_extrude(JNIEnv* env, jobject /*thiz*/, jint plane, jdoubleArray jprofile,
-                                      jdouble distance, jboolean symmetric, jboolean flip, jint operation,
+                                      jdouble distance, jdouble startOffset, jboolean symmetric, jboolean flip, jint operation,
                                       jboolean commit) {
     std::vector<double> profile(std::size_t(env->GetArrayLength(jprofile)));
     env->GetDoubleArrayRegion(jprofile, 0, jsize(profile.size()), profile.data());
     scad::Model model;
-    const std::string error = scad::designExtrude(plane, profile, distance, symmetric, flip,
+    const std::string error = scad::designExtrude(plane, profile, distance, startOffset, symmetric, flip,
                                                   scad::ExtrudeOperation(operation), commit, model);
     if (error.empty()) show(std::move(model));
     return toJava(env, error);

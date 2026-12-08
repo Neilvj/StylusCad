@@ -151,8 +151,8 @@ void designCurrent(Model& out) {
     out = gState.shown;
 }
 
-std::string designExtrude(int plane, const std::vector<double>& profile, double distanceMm, bool symmetric,
-                          bool flip, ExtrudeOperation operation, bool commit, Model& out) {
+std::string designExtrude(int plane, const std::vector<double>& profile, double distanceMm, double startOffsetMm,
+                          bool symmetric, bool flip, ExtrudeOperation operation, bool commit, Model& out) {
     try {
         State current;
         {
@@ -176,15 +176,20 @@ std::string designExtrude(int plane, const std::vector<double>& profile, double 
 
         gp_Vec dir(f.n);
         if (flip) dir.Reverse();
-        gp_Trsf shift;  // symmetric: start half the distance behind the plane
-        if (symmetric) shift.SetTranslation(dir * (-distanceMm / 2));
+        // Where the extrusion starts: the start offset (along the plane's own
+        // normal, whatever the direction), minus half the distance if symmetric.
+        gp_Vec startShift = gp_Vec(f.n) * startOffsetMm;
+        if (symmetric) startShift += dir * (-distanceMm / 2);
+        gp_Trsf shift;
+        shift.SetTranslation(startShift);
+        const bool moved = startShift.Magnitude() > 1e-9;
 
         BRep_Builder builder;
         TopoDS_Compound tool;
         builder.MakeCompound(tool);
         for (const TopoDS_Face& face : faces) {
-            const TopoDS_Shape base = symmetric ? BRepBuilderAPI_Transform(face, shift, Standard_True).Shape()
-                                                : TopoDS_Shape(face);
+            const TopoDS_Shape base = moved ? BRepBuilderAPI_Transform(face, shift, Standard_True).Shape()
+                                            : TopoDS_Shape(face);
             BRepPrimAPI_MakePrism prism(base, dir * distanceMm);
             if (!prism.IsDone()) return "The extrusion couldn't be built.";
             builder.Add(tool, prism.Shape());

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,14 +26,28 @@ import app.styluscad.sketch.SketchColors
 
 enum class ExtrudeOp(val label: String, val code: Int) { NewBody("New body", 0), Join("Join", 1), Cut("Cut", 2) }
 
+/** Which value the keypad is typing into. */
+enum class ExtrudeField { Distance, Offset }
+
 /** Everything the extrude panel edits. */
 data class ExtrudeSettings(
     val operation: ExtrudeOp = ExtrudeOp.NewBody,
     val symmetric: Boolean = false,
     val flip: Boolean = false,
     val distanceText: String = "10",
-    val fresh: Boolean = true, // first key replaces the distance
-)
+    val offsetText: String = "0",
+    val field: ExtrudeField = ExtrudeField.Distance,
+    val fresh: Boolean = true, // first key replaces the value of the selected field
+) {
+    val distance get() = distanceText.toDoubleOrNull()
+    val offset get() = offsetText.toDoubleOrNull() ?: 0.0
+
+    /** Applies a keypad key to whichever field is selected. */
+    fun withKey(key: String, input: (String, Boolean, String) -> String): ExtrudeSettings = when (field) {
+        ExtrudeField.Distance -> copy(distanceText = input(distanceText, fresh, key), fresh = false)
+        ExtrudeField.Offset -> copy(offsetText = input(offsetText, fresh, key), fresh = false)
+    }
+}
 
 /**
  * Extrude options and distance, with a keypad. Every change is previewed
@@ -53,7 +68,7 @@ fun ExtrudePanel(
     val shape = RoundedCornerShape(14.dp)
     Column(
         modifier
-            .width(260.dp)
+            .width(280.dp)
             .background(colors.panel, shape)
             .border(1.5.dp, colors.line, shape)
             .padding(12.dp),
@@ -76,15 +91,44 @@ fun ExtrudePanel(
             }
         }
 
-        Label(if (settings.symmetric) "Total distance" else "Distance", colors)
-        Box(
-            Modifier.fillMaxWidth().background(colors.border.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-        ) {
-            Text("${settings.distanceText.ifEmpty { "0" }} mm", color = colors.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        // Tap a value to type into it.
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ValueBox(
+                label = if (settings.symmetric) "Total distance" else "Distance",
+                text = settings.distanceText,
+                selected = settings.field == ExtrudeField.Distance,
+                colors = colors,
+                onClick = { onChange(settings.copy(field = ExtrudeField.Distance, fresh = true)) },
+            )
+            ValueBox(
+                label = "Start offset",
+                text = settings.offsetText,
+                selected = settings.field == ExtrudeField.Offset,
+                colors = colors,
+                onClick = { onChange(settings.copy(field = ExtrudeField.Offset, fresh = true)) },
+            )
         }
         if (error != null) Text(error, color = Color(0xFFFF9F43), fontSize = 13.sp)
-        Keypad(allowNegative = false, colors = colors, onKey = onKey, onCancel = onCancel, onDone = onOk, doneLabel = "OK")
+        Keypad(
+            allowNegative = settings.field == ExtrudeField.Offset,
+            colors = colors, onKey = onKey, onCancel = onCancel, onDone = onOk, doneLabel = "OK",
+        )
+    }
+}
+
+@Composable
+private fun RowScope.ValueBox(label: String, text: String, selected: Boolean, colors: SketchColors, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    Column(
+        Modifier
+            .weight(1f)
+            .background(if (selected) colors.panel else colors.border.copy(alpha = 0.35f), shape)
+            .border(if (selected) 2.dp else 0.dp, if (selected) colors.line else Color.Transparent, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Text(label.uppercase(), color = colors.muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        Text("${text.ifEmpty { "0" }} mm", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

@@ -44,25 +44,39 @@ int main() {
         const std::vector<double> plate = {1, 2,
             0, 4, 0, 0, 40, 0, 40, 20, 0, 20,   // outline
             1, 20, 10, 5};                      // hole
-        std::string err = scad::designExtrude(0, plate, 10, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+        std::string err = scad::designExtrude(0, plate, 10, 0, false, false, scad::ExtrudeOperation::NewBody, true, shown);
         bool ok = err.empty() && std::abs(shown.mesh.max[2] - 10) < 1e-3 && std::abs(shown.mesh.max[0] - 40) < 1e-3;
         std::printf("[%s] Extrude plate: %s z max %.2f\n", ok ? "PASS" : "FAIL", err.c_str(), shown.mesh.max[2]);
         if (!ok) ++failures;
 
         const std::vector<double> pin = {1, 1, 1, 5, 5, 3};
-        err = scad::designExtrude(0, pin, 30, true, false, scad::ExtrudeOperation::Cut, true, shown);
+        err = scad::designExtrude(0, pin, 30, 0, true, false, scad::ExtrudeOperation::Cut, true, shown);
         ok = err.empty() && std::abs(shown.mesh.max[2] - 10) < 1e-3;
         std::printf("[%s] Cut through: %s\n", ok ? "PASS" : "FAIL", err.c_str());
         if (!ok) ++failures;
 
         const std::vector<double> boss = {1, 1, 1, 20, 5, 4};  // circle on XZ at x 20, z 5
-        err = scad::designExtrude(1, boss, 8, false, false, scad::ExtrudeOperation::Join, true, shown);
+        err = scad::designExtrude(1, boss, 8, 0, false, false, scad::ExtrudeOperation::Join, true, shown);
         ok = err.empty() && shown.mesh.min[1] < -7.99;  // XZ extrudes towards -Y
         std::printf("[%s] Join boss on XZ: %s y min %.2f\n", ok ? "PASS" : "FAIL", err.c_str(), shown.mesh.min[1]);
         if (!ok) ++failures;
 
         ok = scad::designUndo(shown) && shown.mesh.min[1] > -0.01;
         std::printf("[%s] Undo\n", ok ? "PASS" : "FAIL");
+        if (!ok) ++failures;
+
+        // Start offset: a 5 mm tall block starting 20 mm above XY.
+        scad::designClear(shown);
+        const std::vector<double> square = {1, 1, 0, 4, 0, 0, 10, 0, 10, 10, 0, 10};
+        err = scad::designExtrude(0, square, 5, 20, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+        ok = err.empty() && std::abs(shown.mesh.min[2] - 20) < 1e-3 && std::abs(shown.mesh.max[2] - 25) < 1e-3;
+        std::printf("[%s] Start offset: z %.2f..%.2f %s\n", ok ? "PASS" : "FAIL", shown.mesh.min[2], shown.mesh.max[2], err.c_str());
+        if (!ok) ++failures;
+
+        // Offset is along the plane normal even when flipped: z 20 down to 15.
+        err = scad::designExtrude(0, square, 5, 20, false, true, scad::ExtrudeOperation::NewBody, false, shown);
+        ok = err.empty() && std::abs(shown.mesh.min[2] - 15) < 1e-3;
+        std::printf("[%s] Offset + flip: z min %.2f\n", ok ? "PASS" : "FAIL", shown.mesh.min[2]);
         if (!ok) ++failures;
     }
     return failures == 0 ? 0 : 1;

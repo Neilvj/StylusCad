@@ -34,11 +34,12 @@ object NativeCore {
 
     /**
      * Extrudes sketch profiles (layout in core.h). operation: 0 new body,
-     * 1 join, 2 cut. commit = false shows a preview only.
+     * 1 join, 2 cut. startOffset (mm) moves the start off the sketch plane.
+     * commit = false shows a preview only.
      * Returns "" on success, otherwise a message for the user.
      */
     external fun extrude(
-        plane: Int, profile: DoubleArray, distance: Double,
+        plane: Int, profile: DoubleArray, distance: Double, startOffset: Double,
         symmetric: Boolean, flip: Boolean, operation: Int, commit: Boolean,
     ): String
 

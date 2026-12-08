@@ -230,10 +230,10 @@ private fun CadScreen(loadError: String?) {
         previewJob?.cancel()
         previewJob = scope.launch {
             delay(150) // wait for typing to pause
-            val distance = settings.distanceText.toDoubleOrNull() ?: 0.0
+            val distance = settings.distance ?: 0.0
             val (profile, _) = sketch.profileData()
             val result = withContext(Dispatchers.Default) {
-                val error = NativeCore.extrude(sketch.plane.ordinal, profile, distance, settings.symmetric,
+                val error = NativeCore.extrude(sketch.plane.ordinal, profile, distance, settings.offset, settings.symmetric,
                     settings.flip, settings.operation.code, false)
                 error to (if (error.isEmpty()) NativeCore.currentModel() else null)
             }
@@ -270,13 +270,16 @@ private fun CadScreen(loadError: String?) {
     fun commitExtrude() {
         val sketch = extrudeSketch ?: return
         val settings = extrudeSettings
-        val distance = settings.distanceText.toDoubleOrNull()
+        val distance = settings.distance
         if (distance == null || distance <= 0) { extrudeError = "Type a distance above zero."; return }
+        if (settings.offsetText.isNotEmpty() && settings.offsetText != "-" && settings.offsetText.toDoubleOrNull() == null) {
+            extrudeError = "The start offset isn't a number."; return
+        }
         previewJob?.cancel()
         scope.launch {
             val (profile, _) = sketch.profileData()
             val result = withContext(Dispatchers.Default) {
-                val error = NativeCore.extrude(sketch.plane.ordinal, profile, distance, settings.symmetric,
+                val error = NativeCore.extrude(sketch.plane.ordinal, profile, distance, settings.offset, settings.symmetric,
                     settings.flip, settings.operation.code, true)
                 error to (if (error.isEmpty()) NativeCore.currentModel() else null)
             }
@@ -470,10 +473,7 @@ private fun CadScreen(loadError: String?) {
                     colors = sketchColors,
                     onChange = { extrudeSettings = it; previewExtrude(it) },
                     onKey = { key ->
-                        val next = extrudeSettings.copy(
-                            distanceText = padInput(extrudeSettings.distanceText, extrudeSettings.fresh, key),
-                            fresh = false,
-                        )
+                        val next = extrudeSettings.withKey(key, ::padInput)
                         extrudeSettings = next
                         previewExtrude(next)
                     },
