@@ -119,8 +119,8 @@ private fun CadScreen(loadError: String?) {
     var showChecks by remember { mutableStateOf(false) }
     var viewer by remember { mutableStateOf<ModelViewer?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
-    var modelName by remember { mutableStateOf("Test bracket") }
-    var timelineSteps by remember { mutableStateOf(listOf("Box", "Cylinder", "Cut")) }
+    var modelName by remember { mutableStateOf("Untitled") }
+    var timelineSteps by remember { mutableStateOf(emptyList<String>()) }
     var busy by remember { mutableStateOf<String?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -139,16 +139,8 @@ private fun CadScreen(loadError: String?) {
         CubeColors(Color(0xFFDDE3E9), Color(0xFFFFFFFF), Color(0xFF5B6672), Color(0xFF101317), p.accent)
     }
 
-    // Mesh the test part on a worker thread, then hand it to the viewer.
-    LaunchedEffect(viewer) {
-        val v = viewer ?: return@LaunchedEffect
-        if (loadError != null) return@LaunchedEffect
-        val model = withContext(Dispatchers.Default) {
-            NativeCore.loadTestPart()
-            NativeCore.currentModel()
-        }
-        v.setModel(model)
-    }
+    // Start with an empty design; the test bracket is in the menu.
+    LaunchedEffect(viewer) { viewer?.clearModel() }
 
     // Opening a file: copy it into the app's cache (Android hands us a
     // content link, not a path), then let the C++ core read it.

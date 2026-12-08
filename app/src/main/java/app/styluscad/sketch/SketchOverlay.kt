@@ -4,39 +4,35 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -232,30 +228,128 @@ private fun DimensionBox(controller: SketchController, target: DimTarget, anchor
                 fontWeight = if (isSet) FontWeight.SemiBold else FontWeight.Normal)
         }
     } else {
-        var value by remember(target.key) { mutableStateOf(TextFieldValue(shown, TextRange(0, shown.length))) }
-        val focus = remember { FocusRequester() }
-        LaunchedEffect(target.key) { focus.requestFocus() }
+        // Our own number pad: opens on every tap, pen or finger, and keeps
+        // the drawing visible (the system keyboard stays hidden for the pen).
+        var text by remember(target.key) { mutableStateOf(shown) }
+        var fresh by remember(target.key) { mutableStateOf(true) } // first key replaces the value
+        fun press(key: String) {
+            text = when (key) {
+                "⌫" -> if (fresh) "" else text.dropLast(1)
+                "−" -> if (text.startsWith("-")) text.drop(1) else "-$text"
+                "." -> if ("." in text && !fresh) text else (if (fresh) "0." else "$text.")
+                else -> if (fresh || text == "0") key else text + key
+            }
+            fresh = false
+        }
         fun apply() {
-            val number = value.text.replace(',', '.').trim().toDoubleOrNull()
+            val number = text.toDoubleOrNull()
             if (number == null) { controller.message = "Type a number, like 25 or 12.5."; return }
             if (controller.setDimension(target, number)) controller.editing = null
         }
-        Box(
-            boxModifier
+        NumberPad(
+            anchor = anchor,
+            title = when (target.kind) {
+                DimKind.Length -> if (target.role.isNotEmpty()) target.role.replaceFirstChar { it.uppercase() } else "Length"
+                DimKind.Angle -> "Angle"
+                DimKind.Diameter -> "Diameter"
+            },
+            text = text,
+            unit = if (target.kind == DimKind.Angle) "°" else "mm",
+            allowNegative = target.kind == DimKind.Angle,
+            colors = colors,
+            onKey = ::press,
+            onDone = ::apply,
+            onCancel = { controller.editing = null },
+        )
+    }
+}
+
+/** Compact keypad shown beside a dimension box. */
+@Composable
+private fun NumberPad(
+    anchor: Offset,
+    title: String,
+    text: String,
+    unit: String,
+    allowNegative: Boolean,
+    colors: SketchColors,
+    onKey: (String) -> Unit,
+    onDone: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    var parent by remember { mutableStateOf(IntSize.Zero) }
+    val shape = RoundedCornerShape(14.dp)
+    Box(Modifier.fillMaxSize().onSizeChanged { parent = it }) {
+        Column(
+            Modifier
+                .offset {
+                    // Beside the box, kept on screen.
+                    val x = (anchor.x + 40).roundToInt().coerceIn(8, (parent.width - size.width - 8).coerceAtLeast(8))
+                    val y = (anchor.y - size.height / 2).roundToInt().coerceIn(8, (parent.height - size.height - 8).coerceAtLeast(8))
+                    IntOffset(x, y)
+                }
+                .onSizeChanged { size = it }
+                .width(232.dp)
                 .background(colors.panel, shape)
-                .border(2.dp, colors.line, shape)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .border(1.5.dp, colors.line, shape)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            BasicTextField(
-                value = value,
-                onValueChange = { value = it },
-                singleLine = true,
-                textStyle = TextStyle(color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
-                cursorBrush = SolidColor(colors.line),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { apply() }),
-                modifier = Modifier.width(88.dp).focusRequester(focus),
+            Text(title, color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Box(
+                Modifier.fillMaxWidth().background(colors.border.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text("${text.ifEmpty { "0" }} $unit", color = colors.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            }
+            val rows = listOf(
+                listOf("7", "8", "9", "⌫"),
+                listOf("4", "5", "6", if (allowNegative) "−" else ""),
+                listOf("1", "2", "3", "."),
             )
+            for (row in rows) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (key in row) PadKey(key, colors, enabled = key.isNotEmpty()) { onKey(key) }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PadKey("0", colors) { onKey("0") }
+                PadKey("Cancel", colors, weight = 1.2f) { onCancel() }
+                PadKey("Done", colors, weight = 1.8f, primary = true) { onDone() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.PadKey(
+    label: String,
+    colors: SketchColors,
+    enabled: Boolean = true,
+    weight: Float = 1f,
+    primary: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .weight(weight)
+            .height(48.dp)
+            .background(
+                when {
+                    primary -> colors.line
+                    enabled -> colors.border.copy(alpha = 0.35f)
+                    else -> Color.Transparent
+                },
+                shape,
+            )
+            .clickable(enabled = enabled, onClick = onClick),
+    ) {
+        if (enabled) {
+            Text(label, color = if (primary) Color.White else colors.text,
+                fontSize = if (label.length > 1 && label != "⌫") 14.sp else 18.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
