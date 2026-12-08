@@ -89,7 +89,9 @@ fun SketchOverlay(
                 drawSketch(active, cam, color, showPoints = true)
                 // Selection, constraint picks and the offset target stand out in orange.
                 val mark = Color(0xFFFF9F43)
-                val marked = listOfNotNull(controller.selected, controller.offsetTarget) + controller.picks.mapNotNull { it.entity }
+                // Offset: the whole connected shape lights up, as that's what gets copied.
+                val offsetShape = controller.offsetTarget?.let { active.chainEntities(it) }.orEmpty()
+                val marked = listOfNotNull(controller.selected) + offsetShape + controller.picks.mapNotNull { it.entity }
                 for (e in marked) drawEntity(active, e, cam, mark, 6f)
                 for (pk in controller.picks) pk.point?.let { p ->
                     cam.project(active.toWorld(p.x, p.y))?.let { drawCircle(mark, radius = 9f, center = Offset(it[0], it[1])) }

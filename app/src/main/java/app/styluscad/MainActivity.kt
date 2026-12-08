@@ -1447,7 +1447,7 @@ private fun CadScreen(loadError: String?) {
             sketcher.sketch?.let { sk ->
                 val dof = sk.degreesOfFreedom
                 val done = dof == 0 && sk.entities.isNotEmpty()
-                val what = if (sketcher.editOf != null) "Changing sketch on ${sk.label}" else "Sketch on ${sk.label}"
+                val what = if (sketcher.editOf != null) "Editing sketch on ${sk.label}" else "Sketch on ${sk.label}"
                 val status = when {
                     sk.entities.isEmpty() -> "$what · draw with the pen"
                     done -> "$what · fully constrained"
@@ -1845,8 +1845,8 @@ private fun TimelineBar(
                             DropdownMenu(expanded = menuIndex == i, onDismissRequest = onDismissMenu) {
                                 step.error?.let { DropdownMenuItem(text = { Text(it, color = failed, fontSize = 13.sp) }, onClick = onDismissMenu) }
                                 when {
-                                    step is SketchFeature -> DropdownMenuItem(text = { Text("Change sketch") }, onClick = { onEdit(i) })
-                                    step.editable -> DropdownMenuItem(text = { Text("Change values") }, onClick = { onEdit(i) })
+                                    step is SketchFeature -> DropdownMenuItem(text = { Text("Edit sketch") }, onClick = { onEdit(i) })
+                                    step.editable -> DropdownMenuItem(text = { Text("Edit values") }, onClick = { onEdit(i) })
                                 }
                                 DropdownMenuItem(text = { Text("Delete step") }, onClick = { onDelete(i) })
                             }

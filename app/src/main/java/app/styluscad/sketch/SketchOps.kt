@@ -220,12 +220,38 @@ fun Sketch.trim(e: SketchEntity, x: Double, y: Double, tolerance: Double): Strin
 
 // ---- Offset ----
 
-/** The chain of lines and arcs connected to [e] through points shared by exactly two of them. */
-private fun Sketch.chainOf(e: SketchEntity): Pair<List<Triple<SketchEntity, SketchPoint, SketchPoint>>, Boolean> {
+/**
+ * The whole connected shape [e] is part of: lines and arcs joined end to
+ * end, in drawing order, as (entity, from, to) with the entity's own end
+ * points. Ends that sit on the same spot count as joined even when they
+ * are separate points. Returns the steps and whether the shape is closed.
+ */
+internal fun Sketch.chainOf(e: SketchEntity): Pair<List<Triple<SketchEntity, SketchPoint, SketchPoint>>, Boolean> {
+    if (e is SketchEntity.Circle) return listOf(Triple(e, e.center, e.center)) to true
     val edges = entities.filter { it is SketchEntity.Line || it is SketchEntity.Arc }
+    // One representative point per spot.
+    val canon = HashMap<SketchPoint, SketchPoint>()
+    val reps = ArrayList<SketchPoint>()
+    for (x in edges) for (p in x.ends) if (p !in canon) {
+        canon[p] = reps.firstOrNull { hypot(it.x - p.x, it.y - p.y) < 1e-6 } ?: p.also { reps += it }
+    }
     val byPoint = HashMap<SketchPoint, MutableList<SketchEntity>>()
-    for (x in edges) for (p in x.ends) byPoint.getOrPut(p) { mutableListOf() } += x
-    fun nextAt(p: SketchPoint, from: SketchEntity) = byPoint[p]?.takeIf { it.size == 2 }?.firstOrNull { it !== from }
+    for (x in edges) for (p in x.ends) byPoint.getOrPut(canon.getValue(p)) { mutableListOf() } += x
+    fun spot(p: SketchPoint) = canon.getValue(p)
+    fun other(x: SketchEntity, at: SketchPoint) = if (spot(x.ends[0]) === spot(at)) x.ends[1] else x.ends[0]
+    fun own(x: SketchEntity, at: SketchPoint) = if (spot(x.ends[0]) === spot(at)) x.ends[0] else x.ends[1]
+    // Where several pieces meet, carry on along the one that turns least.
+    fun nextAt(at: SketchPoint, from: SketchEntity): SketchEntity? {
+        val options = byPoint[spot(at)]?.filter { it !== from } ?: return null
+        if (options.size <= 1) return options.firstOrNull()
+        val back = other(from, at)
+        val inX = at.x - back.x; val inY = at.y - back.y
+        return options.maxByOrNull { o ->
+            val n = other(o, at)
+            val outX = n.x - at.x; val outY = n.y - at.y
+            (inX * outX + inY * outY) / (hypot(inX, inY) * hypot(outX, outY) + 1e-12)
+        }
+    }
 
     // Walk back to the chain's start (or round once if closed).
     var cur = e
@@ -237,24 +263,29 @@ private fun Sketch.chainOf(e: SketchEntity): Pair<List<Triple<SketchEntity, Sket
         val prev = nextAt(p, cur) ?: break
         if (prev === e) { closed = true; break }
         if (prev in seen) break
-        p = if (prev.ends[0] === p) prev.ends[1] else prev.ends[0]
+        p = other(prev, p)
         cur = prev
     }
-    // Now walk forward from cur, starting at point p.
+    // Now walk forward from there.
     val steps = ArrayList<Triple<SketchEntity, SketchPoint, SketchPoint>>()
-    val start = if (closed) e else cur
     var at = if (closed) e.ends[0] else p
-    var entity: SketchEntity? = start
+    var entity: SketchEntity? = if (closed) e else cur
     val walked = HashSet<SketchEntity>()
     while (entity != null && entity !in walked) {
         walked += entity
-        val to = if (entity.ends[0] === at) entity.ends[1] else entity.ends[0]
-        steps += Triple(entity, at, to)
+        val from = own(entity, at)
+        val to = other(entity, at)
+        steps += Triple(entity, from, to)
         at = to
-        entity = nextAt(to, entity)
+        val next = nextAt(to, entity)
+        if (next === steps.first().first && steps.size > 1) { closed = true; break }
+        entity = next
     }
     return steps to closed
 }
+
+/** The pieces an offset of [e] would copy (for highlighting). */
+fun Sketch.chainEntities(e: SketchEntity): List<SketchEntity> = chainOf(e).first.map { it.first }
 
 /**
  * Adds a copy of the shape [e] belongs to, [distance] mm away: outwards for
