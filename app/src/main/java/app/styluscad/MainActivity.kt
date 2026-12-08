@@ -1592,7 +1592,21 @@ private fun CadScreen(loadError: String?) {
             }
         }
 
-        Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+            // The layout adapts to the screen, like a website: phones (narrow)
+            // get a compact bar and full-width panels; short screens scroll panels.
+            val compact = maxWidth < 600.dp
+            val short = maxHeight < 560.dp
+            val screenHeight = maxHeight
+            LaunchedEffect(compact) { if (compact) browserOpen = false }
+            // Where bottom panels sit: right-hand card on big screens, full width on phones.
+            @Composable fun panelSpot(scrolls: Boolean = true): Modifier {
+                val place = if (compact) Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = 64.dp).fillMaxWidth()
+                else Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 72.dp)
+                val maxH = if (compact) screenHeight * 0.55f else if (short) screenHeight - 96.dp else screenHeight - 160.dp
+                val limited = place.heightIn(max = maxH)
+                return if (scrolls) limited.verticalScroll(androidx.compose.foundation.rememberScrollState()) else limited
+            }
             TopBar(
                 p = p,
                 dark = dark,
@@ -1692,11 +1706,13 @@ private fun CadScreen(loadError: String?) {
                 onTheme = { dark = !dark },
                 onParameters = { parametersOpen = true },
                 onSettings = { menuOpen = false; settingsOpen = true },
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+                compact = compact,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = if (compact) 6.dp else 12.dp, start = 6.dp, end = 6.dp),
             )
 
             // Own design: axis navigator plus a Views menu (named views, home, 90° turns).
-            Column(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp), horizontalAlignment = Alignment.End) {
+            // Below the top bar on phones, beside it on big screens.
+            Column(Modifier.align(Alignment.TopEnd).padding(top = if (compact) 68.dp else 8.dp, end = 8.dp), horizontalAlignment = Alignment.End) {
                 ViewNavigator(
                     yawDeg = camYaw,
                     pitchDeg = camPitch,
@@ -1867,7 +1883,7 @@ private fun CadScreen(loadError: String?) {
             }
 
             if (sketcher.active) {
-                SketchToolOptions(sketcher, sketchColors, Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 72.dp).widthIn(max = 520.dp))
+                SketchToolOptions(sketcher, sketchColors, panelSpot().widthIn(max = 520.dp))
             }
 
             if (printMode) {
@@ -1885,7 +1901,7 @@ private fun CadScreen(loadError: String?) {
                     onReset = { refreshPrint(PrintSettings(fields = printSettings.fields), fit = true) },
                     onSupports = { on -> refreshPrint(printSettings.copy(supports = on)) },
                     onExport = { label -> ExportFormat.entries.firstOrNull { it.label == label }?.let { startExport(it) } },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 16.dp),
+                    modifier = panelSpot(scrolls = false).then(if (compact) Modifier else Modifier.padding(bottom = 0.dp)),
                 )
             }
 
@@ -1894,13 +1910,14 @@ private fun CadScreen(loadError: String?) {
                 menuIndex = stepMenu, onStep = { stepMenu = it }, onDismissMenu = { stepMenu = -1 },
                 onEdit = { editStep(it) }, onDelete = { deleteStep(it) },
                 marker = marker, onRollBack = { rollBack(it) }, onRollForward = { rollForward() }, onSuppress = { toggleSuppress(it) },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp, start = 140.dp, end = 140.dp),
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = 8.dp, start = if (compact) 8.dp else 140.dp, end = if (compact) 8.dp else 140.dp),
             )
 
             if (sectionOpen) {
                 val shape = RoundedCornerShape(14.dp)
                 Column(
-                    Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 72.dp).width(280.dp)
+                    panelSpot().then(if (compact) Modifier else Modifier.width(280.dp))
                         .background(p.panel, shape).border(1.5.dp, p.accent, shape).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -1931,11 +1948,11 @@ private fun CadScreen(loadError: String?) {
                     onKey = { key -> changeTool(t.withKey(key, ::padInput)) },
                     onCancel = { closeTool() },
                     onOk = { commitTool() },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 72.dp),
+                    modifier = panelSpot(),
                 )
             }
 
-            Text(
+            if (!compact) Text(
                 if (sketcher.active) "Pen: draw · tap a dimension box to type a value · 2 fingers: pan and zoom"
                 else "1 finger: orbit · 2 fingers: pan and zoom · double-tap: fit",
                 color = p.muted, fontSize = 12.sp,
@@ -1957,7 +1974,7 @@ private fun CadScreen(loadError: String?) {
                     },
                     onCancel = { cancelJoint() },
                     onOk = { commitJoint() },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 72.dp),
+                    modifier = panelSpot(),
                 )
             }
 
@@ -1975,7 +1992,7 @@ private fun CadScreen(loadError: String?) {
                     },
                     onCancel = { cancelMove() },
                     onOk = { commitMove() },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 72.dp),
+                    modifier = panelSpot(),
                 )
             }
 
@@ -1995,7 +2012,7 @@ private fun CadScreen(loadError: String?) {
                     },
                     onCancel = { cancelExtrude() },
                     onOk = { commitExtrude() },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 72.dp),
+                    modifier = panelSpot(),
                 )
             }
 
@@ -2124,15 +2141,18 @@ private fun TopBar(
     onTheme: () -> Unit,
     onParameters: () -> Unit,
     onSettings: () -> Unit,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    var moreOpen by remember { mutableStateOf(false) }
     Surface(
         color = p.panel,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, p.border),
         modifier = modifier,
     ) {
-        Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Scrolls sideways if a narrow screen still can't fit it.
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box {
                 BarButton(p, "≡", enabled = true, onClick = onMenu)
                 DropdownMenu(expanded = menuOpen, onDismissRequest = onMenuDismiss) {
@@ -2150,17 +2170,19 @@ private fun TopBar(
                 }
             }
             // Our logo: the version made for the current background.
-            androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(if (dark) R.drawable.logo_dark else R.drawable.logo),
-                contentDescription = "Stylus CAD",
-                modifier = Modifier.padding(start = 4.dp).size(32.dp),
-            )
-            Text(title, color = p.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
-                modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 220.dp))
-            // Design or Print section.
-            BarButton(p, "Design", enabled = true, highlighted = !printMode) { onPrintMode(false) }
-            BarButton(p, "Print", enabled = true, highlighted = printMode) { onPrintMode(true) }
-            Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(28.dp).background(p.border))
+            if (!compact) {
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(if (dark) R.drawable.logo_dark else R.drawable.logo),
+                    contentDescription = "Stylus CAD",
+                    modifier = Modifier.padding(start = 4.dp).size(32.dp),
+                )
+                Text(title, color = p.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 220.dp))
+                // Design or Print section.
+                BarButton(p, "Design", enabled = true, highlighted = !printMode) { onPrintMode(false) }
+                BarButton(p, "Print", enabled = true, highlighted = printMode) { onPrintMode(true) }
+                Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(28.dp).background(p.border))
+            }
             BarButton(p, "Undo", enabled = canUndo && !printMode, onClick = onUndo)
             BarButton(p, "Redo", enabled = canRedo, onClick = onRedo)
             Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(28.dp).background(p.border))
@@ -2180,9 +2202,24 @@ private fun TopBar(
                     }
                 }
             }
-            BarButton(p, "Finger draw", enabled = true, highlighted = fingerDraw, onClick = onFingerDraw)
-            BarButton(p, if (dark) "Light" else "Dark", enabled = true, onClick = onTheme)
-            BarButton(p, "Parameters", enabled = true, onClick = onParameters)
+            if (compact) {
+                // Small screens: the rest goes in a "more" menu.
+                Box {
+                    BarButton(p, "⋯", enabled = true) { moreOpen = true }
+                    DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                        DropdownMenuItem(text = { Text(if (printMode) "Design section" else "Print section") },
+                            onClick = { moreOpen = false; onPrintMode(!printMode) })
+                        DropdownMenuItem(text = { Text("Parameters") }, onClick = { moreOpen = false; onParameters() })
+                        DropdownMenuItem(text = { Text(if (fingerDraw) "Finger draw: on" else "Finger draw: off") },
+                            onClick = { moreOpen = false; onFingerDraw() })
+                        DropdownMenuItem(text = { Text(if (dark) "Light theme" else "Dark theme") }, onClick = { moreOpen = false; onTheme() })
+                    }
+                }
+            } else {
+                BarButton(p, "Finger draw", enabled = true, highlighted = fingerDraw, onClick = onFingerDraw)
+                BarButton(p, if (dark) "Light" else "Dark", enabled = true, onClick = onTheme)
+                BarButton(p, "Parameters", enabled = true, onClick = onParameters)
+            }
         }
     }
 }
