@@ -1,0 +1,18 @@
+// Grid and axis lines: unlit, per-vertex colour (premultiplied alpha)
+// multiplied by a tint, so the grid can follow the theme.
+material {
+    name : lines,
+    shadingModel : unlit,
+    blending : transparent,
+    requires : [ color ],
+    parameters : [
+        { type : float4, name : tint }
+    ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = getColor() * materialParams.tint;
+    }
+}

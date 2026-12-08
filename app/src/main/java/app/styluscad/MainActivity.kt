@@ -49,7 +49,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.styluscad.viewport.AxisTriad
+import app.styluscad.viewport.CubeColors
 import app.styluscad.viewport.ModelViewer
+import app.styluscad.viewport.ViewCube
 import com.google.android.filament.Filament
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -98,7 +101,14 @@ private fun CadScreen(loadError: String?) {
     var timelineOpen by remember { mutableStateOf(false) }
     var showChecks by remember { mutableStateOf(false) }
     var viewer by remember { mutableStateOf<ModelViewer?>(null) }
+    var camYaw by remember { mutableStateOf(-45.0) }
+    var camPitch by remember { mutableStateOf(35.26) }
     val p = if (dark) Dark else Light
+    val cubeColors = if (dark) {
+        CubeColors(Color(0xFF222831), Color(0xFF3A4350), Color(0xFF8FA3B8), Color(0xFFE6EBF1), p.accent)
+    } else {
+        CubeColors(Color(0xFFDDE3E9), Color(0xFFFFFFFF), Color(0xFF5B6672), Color(0xFF101317), p.accent)
+    }
 
     // Mesh the part on a worker thread, then hand it to the viewer.
     LaunchedEffect(viewer) {
@@ -114,7 +124,13 @@ private fun CadScreen(loadError: String?) {
 
     Box(Modifier.fillMaxSize().background(p.background)) {
         AndroidView(
-            factory = { ctx -> SurfaceView(ctx).also { viewer = ModelViewer(it) } },
+            factory = { ctx ->
+                SurfaceView(ctx).also { surface ->
+                    viewer = ModelViewer(surface).apply {
+                        onCameraChanged = { yaw, pitch -> camYaw = yaw; camPitch = pitch }
+                    }
+                }
+            },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -128,6 +144,17 @@ private fun CadScreen(loadError: String?) {
                 onTheme = { dark = !dark },
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
             )
+
+            ViewCube(
+                yawDeg = camYaw,
+                pitchDeg = camPitch,
+                colors = cubeColors,
+                onView = { viewer?.showView(it) },
+                onStep = { viewer?.stepView(it) },
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp),
+            )
+
+            AxisTriad(camYaw, camPitch, Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 44.dp))
 
             // Left: sketch tools
             Box(Modifier.align(Alignment.CenterStart)) {

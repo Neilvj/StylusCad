@@ -51,6 +51,17 @@ class ModelViewer(private val surfaceView: SurfaceView) {
 
     private val material: Material
     private val materialInstance: MaterialInstance
+    private val lineMaterial: Material
+    private val gridInstance: MaterialInstance
+    private val axesInstance: MaterialInstance
+    private val grid = EntityManager.get().create()
+    private var gridVertices: VertexBuffer? = null
+    private var gridIndices: IndexBuffer? = null
+
+    /** Called on the main thread whenever the view direction changes. */
+    var onCameraChanged: ((yawDeg: Double, pitchDeg: Double) -> Unit)? = null
+    private var reportedYaw = Double.NaN
+    private var reportedPitch = Double.NaN
     private val sun = EntityManager.get().create()
     private val indirectLight: IndirectLight
     private var renderable = 0
@@ -75,6 +86,11 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         material = loadMaterial("materials/model.filamat")
         materialInstance = material.createInstance()
         materialInstance.setParameter("roughness", 0.55f)
+        lineMaterial = loadMaterial("materials/lines.filamat")
+        gridInstance = lineMaterial.createInstance()
+        axesInstance = lineMaterial.createInstance()
+        axesInstance.setParameter("tint", 1f, 1f, 1f, 1f)
+        buildGrid()
 
         // Soft light from all round plus a sun from above-front, Z up.
         indirectLight = IndirectLight.Builder()
@@ -128,8 +144,10 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         })
         if (dark) {
             materialInstance.setParameter("baseColor", Colors.RgbType.SRGB, 0.62f, 0.68f, 0.75f)
+            gridInstance.setParameter("tint", 0.55f, 0.62f, 0.70f, 1f)
         } else {
             materialInstance.setParameter("baseColor", Colors.RgbType.SRGB, 0.55f, 0.60f, 0.66f)
+            gridInstance.setParameter("tint", 0.30f, 0.35f, 0.40f, 1f)
         }
     }
 
@@ -184,10 +202,24 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         bounds?.let { orbit.fit(it, aspect()) }
     }
 
+    /** Turns smoothly to a named view (view cube face or home). */
+    fun showView(view: StandardView) = orbit.animateTo(view)
+
+    /** View cube arrows. */
+    fun stepView(step: ViewStep) = orbit.step(step)
+
     fun destroy() {
         choreographer.removeFrameCallback(frameCallback)
         uiHelper.detach()
         clearMesh()
+        scene.removeEntity(grid)
+        engine.destroyEntity(grid)
+        EntityManager.get().destroy(grid)
+        gridVertices?.let { engine.destroyVertexBuffer(it) }
+        gridIndices?.let { engine.destroyIndexBuffer(it) }
+        engine.destroyMaterialInstance(gridInstance)
+        engine.destroyMaterialInstance(axesInstance)
+        engine.destroyMaterial(lineMaterial)
         engine.destroyEntity(sun)
         EntityManager.get().destroy(sun)
         engine.destroyIndirectLight(indirectLight)
@@ -219,6 +251,12 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     private fun renderFrame(frameTimeNanos: Long) {
         val chain = swapChain ?: return
         if (!uiHelper.isReadyToRender) return
+        orbit.update(frameTimeNanos)
+        if (orbit.yawDeg != reportedYaw || orbit.pitchDeg != reportedPitch) {
+            reportedYaw = orbit.yawDeg
+            reportedPitch = orbit.pitchDeg
+            onCameraChanged?.invoke(reportedYaw, reportedPitch)
+        }
         camera.setProjection(orbit.fovDeg, aspect(), 0.5, 20_000.0, Camera.Fov.VERTICAL)
         val e = orbit.eye()
         camera.lookAt(e[0], e[1], e[2], orbit.targetX, orbit.targetY, orbit.targetZ, 0.0, 0.0, 1.0)
@@ -226,6 +264,76 @@ class ModelViewer(private val surfaceView: SurfaceView) {
             renderer.render(view)
             renderer.endFrame()
         }
+    }
+
+    /**
+     * Ground grid on the XY plane (10 mm squares, every 5th line stronger)
+     * plus the axes: X red, Y green, Z blue. Negative halves are dimmer.
+     */
+    private fun buildGrid() {
+        val extent = 100f
+        val step = 10f
+        val z = -0.02f // just under the ground so the part's base wins
+        val positions = ArrayList<Float>()
+        val colors = ArrayList<Float>()
+        fun line(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float,
+                 r: Float, g: Float, b: Float, a: Float) {
+            positions += listOf(x0, y0, z0, x1, y1, z1)
+            repeat(2) { colors += listOf(r * a, g * a, b * a, a) } // premultiplied
+        }
+
+        val count = (extent / step).toInt()
+        for (i in -count..count) {
+            if (i == 0) continue // the axes take these lines
+            val v = i * step
+            val a = if (i % 5 == 0) 0.55f else 0.25f
+            line(-extent, v, z, extent, v, z, 1f, 1f, 1f, a)
+            line(v, -extent, z, v, extent, z, 1f, 1f, 1f, a)
+        }
+        val gridLineVertices = positions.size / 3
+
+        line(0f, 0f, z, extent, 0f, z, 0.90f, 0.28f, 0.30f, 1f)        // +X
+        line(-extent, 0f, z, 0f, 0f, z, 0.90f, 0.28f, 0.30f, 0.35f)    // -X
+        line(0f, 0f, z, 0f, extent, z, 0.27f, 0.65f, 0.35f, 1f)        // +Y
+        line(0f, -extent, z, 0f, 0f, z, 0.27f, 0.65f, 0.35f, 0.35f)    // -Y
+        line(0f, 0f, 0f, 0f, 0f, extent * 0.5f, 0.24f, 0.56f, 1.0f, 1f) // +Z
+        val vertexCount = positions.size / 3
+
+        val vb = VertexBuffer.Builder()
+            .bufferCount(2)
+            .vertexCount(vertexCount)
+            .attribute(VertexBuffer.VertexAttribute.POSITION, 0, VertexBuffer.AttributeType.FLOAT3, 0, 12)
+            .attribute(VertexBuffer.VertexAttribute.COLOR, 1, VertexBuffer.AttributeType.FLOAT4, 0, 16)
+            .build(engine)
+        vb.setBufferAt(engine, 0, floatBuffer(positions.toFloatArray()))
+        vb.setBufferAt(engine, 1, floatBuffer(colors.toFloatArray()))
+
+        val ib = IndexBuffer.Builder()
+            .indexCount(vertexCount)
+            .bufferType(IndexBuffer.Builder.IndexType.UINT)
+            .build(engine)
+        val iData = ByteBuffer.allocateDirect(vertexCount * 4).order(ByteOrder.nativeOrder())
+        iData.asIntBuffer().put(IntArray(vertexCount) { it })
+        ib.setBuffer(engine, iData)
+
+        RenderableManager.Builder(2)
+            .boundingBox(Box(0f, 0f, extent / 4, extent, extent, extent / 4))
+            .geometry(0, RenderableManager.PrimitiveType.LINES, vb, ib, 0, gridLineVertices)
+            .material(0, gridInstance)
+            .geometry(1, RenderableManager.PrimitiveType.LINES, vb, ib, gridLineVertices, vertexCount - gridLineVertices)
+            .material(1, axesInstance)
+            .castShadows(false)
+            .receiveShadows(false)
+            .build(engine, grid)
+        scene.addEntity(grid)
+        gridVertices = vb
+        gridIndices = ib
+    }
+
+    private fun floatBuffer(values: FloatArray): ByteBuffer {
+        val buffer = ByteBuffer.allocateDirect(values.size * 4).order(ByteOrder.nativeOrder())
+        buffer.asFloatBuffer().put(values)
+        return buffer
     }
 
     private fun loadMaterial(assetPath: String): Material {
