@@ -27,20 +27,21 @@ import app.styluscad.sketch.SketchColors
 enum class ExtrudeOp(val label: String, val code: Int) { NewBody("New body", 0), Join("Join", 1), Cut("Cut", 2) }
 
 /**
- * Single part: one body; once it exists, extrudes join or cut it.
- * Multi-part: extrudes can also start new, separate bodies.
+ * Part: one component with any number of bodies.
+ * Assembly: several components positioned together (being built step by
+ * step: components, positioning, insert, joints). Saved in projects as
+ * "part" / "assembly".
  */
-enum class DesignKind(val label: String, val description: String) {
-    SinglePart("Single part", "One body. Extrudes join it or cut it."),
-    MultiPart("Multi-part", "Several separate bodies, e.g. parts that fit together."),
+enum class DesignKind(val label: String, val description: String, val fileName: String) {
+    Part("Part", "One component, any number of bodies. For single printed parts.", "part"),
+    Assembly("Assembly", "Several components positioned together, like parts that fit or move. " +
+        "Components, moving and joints are being added step by step.", "assembly"),
 }
 
-/** Operations offered for a design of this kind with this many bodies. */
-fun allowedOperations(kind: DesignKind, bodies: Int): List<ExtrudeOp> = when {
-    bodies == 0 -> listOf(ExtrudeOp.NewBody)
-    kind == DesignKind.SinglePart -> listOf(ExtrudeOp.Join, ExtrudeOp.Cut)
-    else -> ExtrudeOp.entries
-}
+/** Operations offered: a first extrude always makes a new body. */
+@Suppress("UNUSED_PARAMETER")
+fun allowedOperations(kind: DesignKind, bodies: Int): List<ExtrudeOp> =
+    if (bodies == 0) listOf(ExtrudeOp.NewBody) else ExtrudeOp.entries
 
 /** Which value the keypad is typing into. */
 enum class ExtrudeField { Distance, Offset }

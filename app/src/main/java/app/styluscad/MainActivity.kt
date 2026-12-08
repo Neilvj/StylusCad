@@ -63,6 +63,8 @@ import app.styluscad.feature.ExportFormat
 import app.styluscad.feature.allowedOperations
 import app.styluscad.feature.ExtrudeOp
 import app.styluscad.feature.ExtrudePanel
+import app.styluscad.feature.ProjectData
+import app.styluscad.feature.ProjectFile
 import app.styluscad.feature.Exporter
 import app.styluscad.feature.ExtrudeSettings
 import app.styluscad.sketch.Sketch
@@ -144,7 +146,7 @@ private fun CadScreen(loadError: String?) {
     var planeMenuOpen by remember { mutableStateOf(false) }
     var sketchCount by remember { mutableStateOf(0) }
     var extrudeCount by remember { mutableStateOf(0) }
-    var designKind by remember { mutableStateOf(DesignKind.SinglePart) }
+    var designKind by remember { mutableStateOf(DesignKind.Part) }
     var bodyCount by remember { mutableStateOf(0) }
     var newDesignOpen by remember { mutableStateOf(false) }
 
@@ -179,9 +181,74 @@ private fun CadScreen(loadError: String?) {
 
     // Opening a file: copy it into the app's cache (Android hands us a
     // content link, not a path), then let the C++ core read it.
+    // ---- Projects (.stcad) ----
+    var projectUri by remember { mutableStateOf<Uri?>(null) }
+
+    fun openProject(uri: Uri, name: String) {
+        busy = "Opening $name…"
+        scope.launch {
+            val (error, data) = withContext(Dispatchers.IO) { ProjectFile.load(context, uri) }
+            val model = if (data != null) withContext(Dispatchers.Default) { NativeCore.currentModel() } else null
+            val bodies = withContext(Dispatchers.Default) { NativeCore.bodyCount() }
+            busy = null
+            if (data == null || model == null) { importError = error; return@launch }
+            rememberDesign()
+            sketcher.clearAll()
+            sketcher.finished.addAll(data.sketches)
+            sketcher.hidden.addAll(data.hidden)
+            designKind = data.kind
+            modelName = name.substringBeforeLast('.')
+            timelineSteps = data.timeline
+            sketchCount = data.sketchCount
+            extrudeCount = data.extrudeCount
+            bodyCount = bodies
+            viewer?.setModel(model)
+            projectUri = uri
+        }
+    }
+
+    fun saveProjectTo(uri: Uri) {
+        val data = ProjectData(
+            name = modelName, kind = designKind, timeline = timelineSteps,
+            sketches = sketcher.finished.toList(), hidden = sketcher.hidden.toSet(),
+            sketchCount = sketchCount, extrudeCount = extrudeCount,
+        )
+        busy = "Saving…"
+        scope.launch {
+            val error = withContext(Dispatchers.IO) { ProjectFile.save(context, uri, data) }
+            busy = null
+            if (error.isEmpty()) {
+                projectUri = uri
+                displayName(context, uri)?.let { modelName = it.substringBeforeLast('.') }
+                sketcher.message = "Saved."
+            } else {
+                importError = error
+            }
+        }
+    }
+
+    val saveProjectAs = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri: Uri? -> if (uri != null) saveProjectTo(uri) }
+
+    fun saveProject(askWhere: Boolean) {
+        menuOpen = false
+        if (sketcher.active) { sketcher.message = "Finish the sketch before saving."; return }
+        val target = projectUri
+        if (target != null && !askWhere) saveProjectTo(target)
+        else {
+            val base = modelName.replace(Regex("[^A-Za-z0-9 _-]"), "").ifBlank { "Design" }
+            saveProjectAs.launch("$base.${ProjectFile.EXTENSION}")
+        }
+    }
+
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null || loadError != null) return@rememberLauncherForActivityResult
         val name = displayName(context, uri) ?: "model"
+        if (name.substringAfterLast('.', "").lowercase() == ProjectFile.EXTENSION) {
+            openProject(uri, name)
+            return@rememberLauncherForActivityResult
+        }
         busy = "Opening $name…"
         scope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -200,10 +267,10 @@ private fun CadScreen(loadError: String?) {
             if (model != null) {
                 rememberDesign()
                 bodyCount = bodies
-                if (bodies > 1) designKind = DesignKind.MultiPart
                 viewer?.setModel(model)
                 modelName = name
                 timelineSteps = listOf("Imported")
+                projectUri = null
             } else {
                 importError = result.first
             }
@@ -395,6 +462,8 @@ private fun CadScreen(loadError: String?) {
                 },
                 onEngineCheck = { menuOpen = false; showChecks = true },
                 onExport = { startExport(it) },
+                onSave = { saveProject(askWhere = false) },
+                onSaveAs = { saveProject(askWhere = true) },
                 onNewDesign = { menuOpen = false; newDesignOpen = true },
                 sketching = sketcher.active,
                 canUndo = if (sketcher.active) sketcher.canUndo else designHistory.isNotEmpty() && extrudeSketch == null,
@@ -571,6 +640,7 @@ private fun CadScreen(loadError: String?) {
                                         viewer?.clearModel()
                                         designKind = kind
                                         bodyCount = 0
+                                        projectUri = null
                                         modelName = "Untitled"
                                         timelineSteps = emptyList()
                                         sketchCount = 0
@@ -612,6 +682,8 @@ private fun TopBar(
     onTestPart: () -> Unit,
     onEngineCheck: () -> Unit,
     onExport: (ExportFormat) -> Unit,
+    onSave: () -> Unit,
+    onSaveAs: () -> Unit,
     onNewDesign: () -> Unit,
     sketching: Boolean,
     canUndo: Boolean,
@@ -638,7 +710,9 @@ private fun TopBar(
                 BarButton(p, "≡", enabled = true, onClick = onMenu)
                 DropdownMenu(expanded = menuOpen, onDismissRequest = onMenuDismiss) {
                     DropdownMenuItem(text = { Text("New design…") }, onClick = onNewDesign)
-                    DropdownMenuItem(text = { Text("Open STEP or STL file…") }, onClick = onOpenFile)
+                    DropdownMenuItem(text = { Text("Open… (project, STEP, STL)") }, onClick = onOpenFile)
+                    DropdownMenuItem(text = { Text("Save project") }, onClick = onSave)
+                    DropdownMenuItem(text = { Text("Save project as…") }, onClick = onSaveAs)
                     ExportFormat.entries.forEach { format ->
                         DropdownMenuItem(text = { Text("Export ${format.label}…") }, onClick = { onExport(format) })
                     }

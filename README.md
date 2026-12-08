@@ -22,8 +22,12 @@ see-through orange). Export from the menu: STL (binary), 3MF (welded,
 watertight mesh per body, mm), OBJ (one object per body, mm) and STEP
 (AP214, mm).
 
-New design… asks for Single part (one body: extrudes join or cut) or
-Multi-part (extrudes may also start new bodies).
+New design… asks for Part (one component, any number of bodies) or
+Assembly (components positioned together; being built step by step).
+
+Projects (.stcad): Save project / Save project as… / Open…. A zip with
+project.json (design type, components, sketches, timeline) and one exact
+.brep geometry file per component (currently one root component).
 
 Filament materials live in `app/src/main/materials/` and are compiled to
 `app/src/main/assets/materials/` with `scripts/compile_materials.sh`.

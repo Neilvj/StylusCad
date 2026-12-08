@@ -78,6 +78,14 @@ int main() {
         ok = err.empty() && std::abs(shown.mesh.min[2] - 15) < 1e-3;
         std::printf("[%s] Offset + flip: z min %.2f\n", ok ? "PASS" : "FAIL", shown.mesh.min[2]);
         if (!ok) ++failures;
+
+        // Project geometry round trip: save, clear, load, same size.
+        err = scad::designSaveBrep("/tmp/scad_test.brep");
+        scad::designClear(shown);
+        const std::string loadErr = scad::designLoadBrep("/tmp/scad_test.brep", shown);
+        ok = err.empty() && loadErr.empty() && std::abs(shown.mesh.max[2] - 25) < 1e-3;
+        std::printf("[%s] BREP save/load: %s %s\n", ok ? "PASS" : "FAIL", err.c_str(), loadErr.c_str());
+        if (!ok) ++failures;
     }
     return failures == 0 ? 0 : 1;
 }

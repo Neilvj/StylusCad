@@ -78,6 +78,14 @@ object NativeCore {
     /** Number of separate solid bodies in the committed design. */
     external fun bodyCount(): Int
 
+    // ---- Project files ----
+    external fun designHasShape(): Boolean
+    external fun designIsMeshOnly(): Boolean
+    /** Exact geometry of the design as an OCCT .brep file. "" or an error. */
+    external fun saveBrep(path: String): String
+    /** Replaces the design with a .brep file (undoable). "" or an error. */
+    external fun loadBrep(path: String): String
+
     fun currentModel() = ModelData(modelVertices(), modelIndices(), modelBounds(), modelEdges())
 
     /** Runs every core check. Call from a background thread. */

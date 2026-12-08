@@ -10,6 +10,7 @@
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <ShapeFix_Face.hxx>
 #include <Standard_Failure.hxx>
@@ -242,6 +243,50 @@ std::string designExtrude(int plane, const std::vector<double>& profile, double 
         return std::string("Open CASCADE error: ") + e.GetMessageString();
     } catch (const std::exception& e) {
         return std::string("Error: ") + e.what();
+    }
+}
+
+bool designHasShape() {
+    std::lock_guard lock(gMutex);
+    return !gState.shape.IsNull();
+}
+
+bool designIsMeshOnly() {
+    std::lock_guard lock(gMutex);
+    return gState.meshOnly;
+}
+
+std::string designSaveBrep(const std::string& path) {
+    try {
+        TopoDS_Shape shape;
+        {
+            std::lock_guard lock(gMutex);
+            shape = gState.shape;
+        }
+        if (shape.IsNull()) return "There's no solid to save.";
+        if (!BRepTools::Write(shape, path.c_str())) return "The design's geometry couldn't be written.";
+        return {};
+    } catch (const Standard_Failure& e) {
+        return std::string("Open CASCADE error: ") + e.GetMessageString();
+    }
+}
+
+std::string designLoadBrep(const std::string& path, Model& out) {
+    try {
+        TopoDS_Shape shape;
+        BRep_Builder builder;
+        if (!BRepTools::Read(shape, path.c_str(), builder) || shape.IsNull()) {
+            return "The project's geometry couldn't be read.";
+        }
+        Model shown;
+        detail::tessellateShape(shape, detail::defaultChordTolerance(shape), shown);
+        std::lock_guard lock(gMutex);
+        pushUndo();
+        gState = State{shape, false, shown};
+        out = shown;
+        return {};
+    } catch (const Standard_Failure& e) {
+        return std::string("Open CASCADE error: ") + e.GetMessageString();
     }
 }
 

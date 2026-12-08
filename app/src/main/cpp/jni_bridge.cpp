@@ -219,4 +219,27 @@ Java_app_styluscad_NativeCore_bodyCount(JNIEnv* /*env*/, jobject /*thiz*/) {
     return scad::designBodyCount();
 }
 
+JNIEXPORT jboolean JNICALL
+Java_app_styluscad_NativeCore_designHasShape(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return scad::designHasShape() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_app_styluscad_NativeCore_designIsMeshOnly(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return scad::designIsMeshOnly() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_saveBrep(JNIEnv* env, jobject /*thiz*/, jstring path) {
+    return toJava(env, scad::designSaveBrep(fromJava(env, path)));
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_loadBrep(JNIEnv* env, jobject /*thiz*/, jstring path) {
+    scad::Model model;
+    const std::string error = scad::designLoadBrep(fromJava(env, path), model);
+    if (error.empty()) show(std::move(model));
+    return toJava(env, error);
+}
+
 }  // extern "C"

@@ -110,6 +110,20 @@ std::string designExportObj(const std::string& path);
 // Number of separate solid bodies in the design.
 int designBodyCount();
 
+// ---- Project files ----
+
+// True when the design holds a solid (something a project can save).
+bool designHasShape();
+
+// True when the design is an STL mesh, which projects can't store yet.
+bool designIsMeshOnly();
+
+// Writes the committed solid as an OCCT .brep file (exact geometry).
+std::string designSaveBrep(const std::string& path);
+
+// Replaces the design with a .brep file's solid (undoable).
+std::string designLoadBrep(const std::string& path, Model& out);
+
 // Steps back one committed change. False when there's nothing to undo.
 bool designUndo(Model& out);
 
