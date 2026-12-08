@@ -191,6 +191,8 @@ private fun CadScreen(loadError: String?) {
     var modelName by remember { mutableStateOf("Untitled") }
     // The design's history; every step can be rebuilt (see feature/Timeline.kt).
     var features by remember { mutableStateOf(emptyList<Feature>()) }
+    // Print setup (orientation, fin settings), saved with the project.
+    var printSettings by remember { mutableStateOf(PrintSettings()) }
     // Rolled back: only steps before this index are applied (-1 = all of them).
     var marker by remember { mutableStateOf(-1) }
     // Timeline rebuild progress (0..1), shown with the busy message.
@@ -1396,7 +1398,6 @@ private fun CadScreen(loadError: String?) {
     // Taps on the model: joint spots, tool selections, or the face to sketch on.
     // ---- Print section: orientation, overhangs, support fins ----
     var printMode by remember { mutableStateOf(false) }
-    var printSettings by remember { mutableStateOf(PrintSettings()) }
     var printInfo by remember { mutableStateOf<DoubleArray?>(null) }
     var printError by remember { mutableStateOf<String?>(null) }
     var printPick by remember { mutableStateOf(PrintPick.None) }
