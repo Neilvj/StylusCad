@@ -29,6 +29,10 @@ data class ProjectData(
     val sketchCount: Int,
     val extrudeCount: Int,
     val joints: List<JointRecord> = emptyList(),
+    /** The timeline (version 2 files); empty for older files. */
+    val features: List<Feature> = emptyList(),
+    /** True when the timeline couldn't be rebuilt and the saved shapes were loaded instead. */
+    val rebuildFailed: Boolean = false,
 )
 
 /**
@@ -43,7 +47,7 @@ data class ProjectData(
 object ProjectFile {
     const val EXTENSION = "stcad"
     private const val FORMAT = "stylus-cad-project"
-    private const val VERSION = 1
+    private const val VERSION = 2
 
     fun save(context: Context, uri: Uri, data: ProjectData): String {
         if (NativeCore.designIsMeshOnly()) {
@@ -73,7 +77,7 @@ object ProjectFile {
                         .put("transform", JSONArray(c.placement.toList() + listOf(0.0, 0.0, 0.0, 1.0)))
                         .put("visible", c.visible)
                         .put("geometry", if (hasGeometry) entry else JSONObject.NULL)
-                        .put("sketches", JSONArray(data.sketches.filter { data.owners[it] == c.id }
+                        .put("sketches", JSONArray(if (data.features.isNotEmpty()) emptyList() else data.sketches.filter { data.owners[it] == c.id }
                             .map { sketchToJson(it, it in data.hidden) }))
                 )
             }
@@ -87,6 +91,16 @@ object ProjectFile {
                 .put("extrudeCount", data.extrudeCount)
                 .put("activeComponent", activeIndex)
                 .put("components", list)
+                .put("sketchList", JSONArray(data.sketches.map { sk ->
+                    sketchToJson(sk, sk in data.hidden).put("owner", data.owners[sk] ?: 1)
+                }))
+                .put("features", JSONArray(data.features.mapNotNull { f ->
+                    featureToJson(f, data.sketches) { path ->
+                        val entry = "timeline/g${geometry.size + 1}.brep"
+                        geometry[entry] = File(path)
+                        entry
+                    }
+                }))
                 .put("joints", JSONArray(data.joints.mapNotNull { j ->
                     // Components are stored by position: 0, 1, 2...
                     val moving = components.indexOfFirst { it.id == j.movingId }
@@ -136,6 +150,13 @@ object ProjectFile {
                             file.outputStream().use { zip.copyTo(it) }
                             files[entry.name] = file
                         }
+                        entry.name.startsWith("timeline/") && entry.name.endsWith(".brep") -> {
+                            // Kept for later rebuilds, so not a temporary file.
+                            val dir = File(context.filesDir, "timeline").apply { mkdirs() }
+                            val file = File(dir, "p${System.nanoTime()}.brep")
+                            file.outputStream().use { zip.copyTo(it) }
+                            files[entry.name] = file
+                        }
                     }
                 }
             }
@@ -169,12 +190,44 @@ object ProjectFile {
                     if (obj.optBoolean("hidden")) hidden += sketch
                 }
             }
+            // Version 2: sketches with their owners' ids, and the timeline.
+            var features = emptyList<Feature>()
+            var rebuildFailed = false
+            project.optJSONArray("sketchList")?.let { list ->
+                for (k in 0 until list.length()) {
+                    val obj = list.getJSONObject(k)
+                    val sketch = sketchFromJson(obj)
+                    sketches += sketch
+                    owners[sketch] = obj.optInt("owner", 1)
+                    if (obj.optBoolean("hidden")) hidden += sketch
+                }
+            }
+            val featureList = project.optJSONArray("features")
+            if (featureList != null && featureList.length() > 0) {
+                features = (0 until featureList.length()).mapNotNull { featureFromJson(featureList.getJSONObject(it), sketches, files) }
+                NativeCore.beginBatch()
+                features = try { Timeline.replay(features, 0, 0) } finally { NativeCore.endBatch() }
+                rebuildFailed = features.any { it.error != null }
+            }
+
             // Version 1 files from before components stored activeComponent as "root".
             val active = project.opt("activeComponent").let { if (it is Number) it.toInt() else 0 }
-            val error = NativeCore.loadComponents(
-                names.toTypedArray(), paths.toTypedArray(), visible.toBooleanArray(), placements.toDoubleArray(), active,
-            )
-            if (error.isNotEmpty()) return error to null
+            if (features.isEmpty() || rebuildFailed) {
+                val error = NativeCore.loadComponents(
+                    names.toTypedArray(), paths.toTypedArray(), visible.toBooleanArray(), placements.toDoubleArray(), active,
+                )
+                if (error.isNotEmpty()) return error to null
+                if (rebuildFailed) features = features.map { it.with(0, it.error) }
+            } else {
+                // Names and visibility as saved.
+                val now = NativeCore.componentList()
+                now.forEachIndexed { i, c ->
+                    names.getOrNull(i)?.let { if (it != c.name) NativeCore.renameComponent(c.id, it) }
+                    visible.getOrNull(i)?.let { if (it != c.visible) NativeCore.setComponentVisible(c.id, it) }
+                }
+                now.getOrNull(active)?.let { NativeCore.setActiveComponent(it.id) }
+                NativeCore.showCommittedDesign()
+            }
 
             val timeline = project.optJSONArray("timeline")?.let { t -> (0 until t.length()).map { t.getString(it) } } ?: emptyList()
             val kind = DesignKind.entries.firstOrNull { it.fileName == project.optString("kind") } ?: DesignKind.Part
@@ -198,6 +251,8 @@ object ProjectFile {
                 sketchCount = project.optInt("sketchCount", sketches.size),
                 extrudeCount = project.optInt("extrudeCount", 0),
                 joints = joints,
+                features = features,
+                rebuildFailed = rebuildFailed,
             )
         } catch (e: Exception) {
             return (e.message ?: "The project couldn't be read.") to null
@@ -257,31 +312,41 @@ object ProjectFile {
     private fun sketchToJson(s: Sketch, hidden: Boolean): JSONObject {
         val pointIndex = s.points.withIndex().associate { it.value to it.index }
         val entityIndex = s.entities.withIndex().associate { it.value to it.index }
+        fun pi(p: app.styluscad.sketch.SketchPoint?) = p?.let { pointIndex.getValue(it) } ?: -1
+        fun ei(e: SketchEntity?) = e?.let { entityIndex.getValue(it) } ?: -1
+        val plane = SketchPlane.entries.firstOrNull { it.frame.contentEquals(s.frame) }
         return JSONObject()
-            .put("plane", s.plane.name)
+            .put("plane", plane?.name ?: "FACE")
+            .put("frame", JSONArray(s.frame.toList()))
+            .put("label", s.label)
             .put("hidden", hidden)
             .put("points", JSONArray(s.points.map { JSONArray(listOf(it.x, it.y, it.fixed)) }))
             .put("entities", JSONArray(s.entities.map { e ->
                 when (e) {
-                    is SketchEntity.Line -> JSONObject().put("type", "line")
-                        .put("a", pointIndex.getValue(e.start)).put("b", pointIndex.getValue(e.end))
-                    is SketchEntity.Circle -> JSONObject().put("type", "circle")
-                        .put("c", pointIndex.getValue(e.center)).put("r", e.radius)
+                    is SketchEntity.Line -> JSONObject().put("type", "line").put("a", pi(e.start)).put("b", pi(e.end))
+                    is SketchEntity.Circle -> JSONObject().put("type", "circle").put("c", pi(e.center)).put("r", e.radius)
+                    is SketchEntity.Arc -> JSONObject().put("type", "arc").put("c", pi(e.center))
+                        .put("a", pi(e.start)).put("b", pi(e.end)).put("r", e.radius)
                 }
             }))
             .put("constraints", JSONArray(s.constraints.map { c ->
                 JSONObject()
                     .put("type", c.type.name)
-                    .put("a", pointIndex.getValue(c.a))
-                    .put("b", c.b?.let { pointIndex.getValue(it) } ?: -1)
-                    .put("circle", c.circle?.let { entityIndex.getValue(it) } ?: -1)
+                    .put("a", pi(c.a)).put("b", pi(c.b)).put("c", pi(c.c)).put("d", pi(c.d))
+                    .put("circle", ei(c.circle)).put("circle2", ei(c.circle2))
                     .put("value", c.value)
-                    .put("owner", c.owner?.let { entityIndex.getValue(it) } ?: -1)
+                    .put("owner", ei(c.owner))
+                    .put("internal", c.internal)
             }))
     }
 
     private fun sketchFromJson(obj: JSONObject): Sketch {
-        val s = Sketch(SketchPlane.valueOf(obj.getString("plane")))
+        val frameJson = obj.optJSONArray("frame")
+        val s = if (frameJson != null && frameJson.length() == 9) {
+            Sketch(DoubleArray(9) { frameJson.getDouble(it) }, obj.optString("label", "a face"))
+        } else {
+            Sketch(SketchPlane.valueOf(obj.getString("plane")))
+        }
         val pts = obj.getJSONArray("points")
         for (i in 1 until pts.length()) { // 0 is the origin, made by Sketch itself
             val p = pts.getJSONArray(i)
@@ -292,25 +357,111 @@ object ProjectFile {
             val e = ents.getJSONObject(i)
             s.entities += when (e.getString("type")) {
                 "circle" -> SketchEntity.Circle(s.points[e.getInt("c")], e.getDouble("r"))
+                "arc" -> SketchEntity.Arc(s.points[e.getInt("c")], s.points[e.getInt("a")], s.points[e.getInt("b")], e.getDouble("r"))
                 else -> SketchEntity.Line(s.points[e.getInt("a")], s.points[e.getInt("b")])
             }
         }
         val cons = obj.getJSONArray("constraints")
+        fun pt(i: Int) = if (i >= 0) s.points[i] else null
+        fun en(i: Int) = if (i >= 0) s.entities[i] else null
         for (i in 0 until cons.length()) {
             val c = cons.getJSONObject(i)
-            val b = c.getInt("b")
-            val circle = c.getInt("circle")
-            val owner = c.getInt("owner")
             s.constraints += Constraint(
                 type = ConstraintType.valueOf(c.getString("type")),
                 a = s.points[c.getInt("a")],
-                b = if (b >= 0) s.points[b] else null,
-                circle = if (circle >= 0) s.entities[circle] as SketchEntity.Circle else null,
+                b = pt(c.optInt("b", -1)),
+                circle = en(c.optInt("circle", -1)),
                 value = c.getDouble("value"),
-                owner = if (owner >= 0) s.entities[owner] else null,
+                owner = en(c.optInt("owner", -1)),
+                c = pt(c.optInt("c", -1)),
+                d = pt(c.optInt("d", -1)),
+                circle2 = en(c.optInt("circle2", -1)),
+                internal = c.optBoolean("internal", false),
             )
         }
         s.solve() // works out degrees of freedom again
         return s
+    }
+
+    // ---- Timeline steps as JSON ----
+
+    private fun refsJson(refs: List<Ref>) = JSONArray(refs.map { JSONArray(it.encode().toList()) })
+    private fun refsFrom(a: JSONArray?): List<Ref> = (0 until (a?.length() ?: 0)).map { i ->
+        val r = a!!.getJSONArray(i)
+        Ref(r.getInt(0), r.getInt(1), doubleArrayOf(r.getDouble(2), r.getDouble(3), r.getDouble(4)))
+    }
+    private fun doublesOf(a: JSONArray?) = DoubleArray(a?.length() ?: 0) { a!!.getDouble(it) }
+
+    private fun featureToJson(f: Feature, sketches: List<Sketch>, keepFile: (String) -> String): JSONObject? {
+        fun sk(s: Sketch) = sketches.indexOf(s)
+        return when (f) {
+            is TestPartFeature -> JSONObject().put("type", "testPart")
+            is ImportFeature -> JSONObject().put("type", "import").put("name", f.name).put("geometry", keepFile(f.brepPath))
+            is InsertFeature -> JSONObject().put("type", "insert").put("name", f.name).put("geometry", keepFile(f.brepPath))
+            is AddComponentFeature -> JSONObject().put("type", "addComponent").put("name", f.name)
+            is DeleteComponentFeature -> JSONObject().put("type", "deleteComponent").put("id", f.id).put("name", f.name)
+            is SketchFeature -> JSONObject().put("type", "sketch").put("sketch", sk(f.sketch)).put("component", f.componentId).put("number", f.number)
+            is ExtrudeFeature -> JSONObject().put("type", "extrude").put("sketch", sk(f.sketch)).put("component", f.componentId)
+                .put("number", f.number).put("operation", f.settings.operation.name).put("symmetric", f.settings.symmetric)
+                .put("flip", f.settings.flip).put("distance", f.settings.distanceText).put("offset", f.settings.offsetText)
+            is RevolveFeature -> JSONObject().put("type", "revolve").put("sketch", sk(f.sketch)).put("component", f.componentId)
+                .put("number", f.number).put("operation", f.settings.operation.name).put("axis", f.settings.axis)
+                .put("line", f.settings.line?.let { JSONArray(it.toList()) } ?: JSONObject.NULL).put("angle", f.settings.angleText)
+            is EdgeFeature -> JSONObject().put("type", if (f.chamfer) "chamfer" else "fillet").put("component", f.componentId)
+                .put("edges", refsJson(f.edges)).put("size", f.size).put("number", f.number)
+            is ShellFeature -> JSONObject().put("type", "shell").put("component", f.componentId)
+                .put("faces", refsJson(f.faces)).put("thickness", f.thickness).put("number", f.number)
+            is HoleFeature -> JSONObject().put("type", "hole").put("component", f.componentId).put("frame", JSONArray(f.frame.toList()))
+                .put("diameter", f.diameter).put("depth", f.depth).put("cbDiameter", f.counterboreDiameter)
+                .put("cbDepth", f.counterboreDepth).put("number", f.number)
+            is PatternFeature -> JSONObject().put("type", "pattern").put("component", f.componentId).put("body", refsJson(listOf(f.body)))
+                .put("round", f.round).put("axis", f.axis).put("count", f.count).put("spacing", f.spacing)
+                .put("join", f.join).put("number", f.number)
+            is MoveFeature -> JSONObject().put("type", "move").put("component", f.componentId).put("name", f.name)
+                .put("x", f.settings.xText).put("y", f.settings.yText).put("z", f.settings.zText)
+                .put("angle", f.settings.angleText).put("axis", f.settings.axis)
+            is JointFeature -> JSONObject().put("type", "joint").put("name", f.name).put("kind", f.record.kind.name)
+                .put("moving", f.record.movingId).put("movingFrame", JSONArray(f.record.movingFrame.toList()))
+                .put("fixed", f.record.fixedId).put("fixedFrame", JSONArray(f.record.fixedFrame.toList()))
+                .put("flip", f.record.flip).put("value", f.record.value)
+        }
+    }
+
+    private fun featureFromJson(o: JSONObject, sketches: List<Sketch>, files: Map<String, File>): Feature? {
+        fun sk() = sketches.getOrNull(o.optInt("sketch", -1))
+        val id = o.optInt("component", 1)
+        val n = o.optInt("number", 1)
+        fun op() = ExtrudeOp.entries.firstOrNull { it.name == o.optString("operation") } ?: ExtrudeOp.NewBody
+        return when (o.optString("type")) {
+            "testPart" -> TestPartFeature()
+            "import" -> files[o.optString("geometry")]?.let { ImportFeature(o.optString("name"), it.absolutePath) }
+            "insert" -> files[o.optString("geometry")]?.let { InsertFeature(o.optString("name"), it.absolutePath) }
+            "addComponent" -> AddComponentFeature(o.optString("name"))
+            "deleteComponent" -> DeleteComponentFeature(o.optInt("id"), o.optString("name"))
+            "sketch" -> sk()?.let { SketchFeature(it, id, n) }
+            "extrude" -> sk()?.let {
+                ExtrudeFeature(it, id, ExtrudeSettings(operation = op(), symmetric = o.optBoolean("symmetric"), flip = o.optBoolean("flip"),
+                    distanceText = o.optString("distance", "10"), offsetText = o.optString("offset", "0")), n)
+            }
+            "revolve" -> sk()?.let {
+                RevolveSettings(operation = op(), axis = o.optInt("axis", 1),
+                    line = o.optJSONArray("line")?.let { a -> doublesOf(a) }, angleText = o.optString("angle", "360"))
+                    .let { st -> RevolveFeature(it, id, st, n) }
+            }
+            "fillet", "chamfer" -> EdgeFeature(o.optString("type") == "chamfer", id, refsFrom(o.optJSONArray("edges")), o.optDouble("size", 1.0), n)
+            "shell" -> ShellFeature(id, refsFrom(o.optJSONArray("faces")), o.optDouble("thickness", 2.0), n)
+            "hole" -> HoleFeature(id, doublesOf(o.optJSONArray("frame")), o.optDouble("diameter", 5.0), o.optDouble("depth", 0.0),
+                o.optDouble("cbDiameter", 0.0), o.optDouble("cbDepth", 0.0), n)
+            "pattern" -> refsFrom(o.optJSONArray("body")).firstOrNull()?.let {
+                PatternFeature(id, it, o.optBoolean("round"), o.optInt("axis"), o.optInt("count", 2), o.optDouble("spacing", 10.0), o.optBoolean("join"), n)
+            }
+            "move" -> MoveFeature(id, o.optString("name"), MoveSettings(xText = o.optString("x", "0"), yText = o.optString("y", "0"),
+                zText = o.optString("z", "0"), angleText = o.optString("angle", "0"), axis = o.optInt("axis", 2)))
+            "joint" -> JointKind.entries.firstOrNull { it.name == o.optString("kind") }?.let { kind ->
+                JointFeature(JointRecord(kind, o.getInt("moving"), doublesOf(o.optJSONArray("movingFrame")), o.getInt("fixed"),
+                    doublesOf(o.optJSONArray("fixedFrame")), o.optBoolean("flip"), o.optDouble("value", 0.0)), o.optString("name"))
+            }
+            else -> null
+        }
     }
 }

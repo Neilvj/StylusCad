@@ -191,7 +191,8 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     }
 
     fun setDarkTheme(dark: Boolean) {
-        val bg = if (dark) doubleArrayOf(0.063, 0.075, 0.090, 1.0) else doubleArrayOf(0.957, 0.965, 0.973, 1.0)
+        // Light theme: one calm, flat light blue behind the grid.
+        val bg = if (dark) doubleArrayOf(0.063, 0.075, 0.090, 1.0) else doubleArrayOf(0.863, 0.910, 0.957, 1.0)
         renderer.setClearOptions(Renderer.ClearOptions().apply {
             clearColor = bg
             clear = true
@@ -202,7 +203,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
             edgesInstance.setParameter("tint", 0.08f, 0.10f, 0.12f, 1f)
         } else {
             materialInstance.setParameter("baseColor", Colors.RgbType.SRGB, 0.55f, 0.60f, 0.66f)
-            gridInstance.setParameter("tint", 0.30f, 0.35f, 0.40f, 1f)
+            gridInstance.setParameter("tint", 0.22f, 0.32f, 0.46f, 1f)
             edgesInstance.setParameter("tint", 0.12f, 0.14f, 0.17f, 1f)
         }
     }
@@ -382,6 +383,9 @@ class ModelViewer(private val surfaceView: SurfaceView) {
 
     /** Orbits by a drag on the view navigator, in pixels. */
     fun orbitBy(dx: Float, dy: Float) = orbit.orbit(dx, dy)
+
+    /** Looks straight at a face whose outward normal (world) is given. */
+    fun lookFrom(normal: DoubleArray) = orbit.lookFrom(normal[0], normal[1], normal[2])
 
     fun destroy() {
         choreographer.removeFrameCallback(frameCallback)

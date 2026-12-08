@@ -1,3 +1,4 @@
+#include <functional>
 #include <mutex>
 #include <vector>
 
@@ -10,12 +11,17 @@
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepPrimAPI_MakeRevol.hxx>
+#include <GC_MakeArcOfCircle.hxx>
+#include <gp_Ax1.hxx>
+#include <map>
 #include <BRepBndLib.hxx>
 #include <BRepTools.hxx>
 #include <Bnd_Box.hxx>
 #include <TopLoc_Location.hxx>
 #include <cmath>
 #include <TopExp_Explorer.hxx>
+#include <TopoDS_Iterator.hxx>
 #include <algorithm>
 #include <string>
 #include <BRep_Builder.hxx>
@@ -72,7 +78,12 @@ Model gCutTool;  // last cut preview's tool body
 
 constexpr std::size_t kMaxUndo = 30;
 
+int gBatch = 0;  // > 0: inside a timeline rebuild, which is one undo step
+std::map<int, State> gCheckpoints;
+int gNextCheckpoint = 1;
+
 void pushUndo() {
+    if (gBatch > 0) return;
     gUndo.push_back(gState);
     if (gUndo.size() > kMaxUndo) gUndo.erase(gUndo.begin());
 }
@@ -144,18 +155,24 @@ gp_Trsf fromMatrix(const double m[12]) {
 // The sketch plane: u, v axes in world space and the extrude direction
 // (u x v, which points at a viewer facing the plane).
 struct PlaneFrame {
+    gp_Pnt o;
     gp_Dir u, v, n;
     gp_Pnt point(double a, double b) const {
-        return gp_Pnt(a * u.X() + b * v.X(), a * u.Y() + b * v.Y(), a * u.Z() + b * v.Z());
+        return gp_Pnt(o.X() + a * u.X() + b * v.X(), o.Y() + a * u.Y() + b * v.Y(), o.Z() + a * u.Z() + b * v.Z());
     }
 };
 
-PlaneFrame frameFor(int plane) {
-    switch (plane) {
-        case 1: return {gp_Dir(1, 0, 0), gp_Dir(0, 0, 1), gp_Dir(0, -1, 0)};  // XZ, front
-        case 2: return {gp_Dir(0, 1, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0)};   // YZ, right
-        default: return {gp_Dir(1, 0, 0), gp_Dir(0, 1, 0), gp_Dir(0, 0, 1)};  // XY, ground
+PlaneFrame frameFrom(const SketchFrame& f) {
+    const gp_Vec u(f.u[0], f.u[1], f.u[2]);
+    gp_Vec v(f.v[0], f.v[1], f.v[2]);
+    if (u.Magnitude() < 1e-12 || v.Magnitude() < 1e-12 || u.Crossed(v).Magnitude() < 1e-12) {
+        throw Standard_Failure("The sketch plane is not valid.");
     }
+    const gp_Dir du(u);
+    // Make v exactly perpendicular to u.
+    v = v - gp_Vec(du) * v.Dot(gp_Vec(du));
+    const gp_Dir dv(v);
+    return {gp_Pnt(f.o[0], f.o[1], f.o[2]), du, dv, gp_Dir(gp_Vec(du).Crossed(gp_Vec(dv)))};
 }
 
 // Reads the profile layout described in core.h into faces on the plane.
@@ -166,7 +183,7 @@ std::vector<TopoDS_Face> buildFaces(const PlaneFrame& f, const std::vector<doubl
         if (i >= data.size()) throw Standard_Failure("profile data ended early");
         return data[i++];
     };
-    const gp_Pln pln(gp_Ax3(gp_Pnt(0, 0, 0), f.n, f.u));
+    const gp_Pln pln(gp_Ax3(f.o, f.n, f.u));
 
     const int regions = int(next());
     for (int r = 0; r < regions; ++r) {
@@ -185,6 +202,29 @@ std::vector<TopoDS_Face> buildFaces(const PlaneFrame& f, const std::vector<doubl
                 poly.Close();
                 if (!poly.IsDone()) { error = "A sketch outline couldn't be closed."; return {}; }
                 wires.push_back(poly.Wire());
+            } else if (type == 2) {
+                // Path: start point, then segments (0 = line to, 1 = arc through mid to).
+                const int segments = int(next());
+                double pu = next(), pv = next();
+                BRepBuilderAPI_MakeWire wire;
+                for (int k = 0; k < segments; ++k) {
+                    const int kind = int(next());
+                    if (kind == 1) {
+                        const double mu = next(), mv = next(), eu = next(), ev = next();
+                        GC_MakeArcOfCircle arc(f.point(pu, pv), f.point(mu, mv), f.point(eu, ev));
+                        if (!arc.IsDone()) { error = "An arc in the sketch couldn't be built."; return {}; }
+                        wire.Add(BRepBuilderAPI_MakeEdge(arc.Value()).Edge());
+                        pu = eu; pv = ev;
+                    } else {
+                        const double eu = next(), ev = next();
+                        if (std::hypot(eu - pu, ev - pv) < 1e-9) continue;
+                        wire.Add(BRepBuilderAPI_MakeEdge(f.point(pu, pv), f.point(eu, ev)).Edge());
+                        pu = eu; pv = ev;
+                    }
+                    if (!wire.IsDone()) { error = "A sketch outline couldn't be joined up."; return {}; }
+                }
+                if (!wire.IsDone() || !wire.Wire().Closed()) { error = "A sketch outline isn't closed."; return {}; }
+                wires.push_back(wire.Wire());
             } else {
                 const double cu = next(), cv = next(), radius = next();
                 const gp_Circ circle(gp_Ax2(f.point(cu, cv), f.n, f.u), radius);
@@ -286,7 +326,76 @@ std::string designSetPlacement(int id, const gp_Trsf& placement, bool commit, Mo
     return {};
 }
 
+std::string designModifyComponent(int id, const std::function<std::string(TopoDS_Shape&)>& change, bool commit,
+                                  Model& out) {
+    State current;
+    {
+        std::lock_guard lock(gMutex);
+        current = gState;
+        gCutTool = Model();
+    }
+    if (current.meshOnly) return "An STL mesh can't be changed. Start a new design, or open a STEP file.";
+    Component* c = find(current, id);
+    if (!c) return "That component doesn't exist.";
+    if (c->shape.IsNull()) return "That component has no bodies yet.";
+    TopoDS_Shape shape = c->shape;
+    if (std::string e = change(shape); !e.empty()) return e;
+    if (shape.IsNull()) return "The result is empty.";
+    c->shape = shape;
+    c->visible = true;
+    refreshShown(*c);
+    out = combined(current);
+    if (commit) {
+        std::lock_guard lock(gMutex);
+        pushUndo();
+        gState = current;
+    }
+    return {};
+}
+
+bool designComponentShape(int id, TopoDS_Shape& local, gp_Trsf& placement) {
+    std::lock_guard lock(gMutex);
+    Component* c = find(gState, id);
+    if (!c) return false;
+    local = c->shape;
+    placement = c->placement;
+    return true;
+}
+
 }  // namespace detail
+
+int designCheckpoint() {
+    std::lock_guard lock(gMutex);
+    const int id = gNextCheckpoint++;
+    gCheckpoints[id] = gState;
+    return id;
+}
+
+bool designRestoreCheckpoint(int id, Model& out) {
+    std::lock_guard lock(gMutex);
+    auto it = gCheckpoints.find(id);
+    if (it == gCheckpoints.end()) return false;
+    gState = it->second;
+    gCutTool = Model();
+    out = combined(gState);
+    return true;
+}
+
+void designForgetCheckpoints() {
+    std::lock_guard lock(gMutex);
+    gCheckpoints.clear();
+}
+
+void designBeginBatch() {
+    std::lock_guard lock(gMutex);
+    if (gBatch == 0) pushUndo();
+    ++gBatch;
+}
+
+void designEndBatch() {
+    std::lock_guard lock(gMutex);
+    if (gBatch > 0) --gBatch;
+}
 
 void designClear(Model& out) {
     std::lock_guard lock(gMutex);
@@ -312,25 +421,104 @@ void designCurrent(Model& out) {
     out = combined(gState);
 }
 
+namespace {
+
+// Combines a new tool body with the target component per the operation.
+// Returns "" and sets result, or an error.
+std::string combineTool(const TopoDS_Shape& existing, const TopoDS_Shape& tool, ExtrudeOperation operation,
+                        TopoDS_Shape& result) {
+    BRep_Builder builder;
+    if (existing.IsNull()) {
+        result = tool;
+    } else if (operation == ExtrudeOperation::NewBody) {
+        TopoDS_Compound both;
+        builder.MakeCompound(both);
+        if (existing.ShapeType() == TopAbs_COMPOUND) {
+            for (TopoDS_Iterator it(existing); it.More(); it.Next()) builder.Add(both, it.Value());
+        } else {
+            builder.Add(both, existing);
+        }
+        for (TopExp_Explorer it(tool, TopAbs_SOLID); it.More(); it.Next()) builder.Add(both, it.Current());
+        result = both;
+    } else if (operation == ExtrudeOperation::Join) {
+        BRepAlgoAPI_Fuse fuse(existing, tool);
+        if (!fuse.IsDone()) return "Join failed for these shapes.";
+        result = fuse.Shape();
+    } else {
+        BRepAlgoAPI_Cut cut(existing, tool);
+        if (!cut.IsDone()) return "Cut failed for these shapes.";
+        result = cut.Shape();
+    }
+    if (result.IsNull()) return "The result is empty.";
+    return {};
+}
+
+// Shared by extrude and revolve: applies `tool` to the active component.
+std::string applyTool(State& current, const TopoDS_Shape& tool, ExtrudeOperation operation, bool commit, Model& out) {
+    Component& target = active(current);
+    TopoDS_Shape result;
+    if (std::string e = combineTool(target.shape, tool, operation, result); !e.empty()) return e;
+    target.shape = result;
+    refreshShown(target);
+    target.visible = true;
+    out = combined(current);
+    {
+        Model toolShown;
+        if (!commit && operation == ExtrudeOperation::Cut) toolShown = tessellated(tool.Moved(TopLoc_Location(target.placement)));
+        std::lock_guard lock(gMutex);
+        gCutTool = std::move(toolShown);
+    }
+    if (commit) {
+        std::lock_guard lock(gMutex);
+        pushUndo();
+        gState = current;
+    }
+    return {};
+}
+
+std::string checkTarget(const State& current, ExtrudeOperation operation, const char* what) {
+    if (current.meshOnly) {
+        return std::string(what) + " can't be combined with an STL mesh. Start a new design, or open a STEP file.";
+    }
+    const Component* target = nullptr;
+    for (const auto& c : current.components) if (c.id == current.activeId) target = &c;
+    if (!target) target = &current.components.front();
+    if (operation != ExtrudeOperation::NewBody && target->shape.IsNull()) {
+        return operation == ExtrudeOperation::Cut ? "The active component has no body to cut into yet. Use New body first."
+                                                  : "The active component has no body to join to yet. Use New body first.";
+    }
+    return {};
+}
+
+}  // namespace
+
+SketchFrame standardSketchFrame(int plane) {
+    switch (plane) {
+        case 1: return {{0, 0, 0}, {1, 0, 0}, {0, 0, 1}};  // XZ, front (normal -Y)
+        case 2: return {{0, 0, 0}, {0, 1, 0}, {0, 0, 1}};  // YZ, right (normal +X)
+        default: return {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};  // XY, ground (normal +Z)
+    }
+}
+
 std::string designExtrude(int plane, const std::vector<double>& profile, double distanceMm, double startOffsetMm,
                           bool symmetric, bool flip, ExtrudeOperation operation, bool commit, Model& out) {
+    return designExtrudeOn(standardSketchFrame(plane), profile, distanceMm, startOffsetMm, symmetric, flip, operation,
+                           commit, out);
+}
+
+std::string designExtrudeOn(const SketchFrame& frame, const std::vector<double>& profile, double distanceMm,
+                            double startOffsetMm, bool symmetric, bool flip, ExtrudeOperation operation, bool commit,
+                            Model& out) {
     try {
         State current;
         {
             std::lock_guard lock(gMutex);
             current = gState;
         }
-        if (current.meshOnly) {
-            return "Extrude can't be combined with an STL mesh. Start a new design, or open a STEP file.";
-        }
+        if (std::string e = checkTarget(current, operation, "Extrude"); !e.empty()) return e;
         if (distanceMm <= 0) return "Use a distance above zero.";
-        Component& target = active(current);
-        if (operation != ExtrudeOperation::NewBody && target.shape.IsNull()) {
-            return operation == ExtrudeOperation::Cut ? "The active component has no body to cut into yet. Use New body first."
-                                                      : "The active component has no body to join to yet. Use New body first.";
-        }
 
-        const PlaneFrame f = frameFor(plane);
+        const PlaneFrame f = frameFrom(frame);
         std::string error;
         const std::vector<TopoDS_Face> faces = buildFaces(f, profile, error);
         if (!error.empty()) return error;
@@ -356,45 +544,45 @@ std::string designExtrude(int plane, const std::vector<double>& profile, double 
             if (!prism.IsDone()) return "The extrusion couldn't be built.";
             builder.Add(tool, prism.Shape());
         }
+        return applyTool(current, tool, operation, commit, out);
+    } catch (const Standard_Failure& e) {
+        return std::string("Open CASCADE error: ") + e.GetMessageString();
+    } catch (const std::exception& e) {
+        return std::string("Error: ") + e.what();
+    }
+}
 
-        TopoDS_Shape result;
-        if (target.shape.IsNull()) {
-            result = tool;
-        } else if (operation == ExtrudeOperation::NewBody) {
-            TopoDS_Compound both;
-            builder.MakeCompound(both);
-            builder.Add(both, target.shape);
-            builder.Add(both, tool);
-            result = both;
-        } else if (operation == ExtrudeOperation::Join) {
-            BRepAlgoAPI_Fuse fuse(target.shape, tool);
-            if (!fuse.IsDone()) return "Join failed for these shapes.";
-            result = fuse.Shape();
-        } else {
-            BRepAlgoAPI_Cut cut(target.shape, tool);
-            if (!cut.IsDone()) return "Cut failed for these shapes.";
-            result = cut.Shape();
-        }
-        if (result.IsNull()) return "The result is empty.";
-
-        target.shape = result;
-        refreshShown(target);
-        target.visible = true;
-        out = combined(current);
+std::string designRevolve(const SketchFrame& frame, const std::vector<double>& profile, const double axis[4],
+                          double angleDeg, ExtrudeOperation operation, bool commit, Model& out) {
+    try {
+        State current;
         {
-            Model toolShown;
-            if (!commit && operation == ExtrudeOperation::Cut) {
-                toolShown = tessellated(tool.Moved(TopLoc_Location(target.placement)));
-            }
             std::lock_guard lock(gMutex);
-            gCutTool = std::move(toolShown);
+            current = gState;
         }
-        if (commit) {
-            std::lock_guard lock(gMutex);
-            pushUndo();
-            gState = current;
+        if (std::string e = checkTarget(current, operation, "Revolve"); !e.empty()) return e;
+        if (std::abs(angleDeg) < 1e-6) return "Use an angle other than zero.";
+        const PlaneFrame f = frameFrom(frame);
+        const gp_Pnt a = f.point(axis[0], axis[1]);
+        const gp_Pnt b = f.point(axis[2], axis[3]);
+        if (a.Distance(b) < 1e-9) return "Pick a line for the axis.";
+        const gp_Ax1 ax(a, gp_Dir(gp_Vec(a, b)));
+
+        std::string error;
+        const std::vector<TopoDS_Face> faces = buildFaces(f, profile, error);
+        if (!error.empty()) return error;
+        if (faces.empty()) return "The sketch has no closed shapes to revolve.";
+
+        const double angle = std::clamp(angleDeg, -360.0, 360.0) * M_PI / 180.0;
+        BRep_Builder builder;
+        TopoDS_Compound tool;
+        builder.MakeCompound(tool);
+        for (const TopoDS_Face& face : faces) {
+            BRepPrimAPI_MakeRevol revol(face, ax, angle, Standard_True);
+            if (!revol.IsDone()) return "The revolve couldn't be built. The profile must not cross the axis.";
+            builder.Add(tool, revol.Shape());
         }
-        return {};
+        return applyTool(current, tool, operation, commit, out);
     } catch (const Standard_Failure& e) {
         return std::string("Open CASCADE error: ") + e.GetMessageString();
     } catch (const std::exception& e) {

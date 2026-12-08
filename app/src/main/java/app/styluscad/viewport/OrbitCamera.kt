@@ -108,6 +108,16 @@ class OrbitCamera {
 
     fun animateTo(view: StandardView) = animateTo(view.yawDeg, view.pitchDeg)
 
+    /** Turns so the eye looks back along a world direction (eye on that side), e.g. at a face. */
+    fun lookFrom(nx: Double, ny: Double, nz: Double) {
+        val len = sqrt(nx * nx + ny * ny + nz * nz)
+        if (len < 1e-9) return
+        val pitch = Math.toDegrees(kotlin.math.asin((nz / len).coerceIn(-1.0, 1.0)))
+        val flat = sqrt(nx * nx + ny * ny) / len
+        val yaw = if (flat < 1e-6) StandardView.Top.yawDeg else Math.toDegrees(kotlin.math.atan2(ny, nx))
+        animateTo(yaw, pitch)
+    }
+
     /** Each arrow turns the view 90°, with no end stop in any direction. */
     fun step(step: ViewStep) {
         val yaw = snap90(yawDeg - StandardView.Front.yawDeg) + StandardView.Front.yawDeg

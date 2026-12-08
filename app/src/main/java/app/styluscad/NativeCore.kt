@@ -128,6 +128,43 @@ object NativeCore {
     /** Overlapping components: lines "name A\tname B\tvolume". */
     external fun checkFit(): String
 
+    // ---- Sketch planes, revolve, selection, features, timeline ----
+
+    /** Extrude on any sketch plane. frame: origin, u, v (9 numbers, component coordinates). */
+    external fun extrudeOn(
+        frame: DoubleArray, profile: DoubleArray, distance: Double, startOffset: Double,
+        symmetric: Boolean, flip: Boolean, operation: Int, commit: Boolean,
+    ): String
+
+    /** Revolve about the sketch line axis (u0, v0, u1, v1) by angle degrees. */
+    external fun revolve(frame: DoubleArray, profile: DoubleArray, axis: DoubleArray, angle: Double, operation: Int, commit: Boolean): String
+
+    /**
+     * kinds: bit 0 faces, bit 1 edges, bit 2 corners.
+     * [found, componentId, kind, local xyz, world xyz, planar, frame (9), normal (3)]
+     */
+    external fun select(origin: DoubleArray, direction: DoubleArray, toleranceMm: Double, kinds: Int): DoubleArray
+    /** World line segments outlining one ref (5 numbers: id, kind, x, y, z). */
+    external fun refOutline(ref: DoubleArray): FloatArray
+    external fun measureText(refs: DoubleArray): String
+    /** [hasLine, from xyz, to xyz] (world). */
+    external fun measureLine(refs: DoubleArray): DoubleArray
+
+    external fun fillet(id: Int, edges: DoubleArray, radius: Double, commit: Boolean): String
+    external fun chamfer(id: Int, edges: DoubleArray, distance: Double, commit: Boolean): String
+    external fun shell(id: Int, faces: DoubleArray, thickness: Double, commit: Boolean): String
+    /** frame: point xyz + outward normal xyz (component coordinates). depth <= 0: through all. */
+    external fun hole(id: Int, frame: DoubleArray, diameter: Double, depth: Double, cbDiameter: Double, cbDepth: Double, commit: Boolean): String
+    /** kind 0 row (spacing mm), 1 round (spacing = total degrees); axis 0 X, 1 Y, 2 Z. */
+    external fun pattern(id: Int, body: DoubleArray, kind: Int, axis: Int, count: Int, spacing: Double, join: Boolean, commit: Boolean): String
+    external fun componentVolume(id: Int): Double
+
+    external fun checkpoint(): Int
+    external fun restoreCheckpoint(id: Int): Boolean
+    external fun forgetCheckpoints()
+    external fun beginBatch()
+    external fun endBatch()
+
     fun componentList(): List<ComponentInfo> = components().lines().filter { it.isNotBlank() }.map { line ->
         val f = line.split('\t')
         ComponentInfo(f[0].toInt(), f[1], f[2].toInt(), f[3] == "1", f[4] == "1",

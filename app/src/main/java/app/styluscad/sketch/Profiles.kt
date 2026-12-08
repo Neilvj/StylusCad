@@ -6,82 +6,103 @@ import kotlin.math.hypot
 
 /** A closed outline in sketch coordinates. */
 private sealed class Loop {
-    abstract val area: Double
-    abstract val sample: DoubleArray            // a point on the outline
-    abstract fun contains(x: Double, y: Double): Boolean
-
-    class Polygon(val pts: List<SketchPoint>) : Loop() {
-        override val area: Double get() {
-            var a = 0.0
-            for (i in pts.indices) {
-                val p = pts[i]; val q = pts[(i + 1) % pts.size]
-                a += p.x * q.y - q.x * p.y
-            }
-            return abs(a) / 2
+    /** The outline as a polygon (arcs sampled), for area and inside tests. */
+    abstract val outline: List<DoubleArray>
+    val area: Double by lazy {
+        var a = 0.0
+        val pts = outline
+        for (i in pts.indices) {
+            val p = pts[i]; val q = pts[(i + 1) % pts.size]
+            a += p[0] * q[1] - q[0] * p[1]
         }
-        override val sample get() = doubleArrayOf(pts[0].x, pts[0].y)
-        override fun contains(x: Double, y: Double): Boolean {
-            var inside = false
-            var j = pts.size - 1
-            for (i in pts.indices) {
-                val a = pts[i]; val b = pts[j]
-                if ((a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside
-                j = i
+        abs(a) / 2
+    }
+    val sample get() = outline[0]
+    open fun contains(x: Double, y: Double): Boolean {
+        val pts = outline
+        var inside = false
+        var j = pts.size - 1
+        for (i in pts.indices) {
+            val a = pts[i]; val b = pts[j]
+            if ((a[1] > y) != (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside
+            j = i
+        }
+        return inside
+    }
+
+    /** One step along a path: a line or an arc, walked from [from] to [to]. */
+    class Step(val entity: SketchEntity, val from: SketchPoint, val to: SketchPoint)
+
+    class Path(val steps: List<Step>) : Loop() {
+        override val outline: List<DoubleArray> by lazy {
+            val pts = ArrayList<DoubleArray>()
+            for (s in steps) {
+                pts += doubleArrayOf(s.from.x, s.from.y)
+                val e = s.entity
+                if (e is SketchEntity.Arc) {
+                    val forward = s.from === e.start
+                    for (k in 1 until 16) {
+                        val t = k / 16.0
+                        pts += e.pointAt(if (forward) t else 1 - t)
+                    }
+                }
             }
-            return inside
+            pts
         }
     }
 
     class Circle(val c: SketchEntity.Circle) : Loop() {
-        override val area get() = PI * c.radius * c.radius
-        override val sample get() = doubleArrayOf(c.center.x + c.radius, c.center.y)
+        override val outline: List<DoubleArray> by lazy {
+            (0 until 48).map { i ->
+                val a = 2 * PI * i / 48
+                doubleArrayOf(c.center.x + c.radius * kotlin.math.cos(a), c.center.y + c.radius * kotlin.math.sin(a))
+            }
+        }
         override fun contains(x: Double, y: Double) = hypot(x - c.center.x, y - c.center.y) < c.radius
     }
 }
 
 /**
  * Closed shapes of a sketch as extrude profiles, in the layout of
- * scad::designExtrude (core.h). Circles, and lines that join up into simple
- * closed loops, count; loops inside loops become holes (and loops inside
- * those, islands again). Returns the data and the number of regions.
+ * scad::designExtrude (core.h). Circles, and lines and arcs that join up
+ * into simple closed loops, count; loops inside loops become holes (and
+ * loops inside those, islands again). Returns the data and the number of regions.
  */
 fun Sketch.profileData(): Pair<DoubleArray, Int> {
     val loops = ArrayList<Loop>()
     entities.filterIsInstance<SketchEntity.Circle>().forEach { loops += Loop.Circle(it) }
 
-    // Line loops: connected groups where every point joins exactly two lines.
-    val lines = entities.filterIsInstance<SketchEntity.Line>()
-    val byPoint = HashMap<SketchPoint, MutableList<SketchEntity.Line>>()
-    for (l in lines) {
-        byPoint.getOrPut(l.start) { mutableListOf() } += l
-        byPoint.getOrPut(l.end) { mutableListOf() } += l
-    }
-    val used = HashSet<SketchEntity.Line>()
-    for (first in lines) {
+    // Loops of lines and arcs: connected groups where every point joins exactly two of them.
+    val edges = entities.filter { it is SketchEntity.Line || it is SketchEntity.Arc }
+    val byPoint = HashMap<SketchPoint, MutableList<SketchEntity>>()
+    for (e in edges) for (p in e.ends) byPoint.getOrPut(p) { mutableListOf() } += e
+    val used = HashSet<SketchEntity>()
+    for (first in edges) {
         if (first in used) continue
-        // Walk the group this line belongs to.
-        val group = HashSet<SketchEntity.Line>()
+        val group = HashSet<SketchEntity>()
         val stack = ArrayDeque(listOf(first))
         while (stack.isNotEmpty()) {
-            val l = stack.removeLast()
-            if (!group.add(l)) continue
-            for (p in listOf(l.start, l.end)) byPoint[p]?.forEach { if (it !in group) stack.addLast(it) }
+            val e = stack.removeLast()
+            if (!group.add(e)) continue
+            for (p in e.ends) byPoint[p]?.forEach { if (it !in group) stack.addLast(it) }
         }
         used += group
-        val groupPoints = group.flatMap { listOf(it.start, it.end) }.toSet()
-        if (group.size < 3 || groupPoints.any { p -> byPoint.getValue(p).count { it in group } != 2 }) continue
+        val groupPoints = group.flatMap { it.ends }.toSet()
+        if (groupPoints.any { p -> byPoint.getValue(p).count { it in group } != 2 }) continue
+        // Two arcs (or an arc and a line) can close a loop; a lone line can't.
+        if (group.size < 2 || (group.size == 2 && group.all { it is SketchEntity.Line })) continue
 
         // Trace the loop in order.
-        val order = ArrayList<SketchPoint>()
-        var prevLine = first
-        var point = first.start
+        val steps = ArrayList<Loop.Step>()
+        var current = first
+        var point = first.ends[0]
         repeat(group.size) {
-            order += point
-            val nextPoint = if (prevLine.start === point) prevLine.end else prevLine.start
-            point = nextPoint
-            prevLine = byPoint.getValue(point).first { it !== prevLine && it in group }
+            val next = if (current.ends[0] === point) current.ends[1] else current.ends[0]
+            steps += Loop.Step(current, point, next)
+            point = next
+            current = byPoint.getValue(point).firstOrNull { it !== current && it in group } ?: current
         }
-        loops += Loop.Polygon(order)
+        loops += Loop.Path(steps)
     }
 
     // Nesting: how many loops contain each one.
@@ -91,16 +112,24 @@ fun Sketch.profileData(): Pair<DoubleArray, Int> {
     val outers = loops.filter { depth.getValue(it) % 2 == 0 }
     data += outers.size.toDouble()
     for (outer in outers) {
-        val holes = loops.filter { h ->
-            depth.getValue(h) == depth.getValue(outer) + 1 && inside(h, outer)
-        }
+        val holes = loops.filter { h -> depth.getValue(h) == depth.getValue(outer) + 1 && inside(h, outer) }
         data += (1 + holes.size).toDouble()
         for (loop in listOf(outer) + holes) {
             when (loop) {
-                is Loop.Polygon -> {
-                    data += 0.0
-                    data += loop.pts.size.toDouble()
-                    loop.pts.forEach { data += it.x; data += it.y }
+                is Loop.Path -> {
+                    data += 2.0
+                    data += loop.steps.size.toDouble()
+                    data += loop.steps[0].from.x; data += loop.steps[0].from.y
+                    for (s in loop.steps) {
+                        val e = s.entity
+                        if (e is SketchEntity.Arc) {
+                            val mid = e.pointAt(0.5)
+                            data += 1.0; data += mid[0]; data += mid[1]
+                        } else {
+                            data += 0.0
+                        }
+                        data += s.to.x; data += s.to.y
+                    }
                 }
                 is Loop.Circle -> {
                     data += 1.0

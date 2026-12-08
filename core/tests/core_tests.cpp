@@ -192,5 +192,153 @@ int main() {
                     err.c_str(), readErr.c_str());
         if (!ok) ++failures;
     }
+
+    // ---- Revolve, arcs, sketch on a face, fillet, chamfer, hole, shell, pattern, measure ----
+    {
+        scad::Model shown;
+        auto report = [&](bool ok, const char* name, double value, const std::string& err) {
+            std::printf("[%s] %s: %.2f %s\n", ok ? "PASS" : "FAIL", name, value, err.c_str());
+            if (!ok) ++failures;
+        };
+        auto near = [](double a, double b, double tol = 0.05) { return std::abs(a - b) < tol; };
+
+        // Revolve a 10x10 square at radius 10..20 round Z: a ring.
+        scad::designClear(shown);
+        int id = scad::designComponents()[0].id;
+        const std::vector<double> square = {1, 1, 0, 4, 10, 0, 20, 0, 20, 10, 10, 10};
+        const double zAxis[4] = {0, 0, 0, 1};
+        std::string err = scad::designRevolve(scad::standardSketchFrame(1), square, zAxis, 360,
+                                              scad::ExtrudeOperation::NewBody, true, shown);
+        double vol = scad::designComponentVolume(id);
+        report(err.empty() && near(vol, M_PI * 300 * 10, 0.5), "Revolve ring volume", vol, err);
+
+        // A D shape with an arc, extruded 10.
+        scad::designClear(shown);
+        id = scad::designComponents()[0].id;
+        const std::vector<double> dshape = {1, 1, 2, 4, 0, 0, 0, 20, 0, 1, 30, 10, 20, 20, 0, 0, 20, 0, 0, 0};
+        err = scad::designExtrude(0, dshape, 10, 0, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+        vol = scad::designComponentVolume(id);
+        report(err.empty() && near(vol, (400 + M_PI * 50) * 10, 0.5), "Arc profile volume", vol, err);
+
+        // 40 x 40 x 10 block for the rest.
+        scad::designClear(shown);
+        id = scad::designComponents()[0].id;
+        const std::vector<double> base = {1, 1, 0, 4, 0, 0, 40, 0, 40, 40, 0, 40};
+        scad::designExtrude(0, base, 10, 0, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+        const int cpBlock = scad::designCheckpoint();
+
+        // Select the top face and sketch a circle on it.
+        const double down[3] = {0, 0, -1};
+        const double above[3] = {20, 20, 100};
+        scad::SelectResult top = scad::designSelect(above, down, 0.5, 1);
+        bool ok = top.found && top.planar && near(top.plane.o[2], 10) && near(top.normal[2], 1);
+        report(ok, "Select top face as sketch plane, origin z", top.plane.o[2], "");
+        const std::vector<double> circle = {1, 1, 1, 20, 20, 5};
+        err = scad::designExtrudeOn(top.plane, circle, 5, 0, false, false, scad::ExtrudeOperation::Join, true, shown);
+        report(err.empty() && near(shown.mesh.max[2], 15, 1e-3), "Extrude on a face, top z", shown.mesh.max[2], err);
+
+        // Back to the plain block.
+        scad::designRestoreCheckpoint(cpBlock, shown);
+        vol = scad::designComponentVolume(id);
+        report(near(vol, 16000), "Checkpoint restore volume", vol, "");
+
+        // Measure top to bottom face.
+        const double up[3] = {0, 0, 1}, below[3] = {20, 20, -100};
+        scad::SelectResult bottom = scad::designSelect(below, up, 0.5, 1);
+        scad::Measurement m = scad::designMeasure({top.ref, bottom.ref});
+        ok = m.text.find("Distance 10 mm") != std::string::npos && m.text.find("parallel") != std::string::npos;
+        report(ok, ("Measure faces: " + m.text.substr(0, m.text.find('\n'))).c_str(), 10, "");
+
+        // Fillet the front top edge (y = 0, z = 10), r 2.
+        const double nearEdge[3] = {20, 0.5, 100};
+        scad::SelectResult edge = scad::designSelect(nearEdge, down, 0.5, 2);
+        ok = edge.found && edge.ref.kind == scad::RefKind::Edge && near(edge.ref.point[1], 0) && near(edge.ref.point[2], 10);
+        report(ok, "Select edge y", edge.ref.point[1], "");
+        err = scad::designFillet(id, {edge.ref}, 2, true, shown);
+        vol = scad::designComponentVolume(id);
+        report(err.empty() && near(vol, 16000 - (4 - M_PI) * 40, 0.5), "Fillet volume", vol, err);
+
+        // Chamfer the back top edge (y = 40), 2 mm: removes 2*2/2*40 = 80.
+        const double backEdge[3] = {20, 39.5, 100};
+        scad::SelectResult edge2 = scad::designSelect(backEdge, down, 0.5, 2);
+        err = scad::designChamfer(id, {edge2.ref}, 2, true, shown);
+        const double vol2 = scad::designComponentVolume(id);
+        report(err.empty() && near(vol - vol2, 80, 0.5), "Chamfer removed", vol - vol2, err);
+
+        // Through hole, 10 mm, in the middle of the top.
+        const double point[3] = {20, 20, 10}, normal[3] = {0, 0, 1};
+        err = scad::designHole(id, point, normal, 10, 0, 0, 0, true, shown);
+        const double vol3 = scad::designComponentVolume(id);
+        report(err.empty() && near(vol2 - vol3, M_PI * 25 * 10, 0.5), "Hole removed", vol2 - vol3, err);
+
+        // Shell the plain block, top face open, 2 mm walls.
+        scad::designRestoreCheckpoint(cpBlock, shown);
+        err = scad::designShell(id, {top.ref}, 2, true, shown);
+        vol = scad::designComponentVolume(id);
+        report(err.empty() && near(vol, 16000 - 36 * 36 * 8, 1), "Shell volume", vol, err);
+
+        // Pattern a 10 mm cube 3 times along X, 20 apart: 3 bodies to x = 50.
+        scad::designClear(shown);
+        id = scad::designComponents()[0].id;
+        const std::vector<double> cube = {1, 1, 0, 4, 0, 0, 10, 0, 10, 10, 0, 10};
+        scad::designExtrude(0, cube, 10, 0, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+        scad::Ref body;
+        body.componentId = id;
+        body.point[0] = 5; body.point[1] = 5; body.point[2] = 10;
+        err = scad::designPattern(id, body, 0, 0, 3, 20, false, true, shown);
+        report(err.empty() && scad::designComponents()[0].bodies == 3 && near(shown.mesh.max[0], 50, 1e-3),
+               "Pattern bodies, max x", shown.mesh.max[0], err);
+
+        // Circular: 4 copies round Z of a cube at x 20..30: 4 bodies, spread to x -30.
+        scad::designClear(shown);
+        id = scad::designComponents()[0].id;
+        const std::vector<double> cube2 = {1, 1, 0, 4, 20, 0, 30, 0, 30, 10, 20, 10};
+        scad::designExtrude(0, cube2, 10, 0, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+        body.point[0] = 25;
+        err = scad::designPattern(id, body, 1, 2, 4, 360, false, true, shown);
+        report(err.empty() && scad::designComponents()[0].bodies == 4 && near(shown.mesh.min[0], -30, 1e-3),
+               "Circular pattern, min x", shown.mesh.min[0], err);
+
+        // Batch: several commits are one undo step.
+        scad::designBeginBatch();
+        scad::designExtrude(0, cube, 10, 20, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+        scad::designExtrude(0, cube, 10, 40, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+        scad::designEndBatch();
+        scad::designUndo(shown);
+        report(scad::designComponents()[0].bodies == 4, "Batch undo, bodies", scad::designComponents()[0].bodies, "");
+    }
+
+    // ---- New sketch constraints ----
+    {
+        // Line (0,0)-(10,0) fixed; circle centre (5,3) fixed; tangent sets the radius to 3.
+        std::vector<double> params = {0, 0, 10, 0, 5, 3, 1};
+        std::vector<int> cons = {7, 0, 0, 0, 0, 8, 0, 0, 0, 0, 7, 2, 0, 0, 0, 8, 2, 0, 0, 0,
+                                 7, 4, 0, 0, 0, 8, 4, 0, 0, 0, 14, 0, 2, 4, 6};
+        std::vector<double> vals = {0, 0, 10, 0, 5, 3, 0};
+        scad::SketchResult r = scad::solveSketch(params, cons, vals);
+        bool ok = r.status == 0 && std::abs(params[6] - 3) < 1e-6;
+        std::printf("[%s] Tangent constraint: radius %.3f\n", ok ? "PASS" : "FAIL", params[6]);
+        if (!ok) ++failures;
+
+        // Line 1 fixed horizontal; line 2 from fixed (0,5) made parallel and equal length.
+        params = {0, 0, 10, 0, 0, 5, 3, 9};
+        cons = {7, 0, 0, 0, 0, 8, 0, 0, 0, 0, 7, 2, 0, 0, 0, 8, 2, 0, 0, 0, 7, 4, 0, 0, 0, 8, 4, 0, 0, 0,
+                10, 0, 2, 4, 6, 12, 0, 2, 4, 6};
+        vals = {0, 0, 10, 0, 0, 5, 0, 0};
+        r = scad::solveSketch(params, cons, vals);
+        ok = r.status == 0 && std::abs(params[7] - 5) < 1e-6 && std::abs(std::abs(params[6]) - 10) < 1e-6;
+        std::printf("[%s] Parallel + equal: end (%.3f, %.3f)\n", ok ? "PASS" : "FAIL", params[6], params[7]);
+        if (!ok) ++failures;
+
+        // Arc: centre fixed at origin, start fixed at (10,0), end on the circle and on x = 0 line... end (0, ?) via FixX.
+        params = {0, 0, 10, 0, 1, 7, 5};
+        cons = {7, 0, 0, 0, 0, 8, 0, 0, 0, 0, 7, 2, 0, 0, 0, 8, 2, 0, 0, 0, 7, 4, 0, 0, 0,
+                9, 2, 0, 6, 0, 9, 4, 0, 6, 0};
+        vals = {0, 0, 10, 0, 0, 0, 0};
+        r = scad::solveSketch(params, cons, vals);
+        ok = r.status == 0 && std::abs(params[5] - 10) < 1e-6 && std::abs(params[6] - 10) < 1e-6;
+        std::printf("[%s] Arc points on circle: end y %.3f, radius %.3f\n", ok ? "PASS" : "FAIL", params[5], params[6]);
+        if (!ok) ++failures;
+    }
     return failures == 0 ? 0 : 1;
 }

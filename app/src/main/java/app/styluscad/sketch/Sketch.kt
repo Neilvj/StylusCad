@@ -2,8 +2,11 @@ package app.styluscad.sketch
 
 import app.styluscad.NativeCore
 import app.styluscad.viewport.StandardView
+import kotlin.math.PI
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 
 /**
  * Sketch planes, named as in Fusion's Origin folder (Z up).
@@ -14,19 +17,11 @@ enum class SketchPlane(val label: String, val view: StandardView) {
     XZ("XZ (front)", StandardView.Front),    // u = X, v = Z
     YZ("YZ (right side)", StandardView.Right); // u = Y, v = Z
 
-    fun toWorld(u: Double, v: Double): DoubleArray = when (this) {
-        XY -> doubleArrayOf(u, v, 0.0)
-        XZ -> doubleArrayOf(u, 0.0, v)
-        YZ -> doubleArrayOf(0.0, u, v)
-    }
-
-    /** Index of the world axis this plane is flat in (its normal). */
-    val normalAxis: Int get() = when (this) { XY -> 2; XZ -> 1; YZ -> 0 }
-
-    fun fromWorld(p: DoubleArray): DoubleArray = when (this) {
-        XY -> doubleArrayOf(p[0], p[1])
-        XZ -> doubleArrayOf(p[0], p[2])
-        YZ -> doubleArrayOf(p[1], p[2])
+    /** Origin, u axis, v axis (9 numbers), as scad::standardSketchFrame. */
+    val frame: DoubleArray get() = when (this) {
+        XY -> doubleArrayOf(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+        XZ -> doubleArrayOf(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+        YZ -> doubleArrayOf(0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
     }
 }
 
@@ -40,46 +35,120 @@ sealed class SketchEntity {
     }
 
     class Circle(val center: SketchPoint, var radius: Double) : SketchEntity()
+
+    /** Runs anticlockwise from [start] to [end] round [center]. */
+    class Arc(val center: SketchPoint, val start: SketchPoint, val end: SketchPoint, var radius: Double) : SketchEntity() {
+        val startAngle get() = atan2(start.y - center.y, start.x - center.x)
+        /** Anticlockwise sweep from start to end, radians (0..2pi). */
+        val sweep: Double get() {
+            var s = atan2(end.y - center.y, end.x - center.x) - startAngle
+            while (s <= 0) s += 2 * PI
+            while (s > 2 * PI) s -= 2 * PI
+            return s
+        }
+        fun pointAt(t: Double): DoubleArray {
+            val a = startAngle + sweep * t
+            return doubleArrayOf(center.x + radius * cos(a), center.y + radius * sin(a))
+        }
+    }
+
+    /** End points of lines and arcs (circles have none). */
+    val ends: List<SketchPoint> get() = when (this) {
+        is Line -> listOf(start, end)
+        is Arc -> listOf(start, end)
+        is Circle -> emptyList()
+    }
+
+    /** Every point the entity uses. */
+    val allPoints: List<SketchPoint> get() = when (this) {
+        is Line -> listOf(start, end)
+        is Arc -> listOf(center, start, end)
+        is Circle -> listOf(center)
+    }
 }
 
 /** Solver constraint types; must match scad::SketchConstraint in core.h. */
-enum class ConstraintType(val code: Int) {
-    Coincident(1), Horizontal(2), Vertical(3), Distance(4), Angle(5), Radius(6), FixX(7), FixY(8)
+enum class ConstraintType(val code: Int, val label: String) {
+    Coincident(1, "Coincident"), Horizontal(2, "Horizontal"), Vertical(3, "Vertical"), Distance(4, "Distance"),
+    Angle(5, "Angle"), Radius(6, "Radius"), FixX(7, "Fix"), FixY(8, "Fix"),
+    PointOnCircle(9, "On circle"), Parallel(10, "Parallel"), Perpendicular(11, "Perpendicular"),
+    EqualLength(12, "Equal"), EqualRadius(13, "Equal"), Tangent(14, "Tangent"), PointOnLine(15, "On line"),
+    Midpoint(16, "Midpoint"), PointLineDistance(17, "Distance"),
 }
 
 /**
  * One rule for the solver. Dimensions (distance, angle, radius) carry the
- * value the user typed: mm, or degrees for angles.
+ * value the user typed: mm, or degrees for angles. Points a..d and the
+ * round entities (circle, circle2) used depend on the type, see core.h.
  */
 class Constraint(
     val type: ConstraintType,
     val a: SketchPoint,
     val b: SketchPoint? = null,
-    val circle: SketchEntity.Circle? = null,
+    /** A circle or arc whose radius is used. */
+    val circle: SketchEntity? = null,
     var value: Double = 0.0,
     /** Which entity a dimension belongs to, for labels and editing. */
     val owner: SketchEntity? = null,
+    val c: SketchPoint? = null,
+    val d: SketchPoint? = null,
+    val circle2: SketchEntity? = null,
+    /** Made by the app to hold geometry together (arc ends); not listed or deleted on its own. */
+    val internal: Boolean = false,
 ) {
     val isDimension get() = type == ConstraintType.Distance || type == ConstraintType.Angle || type == ConstraintType.Radius
+
+    val points: List<SketchPoint> get() = listOfNotNull(a, b, c, d)
+
+    /** Same constraint on other points/entities (for copies and merges). */
+    fun mapped(p: (SketchPoint) -> SketchPoint, e: (SketchEntity) -> SketchEntity) = Constraint(
+        type, p(a), b?.let(p), circle?.let(e), value, owner?.let(e), c?.let(p), d?.let(p), circle2?.let(e), internal,
+    )
 }
 
 /** Outcome of a solve: degrees of freedom left, or why it failed. */
 data class SolveOutcome(val ok: Boolean, val degreesOfFreedom: Int, val conflict: Boolean)
 
 /**
- * A 2D sketch on one plane. The origin is a fixed point; anything snapped
- * to it is anchored. Points shared between entities are coincident by
- * construction, so no extra constraint is needed for joined lines.
+ * A 2D sketch on a plane. [frame] is the plane in component coordinates:
+ * origin, u axis and v axis (9 numbers); the standard planes or a flat face.
+ * The origin is a fixed point; anything snapped to it is anchored. Points
+ * shared between entities are coincident by construction.
  */
-class Sketch(val plane: SketchPlane) {
+class Sketch(val frame: DoubleArray, val label: String) {
+    constructor(plane: SketchPlane) : this(plane.frame, plane.label)
+
     /**
      * Where the sketch's component sits: component -> world, 3x4 row-major.
      * Sketch geometry is in component coordinates and moves with it.
      */
     var placement: DoubleArray = NativeCore.IDENTITY
 
+    /** Short name for titles: XY, XZ, YZ or Face. */
+    val shortName get() = SketchPlane.entries.firstOrNull { it.frame.contentEquals(frame) }?.name ?: "Face"
+
+    /** Sketch (u, v) to component coordinates. */
+    fun toLocal(u: Double, v: Double) = doubleArrayOf(
+        frame[0] + u * frame[3] + v * frame[6],
+        frame[1] + u * frame[4] + v * frame[7],
+        frame[2] + u * frame[5] + v * frame[8],
+    )
+
     /** Sketch (u, v) to world mm, through the plane and the placement. */
-    fun toWorld(u: Double, v: Double): DoubleArray = applyPlacement(placement, plane.toWorld(u, v))
+    fun toWorld(u: Double, v: Double): DoubleArray = applyPlacement(placement, toLocal(u, v))
+
+    /** The plane's normal (u x v), component coordinates. */
+    val normal: DoubleArray get() = doubleArrayOf(
+        frame[4] * frame[8] - frame[5] * frame[7],
+        frame[5] * frame[6] - frame[3] * frame[8],
+        frame[3] * frame[7] - frame[4] * frame[6],
+    )
+
+    /** Component point to sketch (u, v). */
+    fun fromLocal(p: DoubleArray): DoubleArray {
+        val dx = p[0] - frame[0]; val dy = p[1] - frame[1]; val dz = p[2] - frame[2]
+        return doubleArrayOf(dx * frame[3] + dy * frame[4] + dz * frame[5], dx * frame[6] + dy * frame[7] + dz * frame[8])
+    }
 
     val origin = SketchPoint(0.0, 0.0, fixed = true)
     val points = mutableListOf(origin)
@@ -90,6 +159,13 @@ class Sketch(val plane: SketchPlane) {
 
     fun addPoint(x: Double, y: Double) = SketchPoint(x, y).also { points += it }
 
+    /** Adds an arc with the constraints that keep its ends on its circle. */
+    fun addArc(arc: SketchEntity.Arc) {
+        entities += arc
+        constraints += Constraint(ConstraintType.PointOnCircle, arc.start, arc.center, circle = arc, internal = true)
+        constraints += Constraint(ConstraintType.PointOnCircle, arc.end, arc.center, circle = arc, internal = true)
+    }
+
     /** Runs PlaneGCS. On failure nothing moves and the caller should undo. */
     fun solve(): SolveOutcome {
         val index = HashMap<SketchPoint, Int>()
@@ -98,11 +174,11 @@ class Sketch(val plane: SketchPlane) {
             index[p] = params.size
             params += p.x; params += p.y
         }
-        val circles = entities.filterIsInstance<SketchEntity.Circle>()
-        val radiusIndex = HashMap<SketchEntity.Circle, Int>()
-        for (c in circles) {
+        val rounds = entities.filter { it is SketchEntity.Circle || it is SketchEntity.Arc }
+        val radiusIndex = HashMap<SketchEntity, Int>()
+        for (c in rounds) {
             radiusIndex[c] = params.size
-            params += c.radius
+            params += radiusOf(c)
         }
 
         val all = ArrayList<Constraint>()
@@ -115,14 +191,18 @@ class Sketch(val plane: SketchPlane) {
 
         val codes = IntArray(all.size * 5)
         val values = DoubleArray(all.size)
+        fun pt(p: SketchPoint?) = p?.let { index[it] } ?: 0
+        fun rad(e: SketchEntity?) = e?.let { radiusIndex[it] } ?: 0
         all.forEachIndexed { k, c ->
-            codes[5 * k] = c.type.code
-            codes[5 * k + 1] = index.getValue(c.a)
-            codes[5 * k + 2] = when {
-                c.circle != null -> radiusIndex.getValue(c.circle)
-                c.b != null -> index.getValue(c.b)
-                else -> 0
+            val slots: IntArray = when (c.type) {
+                ConstraintType.Radius -> intArrayOf(pt(c.a), rad(c.circle), 0, 0)
+                ConstraintType.PointOnCircle -> intArrayOf(pt(c.a), pt(c.b), rad(c.circle), 0)
+                ConstraintType.EqualRadius -> intArrayOf(rad(c.circle), rad(c.circle2), 0, 0)
+                ConstraintType.Tangent -> intArrayOf(pt(c.a), pt(c.b), pt(c.c), rad(c.circle))
+                else -> intArrayOf(pt(c.a), pt(c.b), pt(c.c), pt(c.d))
             }
+            codes[5 * k] = c.type.code
+            for (s in 0 until 4) codes[5 * k + 1 + s] = slots[s]
             values[k] = when (c.type) {
                 ConstraintType.Angle -> Math.toRadians(c.value)
                 else -> c.value
@@ -140,14 +220,48 @@ class Sketch(val plane: SketchPlane) {
             val i = index.getValue(p)
             p.x = out[solved + i]; p.y = out[solved + i + 1]
         }
-        for (c in circles) c.radius = out[solved + radiusIndex.getValue(c)]
+        for (c in rounds) setRadius(c, out[solved + radiusIndex.getValue(c)])
         degreesOfFreedom = dof
         return SolveOutcome(true, dof, false)
     }
 
-    /** Deep copy, for undo. */
+    /** Removes entities and whatever only they used (points, constraints). */
+    fun remove(gone: Collection<SketchEntity>) {
+        if (gone.isEmpty()) return
+        entities.removeAll(gone.toSet())
+        val used = entities.flatMap { it.allPoints }.toSet()
+        constraints.removeAll { c ->
+            c.owner in gone || c.circle in gone || c.circle2 in gone || c.points.any { it !in used && !it.fixed }
+        }
+        points.removeAll { !it.fixed && it !in used }
+    }
+
+    /** Puts [keep] wherever [drop] was used (coincident by sharing the point). */
+    fun merge(keep: SketchPoint, drop: SketchPoint) {
+        if (keep === drop) return
+        fun p(x: SketchPoint) = if (x === drop) keep else x
+        val emap = HashMap<SketchEntity, SketchEntity>()
+        for (i in entities.indices) {
+            val e = entities[i]
+            val ne = when (e) {
+                is SketchEntity.Line -> if (e.start === drop || e.end === drop) SketchEntity.Line(p(e.start), p(e.end)) else e
+                is SketchEntity.Circle -> if (e.center === drop) SketchEntity.Circle(keep, e.radius) else e
+                is SketchEntity.Arc -> if (drop in e.allPoints) SketchEntity.Arc(p(e.center), p(e.start), p(e.end), e.radius) else e
+            }
+            if (ne !== e) { emap[e] = ne; entities[i] = ne }
+        }
+        val list = constraints.map { it.mapped(::p) { e -> emap[e] ?: e } }
+        constraints.clear()
+        // A line made of one point is gone; so are constraints that now tie a point to itself.
+        constraints += list.filter { c -> !(c.type == ConstraintType.Coincident && c.a === c.b) }
+        points.remove(drop)
+        val collapsed = entities.filter { it is SketchEntity.Line && it.start === it.end }
+        remove(collapsed)
+    }
+
+    /** Deep copy, for undo and for editing a finished sketch. */
     fun copy(): Sketch {
-        val s = Sketch(plane)
+        val s = Sketch(frame, label)
         s.placement = placement
         val map = HashMap<SketchPoint, SketchPoint>()
         map[origin] = s.origin
@@ -157,20 +271,35 @@ class Sketch(val plane: SketchPlane) {
             val ne = when (e) {
                 is SketchEntity.Line -> SketchEntity.Line(map.getValue(e.start), map.getValue(e.end))
                 is SketchEntity.Circle -> SketchEntity.Circle(map.getValue(e.center), e.radius)
+                is SketchEntity.Arc -> SketchEntity.Arc(map.getValue(e.center), map.getValue(e.start), map.getValue(e.end), e.radius)
             }
             emap[e] = ne
             s.entities += ne
         }
-        for (c in constraints) {
-            s.constraints += Constraint(
-                c.type, map.getValue(c.a), c.b?.let { map.getValue(it) },
-                c.circle?.let { emap.getValue(it) as SketchEntity.Circle }, c.value,
-                c.owner?.let { emap.getValue(it) },
-            )
-        }
+        for (c in constraints) s.constraints += c.mapped({ map.getValue(it) }) { emap.getValue(it) }
         s.degreesOfFreedom = degreesOfFreedom
         return s
     }
+}
+
+fun radiusOf(e: SketchEntity): Double = when (e) {
+    is SketchEntity.Circle -> e.radius
+    is SketchEntity.Arc -> e.radius
+    else -> 0.0
+}
+
+fun setRadius(e: SketchEntity, r: Double) {
+    when (e) {
+        is SketchEntity.Circle -> e.radius = r
+        is SketchEntity.Arc -> e.radius = r
+        else -> {}
+    }
+}
+
+fun centerOf(e: SketchEntity): SketchPoint? = when (e) {
+    is SketchEntity.Circle -> e.center
+    is SketchEntity.Arc -> e.center
+    else -> null
 }
 
 /** Applies a 3x4 row-major placement to a point. */
@@ -178,6 +307,13 @@ fun applyPlacement(m: DoubleArray, p: DoubleArray) = doubleArrayOf(
     m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3],
     m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7],
     m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11],
+)
+
+/** Direction from component to world coordinates (rotation only). */
+fun rotate(m: DoubleArray, d: DoubleArray) = doubleArrayOf(
+    m[0] * d[0] + m[1] * d[1] + m[2] * d[2],
+    m[4] * d[0] + m[5] * d[1] + m[6] * d[2],
+    m[8] * d[0] + m[9] * d[1] + m[10] * d[2],
 )
 
 /** World point to component coordinates (placements are rigid: inverse = transpose). */

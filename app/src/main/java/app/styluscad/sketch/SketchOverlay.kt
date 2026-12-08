@@ -87,6 +87,14 @@ fun SketchOverlay(
             if (active != null) {
                 val color = if (active.degreesOfFreedom == 0 && active.entities.isNotEmpty()) colors.constrained else colors.line
                 drawSketch(active, cam, color, showPoints = true)
+                // Selection, constraint picks and the offset target stand out in orange.
+                val mark = Color(0xFFFF9F43)
+                val marked = listOfNotNull(controller.selected, controller.offsetTarget) + controller.picks.mapNotNull { it.entity }
+                for (e in marked) drawEntity(active, e, cam, mark, 6f)
+                for (pk in controller.picks) pk.point?.let { p ->
+                    cam.project(active.toWorld(p.x, p.y))?.let { drawCircle(mark, radius = 9f, center = Offset(it[0], it[1])) }
+                }
+                drawConstraintMarks(active, cam, colors.muted, measurer)
             }
             if (active != null && draft != null) {
                 drawDraft(active, draft, cam, colors.line)
@@ -106,6 +114,9 @@ fun SketchOverlay(
                         }
                         SketchTool.Rectangle -> "${formatValue(kotlin.math.abs(dx))} × ${formatValue(kotlin.math.abs(dy))} mm"
                         SketchTool.Circle -> "⌀ ${formatValue(hypot(dx, dy) * 2)} mm"
+                        SketchTool.Arc -> circleThrough(draft.startX, draft.startY, draft.midX, draft.midY, draft.endX, draft.endY)
+                            ?.let { "R ${formatValue(it[2])} mm" } ?: "bend the stroke"
+                        else -> ""
                     }
                     val layout = measurer.measure(text, TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.text))
                     val pos = Offset(end[0] + 24f, end[1] - 40f)
@@ -129,18 +140,55 @@ fun SketchOverlay(
     }
 }
 
-private fun DrawScope.drawSketch(s: Sketch, cam: CameraState, color: Color, showPoints: Boolean) {
+private fun DrawScope.drawEntity(s: Sketch, e: SketchEntity, cam: CameraState, color: Color, width: Float = 2.5f) {
     fun scr(x: Double, y: Double) = cam.project(s.toWorld(x, y))?.let { Offset(it[0], it[1]) }
-    for (e in s.entities) {
-        when (e) {
-            is SketchEntity.Line -> {
-                val a = scr(e.start.x, e.start.y) ?: continue
-                val b = scr(e.end.x, e.end.y) ?: continue
-                drawLine(color, a, b, strokeWidth = 2.5f)
-            }
-            is SketchEntity.Circle -> drawPolyline(circlePoints(e.center.x, e.center.y, e.radius).mapNotNull { scr(it[0], it[1]) }, color, closed = true)
+    when (e) {
+        is SketchEntity.Line -> {
+            val a = scr(e.start.x, e.start.y) ?: return
+            val b = scr(e.end.x, e.end.y) ?: return
+            drawLine(color, a, b, strokeWidth = width)
+        }
+        is SketchEntity.Circle -> drawPolyline(circlePoints(e.center.x, e.center.y, e.radius).mapNotNull { scr(it[0], it[1]) }, color, closed = true, width = width)
+        is SketchEntity.Arc -> {
+            val n = (e.sweep / (2 * PI) * 72).toInt().coerceAtLeast(4)
+            drawPolyline((0..n).map { e.pointAt(it.toDouble() / n) }.mapNotNull { scr(it[0], it[1]) }, color, closed = false, width = width)
         }
     }
+}
+
+/** Small labels for constraints: H, V, ∥, ⊥, =, T, M, ⊙ beside what they hold. */
+private fun DrawScope.drawConstraintMarks(s: Sketch, cam: CameraState, color: Color, measurer: androidx.compose.ui.text.TextMeasurer) {
+    fun scr(x: Double, y: Double) = cam.project(s.toWorld(x, y))?.let { Offset(it[0], it[1]) }
+    val style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color)
+    fun mark(text: String, x: Double, y: Double, dx: Float = 8f, dy: Float = 8f) {
+        val at = scr(x, y) ?: return
+        drawText(measurer.measure(text, style), topLeft = at + Offset(dx, dy))
+    }
+    fun mid(a: SketchPoint, b: SketchPoint) = doubleArrayOf((a.x + b.x) / 2, (a.y + b.y) / 2)
+    for (c in s.constraints) {
+        if (c.internal) continue
+        val b = c.b
+        when (c.type) {
+            ConstraintType.Horizontal -> if (b != null) mid(c.a, b).let { mark("H", it[0], it[1], -4f, 6f) }
+            ConstraintType.Vertical -> if (b != null) mid(c.a, b).let { mark("V", it[0], it[1], 6f, -6f) }
+            ConstraintType.Parallel, ConstraintType.Perpendicular, ConstraintType.EqualLength -> {
+                val sym = when (c.type) { ConstraintType.Parallel -> "∥"; ConstraintType.Perpendicular -> "⊥"; else -> "=" }
+                if (b != null) mid(c.a, b).let { mark(sym, it[0], it[1], 6f, 10f) }
+                val cc = c.c; val dd = c.d
+                if (cc != null && dd != null) mid(cc, dd).let { mark(sym, it[0], it[1], 6f, 10f) }
+            }
+            ConstraintType.EqualRadius -> listOfNotNull(c.circle, c.circle2).forEach { e -> centerOf(e)?.let { mark("=", it.x, it.y) } }
+            ConstraintType.Tangent -> if (b != null) mid(c.a, b).let { mark("T", it[0], it[1], 6f, -14f) }
+            ConstraintType.Midpoint -> mark("M", c.a.x, c.a.y)
+            ConstraintType.PointOnLine, ConstraintType.PointOnCircle -> mark("•", c.a.x, c.a.y, 4f, -16f)
+            ConstraintType.FixX -> mark("⚓", c.a.x, c.a.y, -18f, 4f)
+            else -> {}
+        }
+    }
+}
+
+private fun DrawScope.drawSketch(s: Sketch, cam: CameraState, color: Color, showPoints: Boolean) {
+    for (e in s.entities) drawEntity(s, e, cam, color)
     if (showPoints) {
         for (p in s.points) {
             if (p.fixed) continue
@@ -171,6 +219,27 @@ private fun DrawScope.drawDraft(s: Sketch, d: Draft, cam: CameraState, color: Co
             drawPolyline(circlePoints(d.startX, d.startY, r).mapNotNull { scr(it[0], it[1]) }, color, closed = true, dash = dash)
             scr(d.startX, d.startY)?.let { drawCircle(color, radius = 4f, center = it) }
         }
+        SketchTool.Arc -> {
+            val c = circleThrough(d.startX, d.startY, d.midX, d.midY, d.endX, d.endY)
+            if (c == null) {
+                val a = scr(d.startX, d.startY) ?: return
+                val b = scr(d.endX, d.endY) ?: return
+                drawLine(color, a, b, strokeWidth = 2.5f, pathEffect = dash)
+                return
+            }
+            // Through start, the bend and end.
+            val a0 = kotlin.math.atan2(d.startY - c[1], d.startX - c[0])
+            val am = kotlin.math.atan2(d.midY - c[1], d.midX - c[0])
+            val a1 = kotlin.math.atan2(d.endY - c[1], d.endX - c[0])
+            fun ccw(from: Double, to: Double): Double { var x = to - from; while (x < 0) x += 2 * PI; return x }
+            val sweep = if (ccw(a0, am) < ccw(a0, a1)) ccw(a0, a1) else -(2 * PI - ccw(a0, a1))
+            val pts = (0..48).map { i ->
+                val a = a0 + sweep * i / 48
+                doubleArrayOf(c[0] + c[2] * cos(a), c[1] + c[2] * sin(a))
+            }
+            drawPolyline(pts.mapNotNull { scr(it[0], it[1]) }, color, closed = false, dash = dash)
+        }
+        else -> {}
     }
 }
 
@@ -180,10 +249,10 @@ private fun circlePoints(cx: Double, cy: Double, r: Double): List<DoubleArray> =
         doubleArrayOf(cx + r * cos(a), cy + r * sin(a))
     }
 
-private fun DrawScope.drawPolyline(pts: List<Offset>, color: Color, closed: Boolean, dash: PathEffect? = null) {
+private fun DrawScope.drawPolyline(pts: List<Offset>, color: Color, closed: Boolean, dash: PathEffect? = null, width: Float = 2.5f) {
     if (pts.size < 2) return
-    for (i in 0 until pts.size - 1) drawLine(color, pts[i], pts[i + 1], strokeWidth = 2.5f, pathEffect = dash)
-    if (closed) drawLine(color, pts.last(), pts.first(), strokeWidth = 2.5f, pathEffect = dash)
+    for (i in 0 until pts.size - 1) drawLine(color, pts[i], pts[i + 1], strokeWidth = width, pathEffect = dash)
+    if (closed) drawLine(color, pts.last(), pts.first(), strokeWidth = width, pathEffect = dash)
 }
 
 /** Screen point where a dimension box sits, beside what it measures. */
@@ -205,6 +274,12 @@ private fun labelAnchor(s: Sketch, t: DimTarget, cam: CameraState): Offset? {
             val edge = scr(e.center.x + e.radius * 0.707, e.center.y + e.radius * 0.707) ?: return null
             edge + (edge - c) * 0.25f
         }
+        is SketchEntity.Arc -> {
+            val c = scr(e.center.x, e.center.y) ?: return null
+            val m = e.pointAt(0.5)
+            val edge = scr(m[0], m[1]) ?: return null
+            edge + (edge - c) * 0.25f
+        }
     }
 }
 
@@ -215,7 +290,7 @@ private fun DimensionBox(controller: SketchController, target: DimTarget, anchor
     val isSet = controller.isSet(target)
     val shown = formatValue(controller.measured(target))
     val unit = when (target.kind) { DimKind.Angle -> "°"; else -> "" }
-    val prefix = if (target.kind == DimKind.Diameter) "⌀ " else ""
+    val prefix = when (target.kind) { DimKind.Diameter -> "⌀ "; DimKind.Radius -> "R "; else -> "" }
     var size by remember { mutableStateOf(IntSize.Zero) }
     val shape = RoundedCornerShape(8.dp)
 
@@ -255,6 +330,7 @@ private fun DimensionBox(controller: SketchController, target: DimTarget, anchor
                 DimKind.Length -> if (target.role.isNotEmpty()) target.role.replaceFirstChar { it.uppercase() } else "Length"
                 DimKind.Angle -> "Angle"
                 DimKind.Diameter -> "Diameter"
+                DimKind.Radius -> "Radius"
             },
             text = text,
             unit = if (target.kind == DimKind.Angle) "°" else "mm",
@@ -269,7 +345,7 @@ private fun DimensionBox(controller: SketchController, target: DimTarget, anchor
 
 /** Compact keypad shown beside a dimension box. */
 @Composable
-private fun NumberPad(
+fun NumberPad(
     anchor: Offset,
     title: String,
     text: String,

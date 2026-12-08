@@ -391,4 +391,166 @@ Java_app_styluscad_NativeCore_checkFit(JNIEnv* env, jobject /*thiz*/) {
     return toJava(env, out);
 }
 
+// ---- Sketch planes, revolve, selection, measuring, features, timeline ----
+
+static std::vector<double> doubles(JNIEnv* env, jdoubleArray a) {
+    std::vector<double> v(std::size_t(env->GetArrayLength(a)));
+    if (!v.empty()) env->GetDoubleArrayRegion(a, 0, jsize(v.size()), v.data());
+    return v;
+}
+
+static jdoubleArray toJavaD(JNIEnv* env, const std::vector<double>& v) {
+    jdoubleArray out = env->NewDoubleArray(jsize(v.size()));
+    env->SetDoubleArrayRegion(out, 0, jsize(v.size()), v.data());
+    return out;
+}
+
+static scad::SketchFrame frameOf(const std::vector<double>& f) {
+    scad::SketchFrame frame{};
+    for (int k = 0; k < 3 && f.size() >= 9; ++k) {
+        frame.o[k] = f[std::size_t(k)];
+        frame.u[k] = f[std::size_t(3 + k)];
+        frame.v[k] = f[std::size_t(6 + k)];
+    }
+    return frame;
+}
+
+// Refs travel as 5 numbers each: componentId, kind, x, y, z (component coordinates).
+static std::vector<scad::Ref> refsOf(const std::vector<double>& d) {
+    std::vector<scad::Ref> out;
+    for (std::size_t i = 0; i + 5 <= d.size(); i += 5) {
+        scad::Ref r;
+        r.componentId = int(d[i]);
+        r.kind = scad::RefKind(int(d[i + 1]));
+        r.point[0] = d[i + 2]; r.point[1] = d[i + 3]; r.point[2] = d[i + 4];
+        out.push_back(r);
+    }
+    return out;
+}
+
+static jstring finish(JNIEnv* env, const std::string& error, scad::Model& model) {
+    if (error.empty()) show(std::move(model));
+    return toJava(env, error);
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_extrudeOn(JNIEnv* env, jobject, jdoubleArray frame, jdoubleArray profile, jdouble distance,
+                                        jdouble startOffset, jboolean symmetric, jboolean flip, jint operation, jboolean commit) {
+    scad::Model model;
+    const std::string error = scad::designExtrudeOn(frameOf(doubles(env, frame)), doubles(env, profile), distance, startOffset,
+                                                    symmetric, flip, scad::ExtrudeOperation(operation), commit, model);
+    return finish(env, error, model);
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_revolve(JNIEnv* env, jobject, jdoubleArray frame, jdoubleArray profile, jdoubleArray jaxis,
+                                      jdouble angle, jint operation, jboolean commit) {
+    const std::vector<double> axis = doubles(env, jaxis);
+    if (axis.size() < 4) return toJava(env, "Pick a line for the axis.");
+    scad::Model model;
+    const std::string error = scad::designRevolve(frameOf(doubles(env, frame)), doubles(env, profile), axis.data(), angle,
+                                                  scad::ExtrudeOperation(operation), commit, model);
+    return finish(env, error, model);
+}
+
+// [found, componentId, kind, local xyz, world xyz, planar, frame (9), normal (3)]
+JNIEXPORT jdoubleArray JNICALL
+Java_app_styluscad_NativeCore_select(JNIEnv* env, jobject, jdoubleArray jorigin, jdoubleArray jdir, jdouble tolerance, jint kinds) {
+    double origin[3], dir[3];
+    env->GetDoubleArrayRegion(jorigin, 0, 3, origin);
+    env->GetDoubleArrayRegion(jdir, 0, 3, dir);
+    const scad::SelectResult r = scad::designSelect(origin, dir, tolerance, kinds);
+    std::vector<double> out{r.found ? 1.0 : 0.0, double(r.ref.componentId), double(int(r.ref.kind))};
+    out.insert(out.end(), r.ref.point, r.ref.point + 3);
+    out.insert(out.end(), r.world, r.world + 3);
+    out.push_back(r.planar ? 1.0 : 0.0);
+    out.insert(out.end(), r.plane.o, r.plane.o + 3);
+    out.insert(out.end(), r.plane.u, r.plane.u + 3);
+    out.insert(out.end(), r.plane.v, r.plane.v + 3);
+    out.insert(out.end(), r.normal, r.normal + 3);
+    return toJavaD(env, out);
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_app_styluscad_NativeCore_refOutline(JNIEnv* env, jobject, jdoubleArray ref) {
+    const auto refs = refsOf(doubles(env, ref));
+    if (refs.empty()) return toJava(env, std::vector<float>());
+    return toJava(env, scad::designRefOutline(refs[0]));
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_measureText(JNIEnv* env, jobject, jdoubleArray refs) {
+    return toJava(env, scad::designMeasure(refsOf(doubles(env, refs))).text);
+}
+
+JNIEXPORT jdoubleArray JNICALL
+Java_app_styluscad_NativeCore_measureLine(JNIEnv* env, jobject, jdoubleArray refs) {
+    const scad::Measurement m = scad::designMeasure(refsOf(doubles(env, refs)));
+    std::vector<double> out{m.hasLine ? 1.0 : 0.0};
+    out.insert(out.end(), m.from, m.from + 3);
+    out.insert(out.end(), m.to, m.to + 3);
+    return toJavaD(env, out);
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_fillet(JNIEnv* env, jobject, jint id, jdoubleArray edges, jdouble radius, jboolean commit) {
+    scad::Model model;
+    return finish(env, scad::designFillet(id, refsOf(doubles(env, edges)), radius, commit, model), model);
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_chamfer(JNIEnv* env, jobject, jint id, jdoubleArray edges, jdouble distance, jboolean commit) {
+    scad::Model model;
+    return finish(env, scad::designChamfer(id, refsOf(doubles(env, edges)), distance, commit, model), model);
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_shell(JNIEnv* env, jobject, jint id, jdoubleArray faces, jdouble thickness, jboolean commit) {
+    scad::Model model;
+    return finish(env, scad::designShell(id, refsOf(doubles(env, faces)), thickness, commit, model), model);
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_hole(JNIEnv* env, jobject, jint id, jdoubleArray jframe, jdouble diameter, jdouble depth,
+                                   jdouble cbDiameter, jdouble cbDepth, jboolean commit) {
+    const std::vector<double> f = doubles(env, jframe);
+    if (f.size() < 6) return toJava(env, "Tap a face for the hole.");
+    scad::Model model;
+    return finish(env, scad::designHole(id, f.data(), f.data() + 3, diameter, depth, cbDiameter, cbDepth, commit, model), model);
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_pattern(JNIEnv* env, jobject, jint id, jdoubleArray body, jint kind, jint axis, jint count,
+                                      jdouble spacing, jboolean join, jboolean commit) {
+    const auto refs = refsOf(doubles(env, body));
+    if (refs.empty()) return toJava(env, "Tap the body to copy.");
+    scad::Model model;
+    return finish(env, scad::designPattern(id, refs[0], kind, axis, count, spacing, join, commit, model), model);
+}
+
+JNIEXPORT jdouble JNICALL
+Java_app_styluscad_NativeCore_componentVolume(JNIEnv*, jobject, jint id) {
+    return scad::designComponentVolume(id);
+}
+
+JNIEXPORT jint JNICALL
+Java_app_styluscad_NativeCore_checkpoint(JNIEnv*, jobject) { return scad::designCheckpoint(); }
+
+JNIEXPORT jboolean JNICALL
+Java_app_styluscad_NativeCore_restoreCheckpoint(JNIEnv*, jobject, jint id) {
+    scad::Model model;
+    if (!scad::designRestoreCheckpoint(id, model)) return JNI_FALSE;
+    show(std::move(model));
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_app_styluscad_NativeCore_forgetCheckpoints(JNIEnv*, jobject) { scad::designForgetCheckpoints(); }
+
+JNIEXPORT void JNICALL
+Java_app_styluscad_NativeCore_beginBatch(JNIEnv*, jobject) { scad::designBeginBatch(); }
+
+JNIEXPORT void JNICALL
+Java_app_styluscad_NativeCore_endBatch(JNIEnv*, jobject) { scad::designEndBatch(); }
+
 }  // extern "C"

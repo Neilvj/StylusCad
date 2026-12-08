@@ -87,6 +87,29 @@ enum class ExtrudeOperation : int { NewBody = 0, Join = 1, Cut = 2 };
 std::string designExtrude(int plane, const std::vector<double>& profile, double distanceMm, double startOffsetMm,
                           bool symmetric, bool flip, ExtrudeOperation operation, bool commit, Model& out);
 
+// A sketch plane in component coordinates: origin, u axis, v axis (mm and
+// unit vectors). Extrudes go along u x v.
+struct SketchFrame {
+    double o[3];
+    double u[3];
+    double v[3];
+};
+
+// The frame of a standard plane (0 = XY, 1 = XZ, 2 = YZ).
+SketchFrame standardSketchFrame(int plane);
+
+// Extrude on any sketch plane (sketch on a face). Profile loops may also be
+//   2 = path: segmentCount, u0, v0, then per segment:
+//       0 (line): u, v   or   1 (arc through a middle point): um, vm, u, v
+std::string designExtrudeOn(const SketchFrame& frame, const std::vector<double>& profile, double distanceMm,
+                            double startOffsetMm, bool symmetric, bool flip, ExtrudeOperation operation, bool commit,
+                            Model& out);
+
+// Revolves profiles about the line axis[0..1] -> axis[2..3] (sketch u, v)
+// by angleDeg (negative = the other way, 360 = all round).
+std::string designRevolve(const SketchFrame& frame, const std::vector<double>& profile, const double axis[4],
+                          double angleDeg, ExtrudeOperation operation, bool commit, Model& out);
+
 // The extruded tool body of the last Cut preview (empty otherwise), so it
 // can be shown see-through over the result.
 void designLastCutTool(Model& out);
@@ -208,6 +231,79 @@ std::string designInsertStepComponent(const std::string& path, const std::string
 std::string designMoveComponent(int id, double dx, double dy, double dz, int axis, double angleDeg, bool commit,
                                 Model& out);
 
+// ---- Timeline rebuilds ----
+// The app keeps the feature list; to change an earlier feature it restores
+// the design as it was before that feature and applies the rest again.
+
+// Saves the committed design; returns an id for designRestoreCheckpoint.
+int designCheckpoint();
+// Makes a saved design the committed one (no undo step). False if unknown.
+bool designRestoreCheckpoint(int id, Model& out);
+void designForgetCheckpoints();
+// Everything between begin and end is one undo step.
+void designBeginBatch();
+void designEndBatch();
+
+// ---- Selecting faces, edges and corners ----
+
+enum class RefKind : int { Face = 0, Edge = 1, Vertex = 2 };
+
+// A face, edge or corner of a component, found again by the point (in
+// component coordinates) that lies on it.
+struct Ref {
+    int componentId = 0;
+    RefKind kind = RefKind::Face;
+    double point[3] = {};
+};
+
+struct SelectResult {
+    bool found = false;
+    Ref ref;
+    double world[3] = {};     // the point in the world
+    bool planar = false;      // a flat face (can be sketched on)
+    SketchFrame plane{};      // that face as a sketch plane, component coordinates
+    double normal[3] = {};    // outward normal at the point, component coordinates
+};
+
+// Which kinds a tap may select: bit 0 face, bit 1 edge, bit 2 corner.
+// With faces off, the nearest edge or corner of the tapped face is taken.
+SelectResult designSelect(const double origin[3], const double direction[3], double toleranceMm, int kinds);
+
+// Line segments (world mm, 6 floats each) outlining a selection.
+std::vector<float> designRefOutline(const Ref& ref);
+
+struct Measurement {
+    std::string text;         // what to show, several lines
+    double from[3] = {}, to[3] = {};  // closest points (world), when two are measured
+    bool hasLine = false;
+};
+
+// One selection: its size (length, radius, area, position). Two: the
+// shortest distance between them, plus the angle when both are flat or straight.
+Measurement designMeasure(const std::vector<Ref>& refs);
+
+// ---- Solid features (change one component; commit = false previews) ----
+
+std::string designFillet(int componentId, const std::vector<Ref>& edges, double radiusMm, bool commit, Model& out);
+std::string designChamfer(int componentId, const std::vector<Ref>& edges, double distanceMm, bool commit, Model& out);
+// Hollows the body, removing the given faces; walls thicknessMm thick, inwards.
+std::string designShell(int componentId, const std::vector<Ref>& faces, double thicknessMm, bool commit, Model& out);
+// A round hole at a point of a face, going in against `normal` (component
+// coordinates). depthMm <= 0 goes all the way through. A counterbore is
+// added when its diameter is larger than the hole's.
+std::string designHole(int componentId, const double point[3], const double normal[3], double diameterMm,
+                       double depthMm, double counterboreDiameterMm, double counterboreDepthMm, bool commit,
+                       Model& out);
+// Copies the body that holds `body`: kind 0 in a row along axis (0 X, 1 Y,
+// 2 Z of the component), `spacing` mm apart; kind 1 round that axis through
+// the component origin, spread over `spacing` degrees (360 = all round).
+// count includes the original. join = fuse copies into the body.
+std::string designPattern(int componentId, const Ref& body, int kind, int axis, int count, double spacing,
+                          bool join, bool commit, Model& out);
+
+// Volume of a component's bodies, mm^3.
+double designComponentVolume(int componentId);
+
 // Steps back one committed change. False when there's nothing to undo.
 bool designUndo(Model& out);
 
@@ -215,8 +311,10 @@ bool designUndo(Model& out);
 //
 // The sketch itself lives in Kotlin; this just solves it. Geometry is a flat
 // list of numbers (params): a point is two entries (x then y), a circle
-// radius is one. Each constraint is 5 ints: {type, a, b, 0, 0}, where a and b
+// radius is one. Each constraint is 5 ints: {type, a, b, c, d}, where a..d
 // are param indices (of a point's x, or of a radius), plus one value.
+// An arc is a centre, two end points and a radius param, tied together by
+// two PointOnCircle constraints (it runs anticlockwise from start to end).
 enum class SketchConstraint : int {
     Coincident = 1,  // points a, b
     Horizontal = 2,  // points a, b
@@ -226,6 +324,15 @@ enum class SketchConstraint : int {
     Radius = 6,      // centre point a, radius param b, value mm
     FixX = 7,        // point a, value mm
     FixY = 8,        // point a, value mm
+    PointOnCircle = 9,   // point a on the circle with centre b, radius param c
+    Parallel = 10,       // line a-b parallel to line c-d
+    Perpendicular = 11,  // line a-b perpendicular to line c-d
+    EqualLength = 12,    // line a-b as long as line c-d
+    EqualRadius = 13,    // radius params a and b equal
+    Tangent = 14,        // line a-b tangent to the circle with centre c, radius param d
+    PointOnLine = 15,    // point a on the (endless) line b-c
+    Midpoint = 16,       // point a halfway between points b and c
+    PointLineDistance = 17,  // point a from line b-c, value mm
 };
 
 struct SketchResult {

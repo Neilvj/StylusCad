@@ -14,10 +14,28 @@ import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToLong
 
-enum class SketchTool(val label: String) { Line("Line"), Rectangle("Rectangle"), Circle("Circle") }
+enum class SketchTool(val label: String, val draws: Boolean) {
+    Line("Line", true), Arc("Arc", true), Circle("Circle", true), Rectangle("Rectangle", true),
+    Select("Select", false), Dimension("Dimension", false), Constraint("Constraint", false),
+    Trim("Trim", false), Offset("Offset", false),
+}
+
+/** Constraints the user can add by tapping geometry. */
+enum class ConstraintTool(val label: String, val hint: String) {
+    Horizontal("Horizontal", "Tap a line"),
+    Vertical("Vertical", "Tap a line"),
+    Parallel("Parallel", "Tap two lines"),
+    Perpendicular("Perpendicular", "Tap two lines"),
+    Equal("Equal", "Tap two lines, or two circles/arcs"),
+    Tangent("Tangent", "Tap a line and a circle or arc"),
+    Coincident("Coincident", "Tap two points, or a point and a line/circle"),
+    Midpoint("Midpoint", "Tap a point, then a line"),
+    Concentric("Concentric", "Tap two circles or arcs"),
+    Fix("Fix", "Tap a point to lock it where it is"),
+}
 
 /** What a dimension box measures. */
-enum class DimKind { Length, Angle, Diameter }
+enum class DimKind { Length, Angle, Diameter, Radius }
 
 /**
  * A dimension box: either an existing dimension constraint, or a pending
@@ -26,6 +44,9 @@ enum class DimKind { Length, Angle, Diameter }
 data class DimTarget(val kind: DimKind, val entity: SketchEntity, val role: String = "") {
     val key get() = "${System.identityHashCode(entity)}-$kind-$role"
 }
+
+/** A tapped point or entity of the sketch, and where the tap fell (sketch u, v). */
+data class Pick(val point: SketchPoint?, val entity: SketchEntity?, val u: Double, val v: Double)
 
 /** Shape being drawn right now (pen down), in sketch coordinates. */
 data class Draft(
@@ -36,6 +57,8 @@ data class Draft(
     val vertical: Boolean = false,
     val snapStart: SketchPoint? = null,
     val snapEnd: SketchPoint? = null,
+    /** Arc: the stroke's point furthest from the line start-end (the arc goes through it). */
+    val midX: Double = 0.0, val midY: Double = 0.0, val bulge: Double = 0.0,
 )
 
 /**
@@ -61,6 +84,20 @@ class SketchController {
     /** Boxes for the shape just drawn, until a value is typed or the next shape. */
     val pending = mutableStateListOf<DimTarget>()
 
+    /** Select tool: the tapped entity. */
+    var selected by mutableStateOf<SketchEntity?>(null)
+    /** Constraint tool: which constraint, and what has been tapped so far. */
+    var constraintTool by mutableStateOf(ConstraintTool.Horizontal)
+    val picks = mutableStateListOf<Pick>()
+    /** Offset tool: the entity whose shape is offset, waiting for a distance. */
+    var offsetTarget by mutableStateOf<SketchEntity?>(null)
+    /** When editing a finished sketch: the sketch being replaced. */
+    var editOf by mutableStateOf<Sketch?>(null)
+        private set
+
+    private var downX = 0f
+    private var downY = 0f
+
     private val undoStack = ArrayDeque<Sketch>()
     private val redoStack = ArrayDeque<Sketch>()
 
@@ -68,29 +105,48 @@ class SketchController {
     val canUndo get() = undoStack.isNotEmpty()
     val canRedo get() = redoStack.isNotEmpty()
 
-    /** Starts a sketch on a plane of a component placed at [placement]. */
-    fun start(plane: SketchPlane, placement: DoubleArray = app.styluscad.NativeCore.IDENTITY) {
-        sketch = Sketch(plane).also { it.placement = placement; it.solve() }
+    /** Starts a sketch on a plane (origin, u, v in component coordinates) of a component placed at [placement]. */
+    fun start(frame: DoubleArray, label: String, placement: DoubleArray = app.styluscad.NativeCore.IDENTITY) {
+        begin(Sketch(frame, label).also { it.placement = placement; it.solve() }, null)
+    }
+
+    fun start(plane: SketchPlane, placement: DoubleArray = app.styluscad.NativeCore.IDENTITY) = start(plane.frame, plane.label, placement)
+
+    /** Opens a finished sketch for changes (a copy; [finish] hands it back). */
+    fun edit(original: Sketch) {
+        begin(original.copy().also { it.solve() }, original)
+    }
+
+    private fun begin(s: Sketch, original: Sketch?) {
+        sketch = s
+        editOf = original
         tool = SketchTool.Line
-        undoStack.clear(); redoStack.clear(); pending.clear()
+        undoStack.clear(); redoStack.clear(); pending.clear(); picks.clear()
+        selected = null; offsetTarget = null
         message = null
         changed()
     }
 
-    /** Ends sketch mode. Returns the sketch if it has anything in it. */
+    /**
+     * Ends sketch mode. Returns the sketch if it has anything in it. A new
+     * sketch joins [finished]; an edited one is handed back for the caller
+     * to swap in (see [editOf], read it before calling).
+     */
     fun finish(): Sketch? {
         val s = sketch ?: return null
+        val wasEdit = editOf != null
         sketch = null
         draft = null
         editing = null
-        pending.clear()
-        if (s.entities.isNotEmpty()) finished += s
+        editOf = null
+        pending.clear(); picks.clear(); selected = null; offsetTarget = null
+        if (s.entities.isNotEmpty() && !wasEdit) finished += s
         changed()
-        return s.takeIf { it.entities.isNotEmpty() }
+        return s.takeIf { it.entities.isNotEmpty() || wasEdit }
     }
 
     fun clearAll() {
-        sketch = null; draft = null; editing = null
+        sketch = null; draft = null; editing = null; editOf = null; selected = null; offsetTarget = null; picks.clear()
         pending.clear(); finished.clear(); hidden.clear(); undoStack.clear(); redoStack.clear()
         changed()
     }
@@ -100,7 +156,7 @@ class SketchController {
         val previous = undoStack.removeLastOrNull() ?: return
         redoStack.addLast(current.copy())
         sketch = previous
-        pending.clear(); editing = null
+        pending.clear(); editing = null; selected = null; picks.clear(); offsetTarget = null
         changed()
     }
 
@@ -109,7 +165,7 @@ class SketchController {
         val next = redoStack.removeLastOrNull() ?: return
         undoStack.addLast(current.copy())
         sketch = next
-        pending.clear(); editing = null
+        pending.clear(); editing = null; selected = null; picks.clear(); offsetTarget = null
         changed()
     }
 
@@ -117,6 +173,13 @@ class SketchController {
 
     fun onDraw(action: Int, sx: Float, sy: Float, cam: CameraState) {
         val s = sketch ?: return
+        if (!tool.draws) {
+            when (action) {
+                MotionEvent.ACTION_DOWN -> { downX = sx; downY = sy; editing = null }
+                MotionEvent.ACTION_UP -> if (hypot(sx - downX, sy - downY) < 16f) onTap(s, sx, sy, cam)
+            }
+            return
+        }
         when (action) {
             MotionEvent.ACTION_DOWN -> {
                 editing = null
@@ -126,7 +189,16 @@ class SketchController {
             MotionEvent.ACTION_MOVE -> {
                 val d = draft ?: return
                 val hit = snap(s, sx, sy, cam) ?: return
-                draft = withAutoConstraints(d.copy(endX = hit.x, endY = hit.y, snapEnd = hit.point), cam)
+                var next = d.copy(endX = hit.x, endY = hit.y, snapEnd = hit.point)
+                if (d.tool == SketchTool.Arc) {
+                    // Remember the stroke point furthest from the chord: the arc passes through it.
+                    val raw = planePoint(s, sx, sy, cam)
+                    if (raw != null) {
+                        val bulge = chordDistance(d.startX, d.startY, hit.x, hit.y, raw[0], raw[1])
+                        if (bulge > d.bulge) next = next.copy(midX = raw[0], midY = raw[1], bulge = bulge)
+                    }
+                }
+                draft = withAutoConstraints(next, cam)
             }
             MotionEvent.ACTION_UP -> {
                 val d = draft ?: return
@@ -198,6 +270,23 @@ class SketchController {
                 s.entities += circle
                 newPending += DimTarget(DimKind.Diameter, circle)
             }
+            SketchTool.Arc -> {
+                val c = circleThrough(d.startX, d.startY, d.midX, d.midY, d.endX, d.endY)
+                if (c == null || d.bulge < minSize * 0.5) {
+                    message = "Draw the arc as a curve: start, bend, end."
+                    return
+                }
+                val a = pointAt(d.snapStart, d.startX, d.startY)
+                val b = pointAt(d.snapEnd, d.endX, d.endY)
+                if (a === b) return
+                val center = s.addPoint(c[0], c[1])
+                // Arcs run anticlockwise: if the bend is on the right of start->end, swap the ends.
+                val cross = (d.endX - d.startX) * (d.midY - d.startY) - (d.endY - d.startY) * (d.midX - d.startX)
+                val arc = if (cross < 0) SketchEntity.Arc(center, a, b, c[2]) else SketchEntity.Arc(center, b, a, c[2])
+                s.addArc(arc)
+                newPending += DimTarget(DimKind.Radius, arc)
+            }
+            else -> return
         }
 
         val outcome = s.solve()
@@ -220,6 +309,7 @@ class SketchController {
     fun measured(t: DimTarget): Double = when (val e = t.entity) {
         is SketchEntity.Line -> if (t.kind == DimKind.Angle) e.angleDeg else e.length
         is SketchEntity.Circle -> e.radius * 2
+        is SketchEntity.Arc -> if (t.kind == DimKind.Diameter) e.radius * 2 else e.radius
     }
 
     /** All boxes to show: dimensions already set, then pending ones. */
@@ -228,7 +318,7 @@ class SketchController {
         val set = s.constraints.filter { it.isDimension && it.owner != null }.map { c ->
             val kind = when (c.type) {
                 ConstraintType.Angle -> DimKind.Angle
-                ConstraintType.Radius -> DimKind.Diameter
+                ConstraintType.Radius -> if (c.owner is SketchEntity.Arc) DimKind.Radius else DimKind.Diameter
                 else -> DimKind.Length
             }
             DimTarget(kind, c.owner!!)
@@ -244,7 +334,7 @@ class SketchController {
         val type = when (t.kind) {
             DimKind.Length -> ConstraintType.Distance
             DimKind.Angle -> ConstraintType.Angle
-            DimKind.Diameter -> ConstraintType.Radius
+            DimKind.Diameter, DimKind.Radius -> ConstraintType.Radius
         }
         return s.constraints.firstOrNull { it.owner === t.entity && it.type == type }
     }
@@ -254,6 +344,7 @@ class SketchController {
         val s = sketch ?: return false
         if (t.kind != DimKind.Angle && value <= 0) {
             message = if (t.kind == DimKind.Diameter) "A diameter has to be above zero."
+            else if (t.kind == DimKind.Radius) "A radius has to be above zero."
             else "A length has to be above zero. To go the other way, type a negative angle instead."
             return false
         }
@@ -269,6 +360,8 @@ class SketchController {
                     Constraint(ConstraintType.Distance, e.start, e.end, value = value, owner = e)
                 }
                 is SketchEntity.Circle -> Constraint(ConstraintType.Radius, e.center, circle = e, value = value / 2, owner = e)
+                is SketchEntity.Arc -> Constraint(ConstraintType.Radius, e.center, circle = e,
+                    value = if (t.kind == DimKind.Diameter) value / 2 else value, owner = e)
             }
         }
         val outcome = s.solve()
@@ -286,6 +379,191 @@ class SketchController {
         changed()
         return true
     }
+
+    // ---- Tap tools: select, dimension, constraint, trim, offset ----
+
+    /** What's under a screen point: a point within 18 px first, else the nearest entity within 20 px. */
+    fun pickAt(s: Sketch, sx: Float, sy: Float, cam: CameraState, wantPoints: Boolean): Pick? {
+        val uv = planePoint(s, sx, sy, cam) ?: return null
+        if (wantPoints) {
+            var best: SketchPoint? = null
+            var bestDist = 18f
+            for (p in s.points) {
+                val scr = cam.project(s.toWorld(p.x, p.y)) ?: continue
+                val dist = hypot(scr[0] - sx, scr[1] - sy)
+                if (dist < bestDist) { bestDist = dist; best = p }
+            }
+            if (best != null) return Pick(best, null, uv[0], uv[1])
+        }
+        val mmPerPx = cam.mmPerPixelAt(s.toWorld(uv[0], uv[1]))
+        val e = s.entities.minByOrNull { distanceTo(it, uv[0], uv[1]) } ?: return null
+        if (distanceTo(e, uv[0], uv[1]) > mmPerPx * 20) return null
+        return Pick(null, e, uv[0], uv[1])
+    }
+
+    private fun onTap(s: Sketch, sx: Float, sy: Float, cam: CameraState) {
+        when (tool) {
+            SketchTool.Select -> {
+                val hit = pickAt(s, sx, sy, cam, wantPoints = false)
+                selected = if (hit?.entity === selected) null else hit?.entity
+                changed()
+            }
+            SketchTool.Dimension -> {
+                val e = pickAt(s, sx, sy, cam, wantPoints = false)?.entity ?: run { message = "Tap a line, circle or arc."; return }
+                pending.removeAll { it.entity === e }
+                when (e) {
+                    is SketchEntity.Line -> { pending += DimTarget(DimKind.Length, e); pending += DimTarget(DimKind.Angle, e) }
+                    is SketchEntity.Circle -> pending += DimTarget(DimKind.Diameter, e)
+                    is SketchEntity.Arc -> pending += DimTarget(DimKind.Radius, e)
+                }
+                message = "Tap the box to type the value."
+                changed()
+            }
+            SketchTool.Trim -> {
+                val hit = pickAt(s, sx, sy, cam, wantPoints = false) ?: run { message = "Tap the piece to cut away."; return }
+                val before = s.copy()
+                val error = s.trim(hit.entity!!, hit.u, hit.v, cam.mmPerPixelAt(s.toWorld(hit.u, hit.v)) * 20)
+                settle(s, before, error)
+            }
+            SketchTool.Offset -> {
+                val e = pickAt(s, sx, sy, cam, wantPoints = false)?.entity ?: run { message = "Tap the shape to offset."; return }
+                offsetTarget = e
+                changed()
+            }
+            SketchTool.Constraint -> {
+                val wantPoints = constraintTool in setOf(ConstraintTool.Coincident, ConstraintTool.Midpoint, ConstraintTool.Fix) &&
+                    (picks.isEmpty() || constraintTool == ConstraintTool.Coincident)
+                val hit = pickAt(s, sx, sy, cam, wantPoints) ?: run { message = constraintTool.hint; return }
+                picks += hit
+                tryConstraint(s)
+                changed()
+            }
+            else -> {}
+        }
+    }
+
+    /** Applies the chosen constraint once enough has been tapped. */
+    private fun tryConstraint(s: Sketch) {
+        val lines = picks.mapNotNull { it.entity as? SketchEntity.Line }
+        val rounds = picks.mapNotNull { it.entity?.takeIf { e -> e is SketchEntity.Circle || e is SketchEntity.Arc } }
+        val pts = picks.mapNotNull { it.point }
+        val before = s.copy()
+        fun wrong() { message = constraintTool.hint; picks.clear() }
+        fun add(c: Constraint) { s.constraints += c }
+        when (constraintTool) {
+            ConstraintTool.Horizontal, ConstraintTool.Vertical -> {
+                val l = lines.firstOrNull() ?: return wrong()
+                add(Constraint(if (constraintTool == ConstraintTool.Horizontal) ConstraintType.Horizontal else ConstraintType.Vertical,
+                    l.start, l.end, owner = l))
+            }
+            ConstraintTool.Parallel, ConstraintTool.Perpendicular -> {
+                if (picks.size < 2) return
+                if (lines.size < 2) return wrong()
+                add(Constraint(if (constraintTool == ConstraintTool.Parallel) ConstraintType.Parallel else ConstraintType.Perpendicular,
+                    lines[0].start, lines[0].end, c = lines[1].start, d = lines[1].end))
+            }
+            ConstraintTool.Equal -> {
+                if (picks.size < 2) return
+                when {
+                    lines.size == 2 -> add(Constraint(ConstraintType.EqualLength, lines[0].start, lines[0].end, c = lines[1].start, d = lines[1].end))
+                    rounds.size == 2 -> add(Constraint(ConstraintType.EqualRadius, rounds[0].allPoints[0], circle = rounds[0], circle2 = rounds[1]))
+                    else -> return wrong()
+                }
+            }
+            ConstraintTool.Tangent -> {
+                if (picks.size < 2) return
+                val l = lines.firstOrNull() ?: return wrong()
+                val r = rounds.firstOrNull() ?: return wrong()
+                add(Constraint(ConstraintType.Tangent, l.start, l.end, circle = r, c = centerOf(r)))
+            }
+            ConstraintTool.Concentric -> {
+                if (picks.size < 2) return
+                if (rounds.size < 2) return wrong()
+                val a = centerOf(rounds[0])!!; val b = centerOf(rounds[1])!!
+                if (b.fixed) s.merge(b, a) else s.merge(a, b)
+            }
+            ConstraintTool.Coincident -> {
+                if (picks.size < 2) return
+                val p = pts.firstOrNull() ?: return wrong()
+                val other = picks.first { it !== picks.first { pk -> pk.point === p } }
+                when {
+                    other.point != null -> if (p.fixed) s.merge(p, other.point) else s.merge(other.point, p)
+                    other.entity is SketchEntity.Line -> add(Constraint(ConstraintType.PointOnLine, p, other.entity.start, c = other.entity.end))
+                    other.entity != null -> add(Constraint(ConstraintType.PointOnCircle, p, centerOf(other.entity), circle = other.entity))
+                    else -> return wrong()
+                }
+            }
+            ConstraintTool.Midpoint -> {
+                if (picks.size < 2) return
+                val p = pts.firstOrNull() ?: return wrong()
+                val l = lines.firstOrNull() ?: return wrong()
+                add(Constraint(ConstraintType.Midpoint, p, l.start, c = l.end))
+            }
+            ConstraintTool.Fix -> {
+                val p = pts.firstOrNull() ?: return wrong()
+                add(Constraint(ConstraintType.FixX, p, value = p.x))
+                add(Constraint(ConstraintType.FixY, p, value = p.y))
+            }
+        }
+        picks.clear()
+        settle(s, before, null)
+    }
+
+    /** Solves after a change; keeps it (undoable) or puts the sketch back. */
+    private fun settle(s: Sketch, before: Sketch, error: String?) {
+        if (error != null) {
+            sketch = before
+            message = error
+            changed()
+            return
+        }
+        val outcome = s.solve()
+        if (!outcome.ok) {
+            sketch = before
+            message = if (outcome.conflict) "That conflicts with constraints already in the sketch." else "The sketch couldn't be solved after that."
+        } else {
+            undoStack.addLast(before)
+            redoStack.clear()
+            message = null
+        }
+        changed()
+    }
+
+    /** Deletes the selected entity (and constraints that only it used). */
+    fun deleteSelected() {
+        val s = sketch ?: return
+        val e = selected ?: return
+        val before = s.copy()
+        s.remove(listOf(e))
+        pending.removeAll { it.entity === e }
+        selected = null
+        settle(s, before, null)
+    }
+
+    /** Removes every constraint and dimension on the selected entity. */
+    fun clearSelectedConstraints() {
+        val s = sketch ?: return
+        val e = selected ?: return
+        val before = s.copy()
+        val mine = e.allPoints.toSet()
+        s.constraints.removeAll { c -> !c.internal && (c.owner === e || c.circle === e || c.circle2 === e ||
+            (c.points.isNotEmpty() && c.points.all { it in mine })) }
+        settle(s, before, null)
+        message = "Constraints removed from that piece."
+    }
+
+    /** Offsets the shape of [offsetTarget] by [distance] mm. */
+    fun applyOffset(distance: Double): Boolean {
+        val s = sketch ?: return false
+        val e = offsetTarget ?: return false
+        val before = s.copy()
+        val error = s.offset(e, distance)
+        settle(s, before, error)
+        if (sketch === s) offsetTarget = null
+        return error == null
+    }
+
+    fun cancelPicks() { picks.clear(); offsetTarget = null; changed() }
 
     // ---- Snapping ----
 
@@ -306,18 +584,30 @@ class SketchController {
         }
         best?.let { return Hit(it.x, it.y, it) }
 
-        // The pen's ray, in the component's own coordinates.
+        val uv = planePoint(s, sx, sy, cam) ?: return null
+        val step = niceStep(cam.mmPerPixelAt(s.toWorld(uv[0], uv[1])) * 8)
+        return Hit(roundTo(uv[0], step), roundTo(uv[1], step), null)
+    }
+
+    /** Where a screen point's ray meets the sketch plane, in sketch (u, v); null if it doesn't. */
+    fun planePoint(s: Sketch, sx: Float, sy: Float, cam: CameraState): DoubleArray? {
         val (worldOrigin, worldDir) = cam.ray(sx, sy)
         val origin = unapplyPlacement(s.placement, worldOrigin)
         val dir = unrotate(s.placement, worldDir)
-        val k = s.plane.normalAxis
-        if (abs(dir[k]) < 1e-6) return null // looking along the plane
-        val t = -origin[k] / dir[k]
+        val n = s.normal
+        val f = s.frame
+        val denom = dir[0] * n[0] + dir[1] * n[1] + dir[2] * n[2]
+        if (abs(denom) < 1e-6) return null // looking along the plane
+        val t = ((f[0] - origin[0]) * n[0] + (f[1] - origin[1]) * n[1] + (f[2] - origin[2]) * n[2]) / denom
         if (t <= 0) return null
         val local = doubleArrayOf(origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t)
-        val uv = s.plane.fromWorld(local)
-        val step = niceStep(cam.mmPerPixelAt(applyPlacement(s.placement, local)) * 8)
-        return Hit(roundTo(uv[0], step), roundTo(uv[1], step), null)
+        return s.fromLocal(local)
+    }
+
+    private fun chordDistance(ax: Double, ay: Double, bx: Double, by: Double, px: Double, py: Double): Double {
+        val len = hypot(bx - ax, by - ay)
+        if (len < 1e-9) return hypot(px - ax, py - ay)
+        return abs((bx - ax) * (ay - py) - (ax - px) * (by - ay)) / len
     }
 
     private fun niceStep(raw: Double): Double {

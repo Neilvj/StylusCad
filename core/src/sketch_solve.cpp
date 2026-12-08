@@ -25,11 +25,25 @@ SketchResult solveSketch(std::vector<double>& params,
     std::vector<double> constants(values.begin(), values.begin() + long(count));
     std::deque<GCS::Point> points;
     std::deque<GCS::Circle> circles;
+
     auto point = [&](int i) -> GCS::Point& {
         points.emplace_back();
         points.back().x = &work[std::size_t(i)];
         points.back().y = &work[std::size_t(i) + 1];
         return points.back();
+    };
+    std::deque<GCS::Line> lines;
+    auto line = [&](int p1, int p2) -> GCS::Line& {
+        lines.emplace_back();
+        lines.back().p1 = point(p1);
+        lines.back().p2 = point(p2);
+        return lines.back();
+    };
+    auto circle = [&](int centre, int radius) -> GCS::Circle& {
+        circles.emplace_back();
+        circles.back().center = point(centre);
+        circles.back().rad = &work[std::size_t(radius)];
+        return circles.back();
     };
     auto valid = [&](int i, int span) { return i >= 0 && std::size_t(i + span) <= work.size(); };
 
@@ -38,6 +52,8 @@ SketchResult solveSketch(std::vector<double>& params,
         const int type = constraints[5 * k];
         const int a = constraints[5 * k + 1];
         const int b = constraints[5 * k + 2];
+        const int c = constraints[5 * k + 3];
+        const int d = constraints[5 * k + 4];
         const int tag = int(k) + 1;  // tag 0 would hide it from conflict reports
         double* value = &constants[k];
         switch (SketchConstraint(type)) {
@@ -57,18 +73,46 @@ SketchResult solveSketch(std::vector<double>& params,
                 if (valid(a, 2) && valid(b, 2)) sys.addConstraintP2PAngle(point(a), point(b), value, 0.0, tag);
                 break;
             case SketchConstraint::Radius:
-                if (valid(a, 2) && valid(b, 1)) {
-                    circles.emplace_back();
-                    circles.back().center = point(a);
-                    circles.back().rad = &work[std::size_t(b)];
-                    sys.addConstraintCircleRadius(circles.back(), value, tag);
-                }
+                if (valid(a, 2) && valid(b, 1)) sys.addConstraintCircleRadius(circle(a, b), value, tag);
                 break;
             case SketchConstraint::FixX:
                 if (valid(a, 2)) sys.addConstraintCoordinateX(point(a), value, tag);
                 break;
             case SketchConstraint::FixY:
                 if (valid(a, 2)) sys.addConstraintCoordinateY(point(a), value, tag);
+                break;
+            case SketchConstraint::PointOnCircle:
+                if (valid(a, 2) && valid(b, 2) && valid(c, 1))
+                    sys.addConstraintP2PDistance(point(a), point(b), &work[std::size_t(c)], tag);
+                break;
+            case SketchConstraint::Parallel:
+                if (valid(a, 2) && valid(b, 2) && valid(c, 2) && valid(d, 2))
+                    sys.addConstraintParallel(line(a, b), line(c, d), tag);
+                break;
+            case SketchConstraint::Perpendicular:
+                if (valid(a, 2) && valid(b, 2) && valid(c, 2) && valid(d, 2))
+                    sys.addConstraintPerpendicular(line(a, b), line(c, d), tag);
+                break;
+            case SketchConstraint::EqualLength:
+                if (valid(a, 2) && valid(b, 2) && valid(c, 2) && valid(d, 2))
+                    sys.addConstraintEqualLength(line(a, b), line(c, d), tag);
+                break;
+            case SketchConstraint::EqualRadius:
+                if (valid(a, 1) && valid(b, 1)) sys.addConstraintEqual(&work[std::size_t(a)], &work[std::size_t(b)], tag);
+                break;
+            case SketchConstraint::Tangent:
+                if (valid(a, 2) && valid(b, 2) && valid(c, 2) && valid(d, 1))
+                    sys.addConstraintTangent(line(a, b), circle(c, d), tag);
+                break;
+            case SketchConstraint::PointOnLine:
+                if (valid(a, 2) && valid(b, 2) && valid(c, 2)) sys.addConstraintPointOnLine(point(a), point(b), point(c), tag);
+                break;
+            case SketchConstraint::Midpoint:
+                if (valid(a, 2) && valid(b, 2) && valid(c, 2)) sys.addConstraintP2PSymmetric(point(b), point(c), point(a), tag);
+                break;
+            case SketchConstraint::PointLineDistance:
+                if (valid(a, 2) && valid(b, 2) && valid(c, 2))
+                    sys.addConstraintP2LDistance(point(a), line(b, c), value, tag);
                 break;
         }
     }

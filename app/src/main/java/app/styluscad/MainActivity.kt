@@ -59,7 +59,32 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.styluscad.feature.AddComponentFeature
 import app.styluscad.feature.BrowserPanel
+import app.styluscad.feature.DeleteComponentFeature
+import app.styluscad.feature.EdgeFeature
+import app.styluscad.feature.ExtrudeFeature
+import app.styluscad.feature.Feature
+import app.styluscad.feature.HoleFeature
+import app.styluscad.feature.ImportFeature
+import app.styluscad.feature.InsertFeature
+import app.styluscad.feature.JointFeature
+import app.styluscad.feature.MoveFeature
+import app.styluscad.feature.PatternFeature
+import app.styluscad.feature.RevolveFeature
+import app.styluscad.feature.Selection
+import app.styluscad.feature.ShellFeature
+import app.styluscad.feature.SketchFeature
+import app.styluscad.feature.SolidTool
+import app.styluscad.feature.TestPartFeature
+import app.styluscad.feature.Timeline
+import app.styluscad.feature.ToolField
+import app.styluscad.feature.ToolPanel
+import app.styluscad.feature.ToolState
+import app.styluscad.feature.encode
+import app.styluscad.sketch.SketchToolOptions
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import app.styluscad.feature.DesignKind
 import app.styluscad.feature.ExportFormat
 import app.styluscad.feature.allowedOperations
@@ -131,8 +156,8 @@ private val Light = Palette(
     selectedFill = Color(0xFFCFE3F5),
 )
 
-private val SketchTools = listOf("Line", "Arc", "Circle", "Rectangle", "Dimension", "Constraint", "Trim", "Offset")
-private val SolidTools = listOf("Extrude", "Move", "Joint", "Revolve", "Fillet", "Chamfer", "Shell", "Hole", "Pattern", "Combine")
+private val SketchTools = SketchTool.entries.map { it.label }
+private val SolidTools = listOf("Extrude", "Revolve", "Fillet", "Chamfer", "Shell", "Hole", "Pattern", "Move", "Joint", "Measure")
 
 @Composable
 private fun CadScreen(loadError: String?) {
@@ -145,7 +170,8 @@ private fun CadScreen(loadError: String?) {
     var viewer by remember { mutableStateOf<ModelViewer?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var modelName by remember { mutableStateOf("Untitled") }
-    var timelineSteps by remember { mutableStateOf(emptyList<String>()) }
+    // The design's history; every step can be rebuilt (see feature/Timeline.kt).
+    var features by remember { mutableStateOf(emptyList<Feature>()) }
     var busy by remember { mutableStateOf<String?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -165,7 +191,7 @@ private fun CadScreen(loadError: String?) {
     var components by remember { mutableStateOf(listOf(NativeCore.ComponentInfo(1, "Component 1", 0, true, true))) }
     val sketchOwner = remember { mutableStateMapOf<Sketch, Int>() }
     var browserOpen by remember { mutableStateOf(true) }
-    val joints = remember { mutableStateListOf<JointRecord>() }
+    val joints = features.filterIsInstance<JointFeature>().map { it.record }
     var jointSettings by remember { mutableStateOf<JointSettings?>(null) }
     var jointError by remember { mutableStateOf<String?>(null) }
     var fitResult by remember { mutableStateOf<String?>(null) }
@@ -179,6 +205,8 @@ private fun CadScreen(loadError: String?) {
             list.firstOrNull { it.id == sketchOwner[s] }?.let { s.placement = it.placement }
         }
     }
+    fun componentName(id: Int) = components.firstOrNull { it.id == id }?.name ?: "?"
+
     /** A frame in component coordinates, placed in the world (for markers). */
     fun applyPlacementFrame(componentId: Int, local: DoubleArray): DoubleArray {
         val m = components.firstOrNull { it.id == componentId }?.placement ?: NativeCore.IDENTITY
@@ -201,14 +229,23 @@ private fun CadScreen(loadError: String?) {
     // Design undo: what the screen looked like before each design change,
     // one entry per change the C++ core can step back.
     data class DesignSnapshot(
-        val name: String, val timeline: List<String>, val finished: List<Sketch>,
+        val name: String, val features: List<Feature>, val finished: List<Sketch>,
         val hidden: List<Sketch>, val sketches: Int, val extrudes: Int,
-        val kind: DesignKind, val owners: Map<Sketch, Int>, val joints: List<JointRecord>,
+        val kind: DesignKind, val owners: Map<Sketch, Int>,
     )
     val designHistory = remember { mutableStateListOf<DesignSnapshot>() }
     fun rememberDesign() {
-        designHistory += DesignSnapshot(modelName, timelineSteps, sketcher.finished.toList(),
-            sketcher.hidden.toList(), sketchCount, extrudeCount, designKind, sketchOwner.toMap(), joints.toList())
+        designHistory += DesignSnapshot(modelName, features, sketcher.finished.toList(),
+            sketcher.hidden.toList(), sketchCount, extrudeCount, designKind, sketchOwner.toMap())
+    }
+    /** Next number for a step's label, e.g. Fillet 3. */
+    fun nextNumber(kind: Class<out Feature>) = features.count { kind.isInstance(it) } + 1
+
+    // Copies of imported/inserted geometry, so the timeline can rebuild them.
+    val timelineDir = remember { File(context.filesDir, "timeline").apply { mkdirs() } }
+    fun keepBrep(componentId: Int): String? {
+        val file = File(timelineDir, "g${System.nanoTime()}.brep")
+        return if (NativeCore.saveComponentBrep(componentId, file.absolutePath).isEmpty()) file.absolutePath else null
     }
     @Suppress("UNUSED_VARIABLE") val sketchVersion = sketcher.version
     val p = if (dark) Dark else Light
@@ -239,10 +276,10 @@ private fun CadScreen(loadError: String?) {
             sketcher.finished.addAll(data.sketches)
             sketcher.hidden.addAll(data.hidden)
             sketchOwner.clear(); sketchOwner.putAll(data.owners)
-            joints.clear(); joints.addAll(data.joints)
             designKind = data.kind
             modelName = name.substringBeforeLast('.')
-            timelineSteps = data.timeline
+            features = data.features
+            if (data.rebuildFailed) sketcher.message = "The timeline couldn't be rebuilt exactly; the saved shapes are shown. Editing old steps may not work."
             sketchCount = data.sketchCount
             extrudeCount = data.extrudeCount
             refreshComponents()
@@ -253,9 +290,10 @@ private fun CadScreen(loadError: String?) {
 
     fun saveProjectTo(uri: Uri) {
         val data = ProjectData(
-            name = modelName, kind = designKind, timeline = timelineSteps,
+            name = modelName, kind = designKind, timeline = features.map { it.label },
             sketches = sketcher.finished.toList(), hidden = sketcher.hidden.toSet(),
-            owners = sketchOwner.toMap(), joints = joints.toList(), sketchCount = sketchCount, extrudeCount = extrudeCount,
+            owners = sketchOwner.toMap(), joints = joints, sketchCount = sketchCount, extrudeCount = extrudeCount,
+            features = features,
         )
         busy = "Saving…"
         scope.launch {
@@ -295,6 +333,7 @@ private fun CadScreen(loadError: String?) {
         busy = "Inserting $componentName…"
         scope.launch {
             val result = withContext(Dispatchers.IO) {
+                val before = NativeCore.checkpoint()
                 val error = when (ext) {
                     ProjectFile.EXTENSION -> ProjectFile.insertAsComponent(context, uri, componentName)
                     "step", "stp" -> {
@@ -304,7 +343,8 @@ private fun CadScreen(loadError: String?) {
                     }
                     else -> "Only Stylus CAD projects (.${ProjectFile.EXTENSION}) and STEP files can be inserted as components."
                 }
-                error to (if (error.isEmpty()) NativeCore.currentModel() else null)
+                val kept = if (error.isEmpty()) NativeCore.componentList().lastOrNull()?.let { keepBrep(it.id) } else null
+                Triple(error, if (error.isEmpty()) NativeCore.currentModel() else null, kept?.let { InsertFeature(componentName, it, before) })
             }
             busy = null
             val model = result.second
@@ -312,7 +352,7 @@ private fun CadScreen(loadError: String?) {
             rememberDesign()
             refreshComponents()
             viewer?.setModel(model, fit = false)
-            timelineSteps = timelineSteps + "Insert $componentName"
+            result.third?.let { features = features + it }
             browserOpen = true
         }
     }
@@ -326,25 +366,32 @@ private fun CadScreen(loadError: String?) {
         }
         busy = "Opening $name…"
         scope.launch {
+            var importedStep: ImportFeature? = null
             val result = withContext(Dispatchers.IO) {
                 val ext = name.substringAfterLast('.', "").lowercase()
                 val copy = File(context.cacheDir, "import.$ext")
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     copy.outputStream().use { input.copyTo(it) }
                 }
+                val before = NativeCore.checkpoint()
                 val error = NativeCore.loadModelFile(copy.absolutePath)
                 copy.delete()
-                if (error.isEmpty()) null to NativeCore.currentModel() else error to null
+                if (error.isEmpty()) {
+                    // Keep a copy of a solid import so the timeline can rebuild from it.
+                    val kept = if (!NativeCore.designIsMeshOnly()) NativeCore.componentList().firstOrNull()?.let { keepBrep(it.id) } else null
+                    importedStep = kept?.let { ImportFeature(name.substringBeforeLast('.'), it, before) }
+                    null to NativeCore.currentModel()
+                } else error to null
             }
             busy = null
             val model = result.second
             if (model != null) {
                 rememberDesign()
-                sketcher.clearAll(); sketchOwner.clear(); joints.clear()
+                sketcher.clearAll(); sketchOwner.clear()
                 refreshComponents()
                 viewer?.setModel(model)
                 modelName = name
-                timelineSteps = listOf("Imported")
+                features = listOfNotNull(importedStep)
                 projectUri = null
             } else {
                 importError = result.first
@@ -391,6 +438,99 @@ private fun CadScreen(loadError: String?) {
         if (sketcher.message != null) { delay(4000); sketcher.message = null }
     }
 
+    // ---- Timeline: add steps, change or delete earlier ones ----
+
+    // The finished design while an earlier step is being changed (0 = not editing).
+    var editEndCp by remember { mutableStateOf(0) }
+
+    /** Applies a new step and adds it to the timeline. Returns "" or an error (nothing changed then). */
+    suspend fun addStep(f: Feature, fit: Boolean = false): String {
+        val result = withContext(Dispatchers.Default) {
+            val cp = NativeCore.checkpoint()
+            val error = f.apply(true)
+            Triple(error, cp, if (error.isEmpty()) NativeCore.currentModel() else null)
+        }
+        val model = result.third ?: return result.first
+        rememberDesign()
+        features = features + f.with(result.second, null)
+        refreshComponents()
+        viewer?.clearCutTool()
+        viewer?.setModel(model, fit = fit)
+        if (modelName == "Untitled") modelName = "Design"
+        return ""
+    }
+
+    /** Rebuilds the design from step [from] using [list]; one undo step. */
+    suspend fun rebuild(list: List<Feature>, from: Int, startCheckpoint: Int, backToEnd: Boolean, remember: Boolean = true) {
+        val keep = components
+        val activeId = activeComponent?.id
+        val endCp = editEndCp
+        busy = "Rebuilding the timeline…"
+        val result = withContext(Dispatchers.Default) {
+            if (backToEnd && endCp > 0) NativeCore.restoreCheckpoint(endCp)
+            NativeCore.beginBatch()
+            val rebuilt = try { Timeline.replay(list, from, startCheckpoint) } finally { NativeCore.endBatch() }
+            // Names, visibility and the active component aren't steps: keep them.
+            val now = NativeCore.componentList()
+            for (c in now) keep.firstOrNull { it.id == c.id }?.let { old ->
+                if (old.name != c.name) NativeCore.renameComponent(c.id, old.name)
+                if (old.visible != c.visible) NativeCore.setComponentVisible(c.id, old.visible)
+            }
+            if (activeId != null && now.any { it.id == activeId }) NativeCore.setActiveComponent(activeId)
+            NativeCore.showCommittedDesign()
+            rebuilt to NativeCore.currentModel()
+        }
+        busy = null
+        editEndCp = 0
+        if (remember) rememberDesign()
+        features = result.first
+        refreshComponents()
+        viewer?.clearCutTool()
+        viewer?.setModel(result.second, fit = false)
+        val failed = result.first.count { it.error != null }
+        sketcher.message = if (failed > 0) "$failed step(s) failed after the change; they're red in the timeline." else "Timeline updated."
+    }
+
+    /** Shows the design as it was just before step [index], to change that step. */
+    suspend fun rollBackTo(index: Int): Boolean {
+        val f = features.getOrNull(index) ?: return false
+        val result = withContext(Dispatchers.Default) {
+            val end = NativeCore.checkpoint()
+            if (f.checkpoint > 0 && NativeCore.restoreCheckpoint(f.checkpoint)) end to NativeCore.currentModel() else null
+        }
+        if (result == null) {
+            sketcher.message = "This step can't be changed: the design from before it isn't available."
+            return false
+        }
+        editEndCp = result.first
+        refreshComponents()
+        viewer?.setModel(result.second, fit = false)
+        return true
+    }
+
+    /** Leaves a step unchanged and shows the finished design again. */
+    fun cancelEdit() {
+        val end = editEndCp
+        editEndCp = 0
+        scope.launch {
+            val model = withContext(Dispatchers.Default) {
+                if (end > 0) NativeCore.restoreCheckpoint(end)
+                NativeCore.showCommittedDesign()
+                NativeCore.currentModel()
+            }
+            viewer?.clearCutTool()
+            viewer?.setModel(model, fit = false)
+            refreshComponents()
+        }
+    }
+
+    fun replaceSketch(f: Feature, old: Sketch, new: Sketch): Feature = when {
+        f is SketchFeature && f.sketch === old -> f.copy(sketch = new)
+        f is ExtrudeFeature && f.sketch === old -> f.copy(sketch = new)
+        f is RevolveFeature && f.sketch === old -> f.copy(sketch = new)
+        else -> f
+    }
+
     fun startSketch(plane: SketchPlane) {
         planeMenuOpen = false
         sketcher.start(plane, activeComponent?.placement ?: NativeCore.IDENTITY)
@@ -398,14 +538,62 @@ private fun CadScreen(loadError: String?) {
         leftOpen = true
     }
 
-    fun finishSketch() {
-        val done = sketcher.finish()
-        if (done != null) {
-            sketchOwner[done] = activeComponent?.id ?: 1
-            sketchCount += 1
-            timelineSteps = timelineSteps + "Sketch $sketchCount"
+    // Sketch on a face: the next tap picks a flat face.
+    var facePick by remember { mutableStateOf(false) }
+
+    fun onFaceTap(x: Float, y: Float) {
+        val cam = camera.value ?: return
+        val (origin, dir) = cam.ray(x, y)
+        scope.launch {
+            val sel = Selection.from(withContext(Dispatchers.Default) {
+                NativeCore.select(origin, dir, cam.mmPerPixelAt(cam.target) * 12, 1)
+            })
+            if (sel == null) { sketcher.message = "Tap a flat face of a part."; return@launch }
+            if (!sel.planar) { sketcher.message = "That face is curved. Sketches need a flat face."; return@launch }
+            facePick = false
+            withContext(Dispatchers.Default) { NativeCore.setActiveComponent(sel.ref.componentId) }
+            refreshComponents()
+            val placement = components.firstOrNull { it.id == sel.ref.componentId }?.placement ?: NativeCore.IDENTITY
+            sketcher.start(sel.frame, "a face", placement)
+            viewer?.lookFrom(app.styluscad.sketch.rotate(placement, sel.normal))
+            leftOpen = true
         }
     }
+
+    fun finishSketch() {
+        val original = sketcher.editOf
+        val done = sketcher.finish()
+        if (original != null) {
+            // A changed sketch: swap it in and rebuild from it.
+            val updated = done ?: return
+            rememberDesign()
+            val i = sketcher.finished.indexOf(original)
+            if (i >= 0) sketcher.finished[i] = updated
+            if (sketcher.hidden.remove(original)) sketcher.hidden += updated
+            sketchOwner[original]?.let { sketchOwner.remove(original); sketchOwner[updated] = it }
+            val list = features.map { replaceSketch(it, original, updated) }
+            val index = list.indexOfFirst { it is SketchFeature && it.sketch === updated }
+            if (index >= 0) scope.launch {
+                NativeCore.beginBatch(); NativeCore.endBatch() // pairs with the snapshot above
+                rebuild(list, index, list[index].checkpoint, backToEnd = false, remember = false)
+            } else {
+                features = list
+            }
+            return
+        }
+        if (done != null) {
+            val owner = activeComponent?.id ?: 1
+            sketchOwner[done] = owner
+            sketchCount += 1
+            val cp = NativeCore.checkpoint()
+            NativeCore.beginBatch(); NativeCore.endBatch() // a sketch is one undo step too
+            rememberDesign()
+            features = features + SketchFeature(done, owner, sketchCount, cp)
+        }
+    }
+
+    // ---- Extrude ----
+    var extrudeEditing by remember { mutableStateOf(-1) }
 
     fun previewExtrude(settings: ExtrudeSettings) {
         val sketch = extrudeSketch ?: return
@@ -415,7 +603,7 @@ private fun CadScreen(loadError: String?) {
             val distance = settings.absoluteDistance
             val (profile, _) = sketch.profileData()
             val result = withContext(Dispatchers.Default) {
-                val error = NativeCore.extrude(sketch.plane.ordinal, profile, distance, settings.offset, settings.symmetric,
+                val error = NativeCore.extrudeOn(sketch.frame, profile, distance, settings.offset, settings.symmetric,
                     settings.effectiveFlip, settings.operation.code, false)
                 val tool = if (error.isEmpty() && settings.operation == ExtrudeOp.Cut) {
                     NativeCore.cutToolVertices() to NativeCore.cutToolIndices()
@@ -442,6 +630,7 @@ private fun CadScreen(loadError: String?) {
         }
         rightOpen = false
         extrudeSketch = sketch
+        extrudeEditing = -1
         val ops = allowedOperations(designKind, bodyCount)
         extrudeSettings = ExtrudeSettings(operation = if (ExtrudeOp.Join in ops) ExtrudeOp.Join else ops.first())
         extrudeError = null
@@ -452,6 +641,7 @@ private fun CadScreen(loadError: String?) {
         previewJob?.cancel()
         viewer?.clearCutTool()
         extrudeSketch = null
+        if (extrudeEditing >= 0) { extrudeEditing = -1; cancelEdit(); return }
         scope.launch {
             val model = withContext(Dispatchers.Default) {
                 NativeCore.showCommittedDesign()
@@ -465,28 +655,23 @@ private fun CadScreen(loadError: String?) {
         val sketch = extrudeSketch ?: return
         val settings = extrudeSettings
         if (settings.distance == null || settings.absoluteDistance == 0.0) { extrudeError = "Type a distance other than zero."; return }
-        val distance = settings.absoluteDistance
         if (settings.offsetText.isNotEmpty() && settings.offsetText != "-" && settings.offsetText.toDoubleOrNull() == null) {
             extrudeError = "The start offset isn't a number."; return
         }
         previewJob?.cancel()
+        val editing = extrudeEditing
         scope.launch {
-            val (profile, _) = sketch.profileData()
-            val result = withContext(Dispatchers.Default) {
-                val error = NativeCore.extrude(sketch.plane.ordinal, profile, distance, settings.offset, settings.symmetric,
-                    settings.effectiveFlip, settings.operation.code, true)
-                error to (if (error.isEmpty()) NativeCore.currentModel() else null)
+            if (editing >= 0) {
+                val old = features[editing] as ExtrudeFeature
+                rebuild(features.toMutableList().also { it[editing] = old.copy(settings = settings) }, editing, old.checkpoint, backToEnd = true)
+            } else {
+                val owner = sketchOwner[sketch] ?: activeComponent?.id ?: 1
+                val error = addStep(ExtrudeFeature(sketch, owner, settings, extrudeCount + 1))
+                if (error.isNotEmpty()) { extrudeError = error; return@launch }
+                extrudeCount += 1
+                sketcher.hidden += sketch
             }
-            val model = result.second
-            if (model == null) { extrudeError = result.first; return@launch }
-            rememberDesign()
-            refreshComponents()
-            viewer?.clearCutTool()
-            viewer?.setModel(model, fit = false)
-            extrudeCount += 1
-            timelineSteps = timelineSteps + "Extrude $extrudeCount"
-            sketcher.hidden += sketch
-            if (modelName == "Untitled") modelName = "Design"
+            extrudeEditing = -1
             extrudeSketch = null
         }
     }
@@ -496,9 +681,11 @@ private fun CadScreen(loadError: String?) {
     var moveSettings by remember { mutableStateOf(MoveSettings()) }
     var moveError by remember { mutableStateOf<String?>(null) }
     var moveJob by remember { mutableStateOf<Job?>(null) }
+    var moveEditing by remember { mutableStateOf(-1) }
+    val moveTargetId = (features.getOrNull(moveEditing) as? MoveFeature)?.componentId ?: activeComponent?.id
 
     fun previewMove(settings: MoveSettings) {
-        val id = activeComponent?.id ?: return
+        val id = moveTargetId ?: return
         moveJob?.cancel()
         moveJob = scope.launch {
             delay(150)
@@ -515,6 +702,7 @@ private fun CadScreen(loadError: String?) {
     fun cancelMove() {
         moveJob?.cancel()
         moveOpen = false
+        if (moveEditing >= 0) { moveEditing = -1; cancelEdit(); return }
         scope.launch {
             val model = withContext(Dispatchers.Default) { NativeCore.showCommittedDesign(); NativeCore.currentModel() }
             viewer?.setModel(model, fit = false)
@@ -522,21 +710,20 @@ private fun CadScreen(loadError: String?) {
     }
 
     fun commitMove() {
-        val id = activeComponent?.id ?: return
+        val id = moveTargetId ?: return
         val settings = moveSettings
         if (!settings.valid) { moveError = "One of the values isn't a number."; return }
         moveJob?.cancel()
+        val editing = moveEditing
         scope.launch {
-            val result = withContext(Dispatchers.Default) {
-                val error = NativeCore.moveComponent(id, settings.dx, settings.dy, settings.dz, settings.axis, settings.angle, true)
-                error to (if (error.isEmpty()) NativeCore.currentModel() else null)
+            if (editing >= 0) {
+                val old = features[editing] as MoveFeature
+                rebuild(features.toMutableList().also { it[editing] = old.copy(settings = settings) }, editing, old.checkpoint, backToEnd = true)
+            } else {
+                val error = addStep(MoveFeature(id, componentName(id), settings))
+                if (error.isNotEmpty()) { moveError = error; return@launch }
             }
-            val model = result.second
-            if (model == null) { moveError = result.first; return@launch }
-            rememberDesign()
-            refreshComponents()
-            viewer?.setModel(model, fit = false)
-            timelineSteps = timelineSteps + "Move ${activeComponent?.name ?: ""}".trim()
+            moveEditing = -1
             moveOpen = false
         }
     }
@@ -545,12 +732,12 @@ private fun CadScreen(loadError: String?) {
         rightOpen = false
         moveSettings = MoveSettings()
         moveError = null
+        moveEditing = -1
         moveOpen = true
     }
 
     // ---- Joints ----
     var jointJob by remember { mutableStateOf<Job?>(null) }
-    fun componentName(id: Int) = components.firstOrNull { it.id == id }?.name ?: "?"
 
     fun previewJoint(settings: JointSettings) {
         val moving = settings.moving ?: return
@@ -597,23 +784,34 @@ private fun CadScreen(loadError: String?) {
         jointSettings = JointSettings()
     }
 
+    /** Opens a joint step (by its feature index) for changes. */
+    fun editJointStep(featureIndex: Int) {
+        val j = (features.getOrNull(featureIndex) as? JointFeature)?.record ?: return
+        scope.launch {
+            if (!rollBackTo(featureIndex)) return@launch
+            jointError = null
+            val settings = JointSettings(
+                step = 3,
+                moving = PickHit(j.movingId, 0, applyPlacementFrame(j.movingId, j.movingFrame), j.movingFrame),
+                fixed = PickHit(j.fixedId, 0, applyPlacementFrame(j.fixedId, j.fixedFrame), j.fixedFrame),
+                kind = j.kind, flip = j.flip, valueText = app.styluscad.sketch.formatValue(j.value), editing = featureIndex,
+            )
+            jointSettings = settings
+            previewJoint(settings)
+        }
+    }
+
     fun editJoint(index: Int) {
-        val j = joints.getOrNull(index) ?: return
-        jointError = null
-        val settings = JointSettings(
-            step = 3,
-            moving = PickHit(j.movingId, 0, applyPlacementFrame(j.movingId, j.movingFrame), j.movingFrame),
-            fixed = PickHit(j.fixedId, 0, applyPlacementFrame(j.fixedId, j.fixedFrame), j.fixedFrame),
-            kind = j.kind, flip = j.flip, valueText = app.styluscad.sketch.formatValue(j.value), editing = index,
-        )
-        jointSettings = settings
+        val featureIndex = features.withIndex().filter { it.value is JointFeature }.getOrNull(index)?.index ?: return
+        editJointStep(featureIndex)
     }
 
     fun cancelJoint() {
         jointJob?.cancel()
-        val wasPreviewing = jointSettings?.step == 3
+        val settings = jointSettings
         jointSettings = null
-        if (wasPreviewing) scope.launch {
+        if (settings != null && settings.editing >= 0) { cancelEdit(); return }
+        if (settings?.step == 3) scope.launch {
             val model = withContext(Dispatchers.Default) { NativeCore.showCommittedDesign(); NativeCore.currentModel() }
             viewer?.setModel(model, fit = false)
         }
@@ -626,20 +824,310 @@ private fun CadScreen(loadError: String?) {
         val value = settings.value ?: run { jointError = "The value isn't a number."; return }
         jointJob?.cancel()
         scope.launch {
-            val result = withContext(Dispatchers.Default) {
-                val error = NativeCore.joint(moving.componentId, moving.local, fixed.componentId, fixed.local,
-                    settings.kind.code, settings.flip, value, true)
-                error to (if (error.isEmpty()) NativeCore.currentModel() else null)
-            }
-            val model = result.second
-            if (model == null) { jointError = result.first; return@launch }
-            rememberDesign()
             val record = JointRecord(settings.kind, moving.componentId, moving.local, fixed.componentId, fixed.local, settings.flip, value)
-            if (settings.editing >= 0 && settings.editing < joints.size) joints[settings.editing] = record else joints += record
-            refreshComponents()
-            viewer?.setModel(model, fit = false)
-            timelineSteps = timelineSteps + "${settings.kind.label}: ${componentName(moving.componentId)}"
+            val editing = settings.editing
+            if (editing >= 0 && features.getOrNull(editing) is JointFeature) {
+                val old = features[editing] as JointFeature
+                rebuild(features.toMutableList().also { it[editing] = old.copy(record = record) }, editing, old.checkpoint, backToEnd = true)
+            } else {
+                val error = addStep(JointFeature(record, componentName(moving.componentId)))
+                if (error.isNotEmpty()) { jointError = error; return@launch }
+            }
             jointSettings = null
+        }
+    }
+
+    // ---- Revolve, fillet, chamfer, shell, hole, pattern, measure ----
+    var toolState by remember { mutableStateOf<ToolState?>(null) }
+    var toolError by remember { mutableStateOf<String?>(null) }
+    var toolJob by remember { mutableStateOf<Job?>(null) }
+    var revolveSketch by remember { mutableStateOf<Sketch?>(null) }
+    var highlight by remember { mutableStateOf<List<FloatArray>>(emptyList()) }
+    var measureLine by remember { mutableStateOf<DoubleArray?>(null) }
+
+    fun toolFeature(t: ToolState): Feature? {
+        val old = features.getOrNull(t.editing)
+        fun number(kind: Class<out Feature>) = when (old) {
+            is RevolveFeature -> old.number; is EdgeFeature -> old.number; is ShellFeature -> old.number
+            is HoleFeature -> old.number; is PatternFeature -> old.number; else -> nextNumber(kind)
+        }
+        return when (t.tool) {
+            SolidTool.Revolve -> {
+                val sketch = revolveSketch ?: return null
+                RevolveFeature(sketch, sketchOwner[sketch] ?: t.componentId, t.revolve.copy(angleText = t.fields[0].text),
+                    number(RevolveFeature::class.java))
+            }
+            SolidTool.Fillet, SolidTool.Chamfer -> {
+                if (t.refs.isEmpty()) return null
+                EdgeFeature(t.tool == SolidTool.Chamfer, t.componentId, t.refs, t.value(0) ?: return null, number(EdgeFeature::class.java))
+            }
+            SolidTool.Shell -> {
+                if (t.componentId == 0) return null
+                ShellFeature(t.componentId, t.refs, t.value(0) ?: return null, number(ShellFeature::class.java))
+            }
+            SolidTool.Hole -> {
+                val frame = t.holeFrame ?: return null
+                val through = t.option("Depth") == "Through all"
+                val bore = t.option("Type") == "Counterbore"
+                HoleFeature(t.componentId, frame, t.value(0) ?: return null, if (through) 0.0 else (t.value(1) ?: return null),
+                    if (bore) t.value(2) ?: return null else 0.0, if (bore) t.value(3) ?: return null else 0.0, number(HoleFeature::class.java))
+            }
+            SolidTool.Pattern -> {
+                val body = t.refs.firstOrNull() ?: return null
+                PatternFeature(t.componentId, body, t.option("Type") == "Round", listOf("X", "Y", "Z").indexOf(t.option("Axis")).coerceAtLeast(0),
+                    t.value(0)?.toInt() ?: return null, t.value(1) ?: return null, t.option("Result") == "Join", number(PatternFeature::class.java))
+            }
+            SolidTool.Measure -> null
+        }
+    }
+
+    /** Outlines of what's been tapped, and the measuring line. */
+    fun refreshHighlight(t: ToolState?) {
+        scope.launch {
+            val refs = t?.refs.orEmpty()
+            val outlines = withContext(Dispatchers.Default) { refs.map { NativeCore.refOutline(it.encode()) } }
+            highlight = outlines
+            if (t?.tool == SolidTool.Measure && refs.isNotEmpty()) {
+                val data = refs.encode()
+                val (text, line) = withContext(Dispatchers.Default) { NativeCore.measureText(data) to NativeCore.measureLine(data) }
+                measureLine = if (line[0] != 0.0) line.copyOfRange(1, 7) else null
+                toolState = toolState?.copy(measureText = text)
+            } else {
+                measureLine = null
+            }
+        }
+    }
+
+    fun previewTool(t: ToolState) {
+        toolJob?.cancel()
+        toolJob = scope.launch {
+            delay(150)
+            val f = toolFeature(t)
+            val result = withContext(Dispatchers.Default) {
+                if (f == null) { NativeCore.showCommittedDesign(); "" to NativeCore.currentModel() } else {
+                    val error = f.apply(false)
+                    error to (if (error.isEmpty()) NativeCore.currentModel() else null)
+                }
+            }
+            toolError = result.first.ifEmpty { null }
+            result.second?.let { viewer?.setModel(it, fit = false) }
+            if (f is RevolveFeature && f.settings.operation == ExtrudeOp.Cut && result.first.isEmpty()) {
+                val tool = withContext(Dispatchers.Default) { NativeCore.cutToolVertices() to NativeCore.cutToolIndices() }
+                viewer?.setCutTool(tool.first, tool.second)
+            } else viewer?.clearCutTool()
+        }
+    }
+
+    fun changeTool(t: ToolState) {
+        val refsChanged = t.refs != toolState?.refs
+        toolState = t
+        if (refsChanged) refreshHighlight(t)
+        if (t.tool != SolidTool.Measure) previewTool(t)
+    }
+
+    fun startTool(tool: SolidTool) {
+        rightOpen = false
+        toolError = null
+        val id = activeComponent?.id ?: 1
+        if (tool == SolidTool.Revolve) {
+            val sketch = sketcher.finished.lastOrNull { sketchVisible(it) && sketchOwner[it] == id } ?: run {
+                sketcher.message = "The active component has no sketch to revolve. Make a sketch, or activate its component."
+                return
+            }
+            if (sketch.profileData().second == 0) { sketcher.message = "This sketch has no closed shapes to revolve."; return }
+            revolveSketch = sketch
+            val ops = allowedOperations(designKind, bodyCount)
+            val t = ToolState.start(tool, id)
+            changeTool(t.copy(revolve = t.revolve.copy(operation = if (ExtrudeOp.Join in ops) ExtrudeOp.Join else ops.first())))
+            return
+        }
+        val t = ToolState.start(tool, 0)
+        toolState = t
+        highlight = emptyList(); measureLine = null
+    }
+
+    fun closeTool() {
+        val t = toolState
+        toolJob?.cancel()
+        toolState = null
+        highlight = emptyList(); measureLine = null
+        viewer?.clearCutTool()
+        if (t != null && t.editing >= 0) { cancelEdit(); return }
+        scope.launch {
+            val model = withContext(Dispatchers.Default) { NativeCore.showCommittedDesign(); NativeCore.currentModel() }
+            viewer?.setModel(model, fit = false)
+        }
+    }
+
+    fun commitTool() {
+        val t = toolState ?: return
+        val f = toolFeature(t) ?: run { toolError = t.prompt ?: "Something is missing."; return }
+        toolJob?.cancel()
+        scope.launch {
+            if (t.editing >= 0) {
+                rebuild(features.toMutableList().also { it[t.editing] = f }, t.editing, features[t.editing].checkpoint, backToEnd = true)
+            } else {
+                val error = addStep(f)
+                if (error.isNotEmpty()) { toolError = error; return@launch }
+                if (f is RevolveFeature) sketcher.hidden += f.sketch
+            }
+            toolState = null
+            highlight = emptyList()
+        }
+    }
+
+    /** A sketch line near a screen point (for the revolve axis): u0, v0, u1, v1. */
+    fun sketchLineAt(s: Sketch, x: Float, y: Float): DoubleArray? {
+        val cam = camera.value ?: return null
+        var best: app.styluscad.sketch.SketchEntity.Line? = null
+        var bestDist = 30f
+        for (e in s.entities.filterIsInstance<app.styluscad.sketch.SketchEntity.Line>()) {
+            val a = cam.project(s.toWorld(e.start.x, e.start.y)) ?: continue
+            val b = cam.project(s.toWorld(e.end.x, e.end.y)) ?: continue
+            val dx = b[0] - a[0]; val dy = b[1] - a[1]
+            val len2 = (dx * dx + dy * dy).coerceAtLeast(1f)
+            val t = (((x - a[0]) * dx + (y - a[1]) * dy) / len2).coerceIn(0f, 1f)
+            val d = kotlin.math.hypot(x - (a[0] + dx * t), y - (a[1] + dy * t))
+            if (d < bestDist) { bestDist = d; best = e }
+        }
+        return best?.let { doubleArrayOf(it.start.x, it.start.y, it.end.x, it.end.y) }
+    }
+
+    fun onToolTap(x: Float, y: Float) {
+        val t = toolState ?: return
+        val cam = camera.value ?: return
+        if (t.tool == SolidTool.Revolve) {
+            val s = revolveSketch ?: return
+            val line = sketchLineAt(s, x, y) ?: run { toolError = "Tap closer to a line of the sketch."; return }
+            changeTool(t.copy(revolve = t.revolve.copy(axis = 2, line = line)))
+            return
+        }
+        val (origin, dir) = cam.ray(x, y)
+        scope.launch {
+            val sel = Selection.from(withContext(Dispatchers.Default) {
+                NativeCore.select(origin, dir, cam.mmPerPixelAt(cam.target) * 16, t.tool.selectKinds)
+            }) ?: run { toolError = "Tap on a part."; return@launch }
+            toolError = null
+            val current = toolState ?: return@launch
+            val sameComponent = current.componentId == 0 || current.componentId == sel.ref.componentId
+            when (t.tool) {
+                SolidTool.Fillet, SolidTool.Chamfer, SolidTool.Shell -> {
+                    if (!sameComponent && current.refs.isNotEmpty()) { toolError = "Pick on one component at a time."; return@launch }
+                    // Tapping the same edge/face again drops it.
+                    val outline = withContext(Dispatchers.Default) { NativeCore.refOutline(sel.ref.encode()) }
+                    val existing = current.refs.indexOfFirst { r ->
+                        r.componentId == sel.ref.componentId &&
+                            withContext(Dispatchers.Default) { NativeCore.refOutline(r.encode()) }.contentEquals(outline)
+                    }
+                    val refs = if (existing >= 0) current.refs.filterIndexed { i, _ -> i != existing } else current.refs + sel.ref
+                    changeTool(current.copy(refs = refs, componentId = sel.ref.componentId))
+                }
+                SolidTool.Hole -> changeTool(current.copy(componentId = sel.ref.componentId,
+                    holeFrame = sel.ref.point + sel.normal))
+                SolidTool.Pattern -> changeTool(current.copy(componentId = sel.ref.componentId, refs = listOf(sel.ref)))
+                SolidTool.Measure -> {
+                    val refs = if (current.refs.size >= 2) listOf(sel.ref) else current.refs + sel.ref
+                    changeTool(current.copy(refs = refs, measureText = null))
+                }
+                SolidTool.Revolve -> {}
+            }
+        }
+    }
+
+    // ---- Timeline step menu: change, open sketch, delete ----
+    var stepMenu by remember { mutableStateOf(-1) }
+
+    fun editStep(index: Int) {
+        stepMenu = -1
+        if (sketcher.active || extrudeSketch != null || moveOpen || jointSettings != null || toolState != null) {
+            sketcher.message = "Finish what's open first."
+            return
+        }
+        when (val f = features.getOrNull(index) ?: return) {
+            is SketchFeature -> {
+                sketcher.edit(f.sketch)
+                f.sketch.placement.let { viewer?.lookFrom(app.styluscad.sketch.rotate(it, f.sketch.normal)) }
+                leftOpen = true
+            }
+            is JointFeature -> editJointStep(index)
+            else -> scope.launch {
+                if (!rollBackTo(index)) return@launch
+                when (f) {
+                    is ExtrudeFeature -> {
+                        extrudeEditing = index
+                        extrudeSketch = f.sketch
+                        extrudeSettings = f.settings.copy(fresh = true)
+                        extrudeError = null
+                        previewExtrude(extrudeSettings)
+                    }
+                    is RevolveFeature -> {
+                        revolveSketch = f.sketch
+                        val t = ToolState.start(SolidTool.Revolve, f.componentId)
+                        changeTool(t.copy(revolve = f.settings, fields = listOf(t.fields[0].copy(text = f.settings.angleText)), editing = index))
+                    }
+                    is EdgeFeature -> {
+                        val t = ToolState.start(if (f.chamfer) SolidTool.Chamfer else SolidTool.Fillet, f.componentId)
+                        changeTool(t.copy(fields = listOf(t.fields[0].copy(text = app.styluscad.sketch.formatValue(f.size))), refs = f.edges, editing = index))
+                    }
+                    is ShellFeature -> {
+                        val t = ToolState.start(SolidTool.Shell, f.componentId)
+                        changeTool(t.copy(fields = listOf(t.fields[0].copy(text = app.styluscad.sketch.formatValue(f.thickness))), refs = f.faces, editing = index))
+                    }
+                    is HoleFeature -> {
+                        val t = ToolState.start(SolidTool.Hole, f.componentId)
+                        val fmt = { v: Double -> app.styluscad.sketch.formatValue(v) }
+                        val fields = listOf(
+                            t.fields[0].copy(text = fmt(f.diameter)), t.fields[1].copy(text = fmt(if (f.depth > 0) f.depth else 10.0)),
+                            t.fields[2].copy(text = fmt(if (f.counterboreDiameter > 0) f.counterboreDiameter else 9.0)),
+                            t.fields[3].copy(text = fmt(if (f.counterboreDepth > 0) f.counterboreDepth else 3.0)),
+                        )
+                        changeTool(t.copy(fields = fields, holeFrame = f.frame, editing = index, options = mapOf(
+                            "Depth" to (if (f.depth > 0) "Distance" else "Through all"),
+                            "Type" to (if (f.counterboreDiameter > f.diameter) "Counterbore" else "Plain"))))
+                    }
+                    is PatternFeature -> {
+                        val t = ToolState.start(SolidTool.Pattern, f.componentId)
+                        val fields = listOf(
+                            t.fields[0].copy(text = f.count.toString()),
+                            if (f.round) ToolField("Total angle", app.styluscad.sketch.formatValue(f.spacing), "°")
+                            else t.fields[1].copy(text = app.styluscad.sketch.formatValue(f.spacing)),
+                        )
+                        changeTool(t.copy(fields = fields, refs = listOf(f.body), editing = index, options = mapOf(
+                            "Type" to (if (f.round) "Round" else "Row"), "Axis" to listOf("X", "Y", "Z")[f.axis],
+                            "Result" to (if (f.join) "Join" else "New bodies"))))
+                    }
+                    is MoveFeature -> {
+                        moveEditing = index
+                        moveSettings = f.settings.copy(fresh = true)
+                        moveError = null
+                        moveOpen = true
+                        previewMove(moveSettings)
+                    }
+                    else -> { cancelEdit(); sketcher.message = "This step has no values to change." }
+                }
+            }
+        }
+    }
+
+    fun deleteStep(index: Int) {
+        stepMenu = -1
+        val f = features.getOrNull(index) ?: return
+        if (f is SketchFeature && features.drop(index + 1).any { it.sketch === f.sketch }) {
+            sketcher.message = "A later step uses this sketch. Delete that step first."
+            return
+        }
+        if (sketcher.active || extrudeSketch != null || moveOpen || jointSettings != null || toolState != null) {
+            sketcher.message = "Finish what's open first."
+            return
+        }
+        scope.launch {
+            rememberDesign()
+            if (f is SketchFeature) {
+                sketcher.finished.remove(f.sketch); sketcher.hidden.remove(f.sketch); sketchOwner.remove(f.sketch)
+            }
+            // A sketch used up by this step can be used again.
+            f.sketch?.let { s -> if (f !is SketchFeature) sketcher.hidden.remove(s) }
+            rebuild(features.filterIndexed { i, _ -> i != index }, index, f.checkpoint, backToEnd = false, remember = false)
         }
     }
 
@@ -654,9 +1142,20 @@ private fun CadScreen(loadError: String?) {
         }
     }
 
-    // Taps pick joint spots while the joint panel is waiting for them.
-    LaunchedEffect(jointSettings?.step, viewer) {
-        viewer?.tapInput = if ((jointSettings?.step ?: 0) in 1..2) { x, y -> onJointTap(x, y) } else null
+    // Taps on the model: joint spots, tool selections, or the face to sketch on.
+    val tapMode = when {
+        facePick -> "face"
+        (jointSettings?.step ?: 0) in 1..2 -> "joint"
+        toolState != null && (toolState?.tool != SolidTool.Revolve || toolState?.revolve?.axis == 2) -> "tool"
+        else -> ""
+    }
+    LaunchedEffect(tapMode, viewer) {
+        viewer?.tapInput = when (tapMode) {
+            "face" -> { x, y -> onFaceTap(x, y) }
+            "joint" -> { x, y -> onJointTap(x, y) }
+            "tool" -> { x, y -> onToolTap(x, y) }
+            else -> null
+        }
     }
 
     val sketchColors = SketchColors(
@@ -692,6 +1191,40 @@ private fun CadScreen(loadError: String?) {
             }, sketchColors)
         }
 
+        // Selected edges/faces and the measuring line, over the 3D view.
+        camera.value?.let { cam ->
+            val mark = Color(0xFFFF9F43)
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                for (segs in highlight) {
+                    var k = 0
+                    while (k + 5 < segs.size) {
+                        val a = cam.project(doubleArrayOf(segs[k].toDouble(), segs[k + 1].toDouble(), segs[k + 2].toDouble()))
+                        val b = cam.project(doubleArrayOf(segs[k + 3].toDouble(), segs[k + 4].toDouble(), segs[k + 5].toDouble()))
+                        if (a != null && b != null) drawLine(mark, androidx.compose.ui.geometry.Offset(a[0], a[1]),
+                            androidx.compose.ui.geometry.Offset(b[0], b[1]), strokeWidth = 5f)
+                        k += 6
+                    }
+                }
+                measureLine?.let { m ->
+                    val a = cam.project(m.copyOfRange(0, 3)); val b = cam.project(m.copyOfRange(3, 6))
+                    if (a != null && b != null) {
+                        val pa = androidx.compose.ui.geometry.Offset(a[0], a[1]); val pb = androidx.compose.ui.geometry.Offset(b[0], b[1])
+                        drawLine(mark, pa, pb, strokeWidth = 3f,
+                            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(12f, 8f)))
+                        drawCircle(mark, 6f, pa); drawCircle(mark, 6f, pb)
+                    }
+                }
+                // Where a hole goes.
+                val t = toolState
+                if (t?.tool == SolidTool.Hole && t.holeFrame != null) {
+                    val m = components.firstOrNull { it.id == t.componentId }?.placement ?: NativeCore.IDENTITY
+                    cam.project(app.styluscad.sketch.applyPlacement(m, t.holeFrame.copyOfRange(0, 3)))?.let {
+                        drawCircle(mark, 10f, androidx.compose.ui.geometry.Offset(it[0], it[1]), style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
+                    }
+                }
+            }
+        }
+
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             TopBar(
                 p = p,
@@ -705,16 +1238,17 @@ private fun CadScreen(loadError: String?) {
                 onTestPart = {
                     menuOpen = false
                     scope.launch {
-                        val model = withContext(Dispatchers.Default) {
+                        val (cp, model) = withContext(Dispatchers.Default) {
+                            val cp = NativeCore.checkpoint()
                             NativeCore.loadTestPart()
-                            NativeCore.currentModel()
+                            cp to NativeCore.currentModel()
                         }
                         rememberDesign()
-                        sketcher.clearAll(); sketchOwner.clear(); joints.clear()
+                        sketcher.clearAll(); sketchOwner.clear()
                         refreshComponents()
                         viewer?.setModel(model)
                         modelName = "Test bracket"
-                        timelineSteps = listOf("Box", "Cylinder", "Cut")
+                        features = listOf(TestPartFeature(cp))
                     }
                 },
                 onEngineCheck = { menuOpen = false; showChecks = true },
@@ -732,7 +1266,8 @@ private fun CadScreen(loadError: String?) {
                 onSaveAs = { saveProject(askWhere = true) },
                 onNewDesign = { menuOpen = false; newDesignOpen = true },
                 sketching = sketcher.active,
-                canUndo = if (sketcher.active) sketcher.canUndo else designHistory.isNotEmpty() && extrudeSketch == null && !moveOpen && jointSettings == null,
+                canUndo = if (sketcher.active) sketcher.canUndo else designHistory.isNotEmpty() && extrudeSketch == null && !moveOpen &&
+                    jointSettings == null && toolState == null && editEndCp == 0,
                 canRedo = sketcher.active && sketcher.canRedo,
                 onUndo = {
                     if (sketcher.active) sketcher.undo()
@@ -743,14 +1278,13 @@ private fun CadScreen(loadError: String?) {
                         viewer?.setModel(model, fit = false)
                         designHistory.removeLastOrNull()?.let { snap ->
                             modelName = snap.name
-                            timelineSteps = snap.timeline
+                            features = snap.features
                             sketcher.finished.clear(); sketcher.finished.addAll(snap.finished)
                             sketcher.hidden.clear(); sketcher.hidden.addAll(snap.hidden)
                             sketchCount = snap.sketches
                             extrudeCount = snap.extrudes
                             designKind = snap.kind
                             sketchOwner.clear(); sketchOwner.putAll(snap.owners)
-                            joints.clear(); joints.addAll(snap.joints)
                         }
                         refreshComponents()
                     }
@@ -760,6 +1294,11 @@ private fun CadScreen(loadError: String?) {
                 onSketch = { planeMenuOpen = true },
                 onPlaneMenuDismiss = { planeMenuOpen = false },
                 onPlane = { startSketch(it) },
+                onFacePlane = {
+                    planeMenuOpen = false
+                    if (components.none { it.bodies > 0 }) sketcher.message = "There's no part to sketch on yet."
+                    else { facePick = true; sketcher.message = "Tap a flat face to sketch on." }
+                },
                 onFinishSketch = { finishSketch() },
                 onFingerDraw = { fingerDraw = !fingerDraw },
                 onTheme = { dark = !dark },
@@ -824,15 +1363,7 @@ private fun CadScreen(loadError: String?) {
                         }
                     },
                     onAdd = {
-                        scope.launch {
-                            rememberDesign()
-                            val model = withContext(Dispatchers.Default) {
-                                NativeCore.addComponent("Component ${components.size + 1}")
-                                NativeCore.currentModel()
-                            }
-                            viewer?.setModel(model, fit = false)
-                            refreshComponents()
-                        }
+                        scope.launch { addStep(AddComponentFeature("Component ${components.size + 1}")) }
                     },
                     onRename = { id, name ->
                         scope.launch {
@@ -842,19 +1373,15 @@ private fun CadScreen(loadError: String?) {
                     },
                     onDelete = { id ->
                         scope.launch {
-                            rememberDesign()
-                            val model = withContext(Dispatchers.Default) {
-                                if (NativeCore.deleteComponent(id)) NativeCore.currentModel() else null
-                            }
-                            if (model == null) { designHistory.removeLastOrNull(); return@launch }
-                            viewer?.setModel(model, fit = false)
-                            refreshComponents()
+                            val error = addStep(DeleteComponentFeature(id, componentName(id)))
+                            if (error.isNotEmpty()) sketcher.message = "The last component can't be deleted."
                         }
                     },
                     joints = joints.map { j -> "${j.kind.label}: ${componentName(j.movingId)} → ${componentName(j.fixedId)}" },
                     onEditJoint = { editJoint(it) },
                     onCheckFit = { checkFit() },
-                    modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 12.dp),
+                    // Below the top bar, so it never covers its buttons.
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 84.dp),
                 )
             }
 
@@ -867,8 +1394,10 @@ private fun CadScreen(loadError: String?) {
                         p, "SKETCH", SketchTools,
                         enabled = if (sketcher.active) SketchTool.entries.map { it.label }.toSet() else emptySet(),
                         selected = if (sketcher.active) sketcher.tool.label else null,
-                        note = if (sketcher.active) "More tools coming" else "Start a sketch first",
-                        onSelect = { label -> SketchTool.entries.firstOrNull { it.label == label }?.let { sketcher.tool = it } },
+                        note = if (sketcher.active) "Pen draws; Select, Trim and the rest work by tapping" else "Start a sketch first",
+                        onSelect = { label ->
+                            SketchTool.entries.firstOrNull { it.label == label }?.let { sketcher.tool = it; sketcher.cancelPicks(); sketcher.selected = null }
+                        },
                     ) { leftOpen = false }
                 }
             }
@@ -876,22 +1405,28 @@ private fun CadScreen(loadError: String?) {
             Box(Modifier.align(Alignment.CenterEnd)) {
                 if (!rightOpen) EdgeHandle(p, "‹", "Open solid features", leftEdge = false) { rightOpen = true }
                 AnimatedVisibility(rightOpen, enter = slideInHorizontally { it }, exit = slideOutHorizontally { it }) {
-                    val canExtrude = !sketcher.active &&
-                        sketcher.finished.any { sketchVisible(it) && sketchOwner[it] == activeComponent?.id }
-                    val canMove = !sketcher.active && extrudeSketch == null && activeComponent != null
+                    val idle = !sketcher.active && extrudeSketch == null && !moveOpen && jointSettings == null &&
+                        toolState == null && editEndCp == 0
+                    val canExtrude = idle && sketcher.finished.any { sketchVisible(it) && sketchOwner[it] == activeComponent?.id }
+                    val hasBodies = components.any { it.bodies > 0 }
                     ToolDrawer(
                         p, "SOLID", SolidTools,
                         enabled = buildSet {
-                            if (canExtrude && !moveOpen) add("Extrude")
-                            if (canMove && !moveOpen) add("Move")
-                            if (canMove && components.count { it.bodies > 0 } >= 2) add("Joint")
+                            if (canExtrude) { add("Extrude"); add("Revolve") }
+                            if (idle && hasBodies) { add("Fillet"); add("Chamfer"); add("Shell"); add("Hole"); add("Pattern"); add("Measure") }
+                            if (idle && activeComponent != null) add("Move")
+                            if (idle && components.count { it.bodies > 0 } >= 2) add("Joint")
                         },
                         selected = when {
-                            extrudeSketch != null -> "Extrude"; moveOpen -> "Move"; jointSettings != null -> "Joint"; else -> null
+                            extrudeSketch != null -> "Extrude"; moveOpen -> "Move"; jointSettings != null -> "Joint"
+                            else -> toolState?.tool?.label
                         },
-                        note = if (canExtrude) "More features coming" else "Finish a sketch first",
+                        note = if (hasBodies || canExtrude) "Tap a tool, then the model" else "Finish a sketch first",
                         onSelect = {
-                            when (it) { "Extrude" -> startExtrude(); "Move" -> startMove(); "Joint" -> startJoint() }
+                            when (it) {
+                                "Extrude" -> startExtrude(); "Move" -> startMove(); "Joint" -> startJoint()
+                                else -> SolidTool.entries.firstOrNull { t -> t.label == it }?.let { t -> startTool(t) }
+                            }
                         },
                     ) { rightOpen = false }
                 }
@@ -911,10 +1446,11 @@ private fun CadScreen(loadError: String?) {
             sketcher.sketch?.let { sk ->
                 val dof = sk.degreesOfFreedom
                 val done = dof == 0 && sk.entities.isNotEmpty()
+                val what = if (sketcher.editOf != null) "Changing sketch on ${sk.label}" else "Sketch on ${sk.label}"
                 val status = when {
-                    sk.entities.isEmpty() -> "Sketch on ${sk.plane.label} · draw with the pen"
-                    done -> "Sketch on ${sk.plane.label} · fully constrained"
-                    else -> "Sketch on ${sk.plane.label} · ${sketcher.tool.label} · $dof degrees of freedom left"
+                    sk.entities.isEmpty() -> "$what · draw with the pen"
+                    done -> "$what · fully constrained"
+                    else -> "$what · ${sketcher.tool.label} · $dof degrees of freedom left"
                 }
                 Surface(
                     color = p.panel, shape = RoundedCornerShape(10.dp),
@@ -934,7 +1470,32 @@ private fun CadScreen(loadError: String?) {
                 }
             }
 
-            if (timelineSteps.isNotEmpty()) Timeline(p, timelineSteps, timelineOpen, { timelineOpen = !timelineOpen }, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+            if (sketcher.active) {
+                SketchToolOptions(sketcher, sketchColors, Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 16.dp).widthIn(max = 520.dp))
+            }
+
+            if (features.isNotEmpty()) TimelineBar(
+                p, features, timelineOpen, { timelineOpen = !timelineOpen },
+                menuIndex = stepMenu, onStep = { stepMenu = it }, onDismissMenu = { stepMenu = -1 },
+                onEdit = { editStep(it) }, onDelete = { deleteStep(it) },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp, start = 140.dp, end = 140.dp),
+            )
+
+            toolState?.let { t ->
+                val number = (features.getOrNull(t.editing)?.label)
+                ToolPanel(
+                    state = t,
+                    title = number?.let { "Change $it" } ?: t.tool.label,
+                    operations = allowedOperations(designKind, bodyCount),
+                    error = toolError,
+                    colors = sketchColors,
+                    onChange = { changeTool(it) },
+                    onKey = { key -> changeTool(t.withKey(key, ::padInput)) },
+                    onCancel = { closeTool() },
+                    onOk = { commitTool() },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 16.dp),
+                )
+            }
 
             Text(
                 if (sketcher.active) "Pen: draw · tap a dimension box to type a value · 2 fingers: pan and zoom"
@@ -964,7 +1525,7 @@ private fun CadScreen(loadError: String?) {
 
             if (moveOpen) {
                 MovePanel(
-                    title = "Move · ${activeComponent?.name ?: ""}",
+                    title = (if (moveEditing >= 0) "Change move · " else "Move · ") + componentName(moveTargetId ?: 0),
                     settings = moveSettings,
                     error = moveError,
                     colors = sketchColors,
@@ -983,7 +1544,7 @@ private fun CadScreen(loadError: String?) {
             extrudeSketch?.let { sk ->
                 val number = sketcher.finished.indexOf(sk) + 1
                 ExtrudePanel(
-                    title = "Extrude · Sketch $number (${sk.plane.name})",
+                    title = (if (extrudeEditing >= 0) "Change " else "") + "Extrude · Sketch $number (${sk.shortName})",
                     operations = allowedOperations(designKind, bodyCount),
                     settings = extrudeSettings,
                     error = extrudeError,
@@ -1046,11 +1607,10 @@ private fun CadScreen(loadError: String?) {
                                         viewer?.clearModel()
                                         designKind = kind
                                         sketchOwner.clear()
-                                        joints.clear()
                                         refreshComponents()
                                         projectUri = null
                                         modelName = "Untitled"
-                                        timelineSteps = emptyList()
+                                        features = emptyList()
                                         sketchCount = 0
                                         extrudeCount = 0
                                     }
@@ -1103,6 +1663,7 @@ private fun TopBar(
     onSketch: () -> Unit,
     onPlaneMenuDismiss: () -> Unit,
     onPlane: (SketchPlane) -> Unit,
+    onFacePlane: () -> Unit,
     onFinishSketch: () -> Unit,
     onFingerDraw: () -> Unit,
     onTheme: () -> Unit,
@@ -1144,6 +1705,7 @@ private fun TopBar(
                         SketchPlane.entries.forEach { plane ->
                             DropdownMenuItem(text = { Text("Sketch on ${plane.label}") }, onClick = { onPlane(plane) })
                         }
+                        DropdownMenuItem(text = { Text("Sketch on a face… (tap it)") }, onClick = onFacePlane)
                     }
                 }
             }
@@ -1230,36 +1792,74 @@ private fun ToolDrawer(
     }
 }
 
+/**
+ * The design's steps, oldest first. Tap a step for its menu: change its
+ * values (or open its sketch), or delete it; later steps are rebuilt.
+ * Steps that failed in the last rebuild are red.
+ */
 @Composable
-private fun Timeline(p: Palette, steps: List<String>, open: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+private fun TimelineBar(
+    p: Palette,
+    steps: List<Feature>,
+    open: Boolean,
+    onToggle: () -> Unit,
+    menuIndex: Int,
+    onStep: (Int) -> Unit,
+    onDismissMenu: () -> Unit,
+    onEdit: (Int) -> Unit,
+    onDelete: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val failed = Color(0xFFE5534B)
     Surface(
         color = p.panel,
         shape = RoundedCornerShape(if (open) 14.dp else 22.dp),
         border = BorderStroke(1.dp, p.border),
-        modifier = modifier.clickable(onClickLabel = "Timeline", onClick = onToggle),
+        modifier = modifier,
     ) {
         Row(
-            Modifier.padding(horizontal = 16.dp, vertical = if (open) 12.dp else 10.dp),
+            Modifier.padding(horizontal = 12.dp, vertical = if (open) 8.dp else 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Box(Modifier.clickable(onClickLabel = "Timeline", onClick = onToggle).padding(4.dp)) {
+                Text(if (open) "TIMELINE ▾" else "TIMELINE ▸", color = p.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
             if (open) {
-                Text("TIMELINE", color = p.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.width(4.dp))
-                steps.forEachIndexed { i, step ->
-                    val last = i == steps.lastIndex
-                    Box(
-                        Modifier.clip(RoundedCornerShape(8.dp))
-                            .background(if (last) p.selectedFill else p.background)
-                            .border(1.dp, if (last) p.accent else p.border, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    ) { Text(step, color = p.text, fontSize = 12.sp) }
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    steps.forEachIndexed { i, step ->
+                        val last = i == steps.lastIndex
+                        val bad = step.error != null
+                        Box {
+                            Box(
+                                Modifier.clip(RoundedCornerShape(8.dp))
+                                    .background(if (last) p.selectedFill else p.background)
+                                    .border(1.dp, if (bad) failed else if (last) p.accent else p.border, RoundedCornerShape(8.dp))
+                                    .clickable { onStep(i) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) { Text(step.label, color = if (bad) failed else p.text, fontSize = 12.sp) }
+                            DropdownMenu(expanded = menuIndex == i, onDismissRequest = onDismissMenu) {
+                                step.error?.let { DropdownMenuItem(text = { Text(it, color = failed, fontSize = 13.sp) }, onClick = onDismissMenu) }
+                                when {
+                                    step is SketchFeature -> DropdownMenuItem(text = { Text("Change sketch") }, onClick = { onEdit(i) })
+                                    step.editable -> DropdownMenuItem(text = { Text("Change values") }, onClick = { onEdit(i) })
+                                }
+                                DropdownMenuItem(text = { Text("Delete step") }, onClick = { onDelete(i) })
+                            }
+                        }
+                    }
                 }
             } else {
-                repeat(steps.size) { i ->
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (i == steps.lastIndex) p.accent else p.muted))
+                steps.takeLast(12).forEachIndexed { i, step ->
+                    val last = i == steps.takeLast(12).lastIndex
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(
+                        if (step.error != null) failed else if (last) p.accent else p.muted))
                 }
-                Text(if (steps.size == 1) "1 step" else "${steps.size} steps", color = p.muted, fontSize = 12.sp)
+                Text(if (steps.size == 1) "1 step" else "${steps.size} steps", color = p.muted, fontSize = 12.sp,
+                    modifier = Modifier.clickable(onClick = onToggle))
             }
         }
     }

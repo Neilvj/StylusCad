@@ -1,0 +1,109 @@
+package app.styluscad.sketch
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * Options for the tap tools while sketching: which constraint to add,
+ * what to do with a selection, and the offset distance.
+ */
+@Composable
+fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifier: Modifier = Modifier) {
+    @Suppress("UNUSED_VARIABLE") val version = controller.version
+    val shape = RoundedCornerShape(14.dp)
+    val panel = Modifier.background(colors.panel, shape).border(1.dp, colors.border, shape).padding(8.dp)
+    when (controller.tool) {
+        SketchTool.Constraint -> Column(modifier.then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                ConstraintTool.entries.forEach { c ->
+                    Chip(c.label, c == controller.constraintTool, colors) {
+                        controller.constraintTool = c
+                        controller.cancelPicks()
+                    }
+                }
+            }
+            Text(controller.constraintTool.hint + if (controller.picks.isNotEmpty()) " · ${controller.picks.size} tapped" else "",
+                color = colors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
+        }
+        SketchTool.Select -> Row(modifier.then(panel), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            val on = controller.selected != null
+            Text(if (on) "1 piece selected" else "Tap a line, circle or arc", color = colors.muted, fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 6.dp))
+            Chip("Delete", false, colors, enabled = on) { controller.deleteSelected() }
+            Chip("Remove constraints", false, colors, enabled = on) { controller.clearSelectedConstraints() }
+        }
+        SketchTool.Trim -> Hint("Tap the piece of a line, circle or arc to cut away, up to where it crosses something.", colors, modifier.then(panel))
+        SketchTool.Dimension -> Hint("Tap a line, circle or arc to add its dimension.", colors, modifier.then(panel))
+        SketchTool.Arc -> Hint("Draw the arc as one stroke: start, bend, end.", colors, modifier.then(panel))
+        SketchTool.Offset -> {
+            if (controller.offsetTarget == null) {
+                Hint("Tap a line, arc or circle; its whole shape is copied at a distance.", colors, modifier.then(panel))
+            } else {
+                var text by remember(controller.offsetTarget) { mutableStateOf("2") }
+                var fresh by remember(controller.offsetTarget) { mutableStateOf(true) }
+                Column(modifier.width(260.dp).then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Offset distance", color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Positive: outwards (closed shapes) or to the left of the drawing direction. Negative: the other way.",
+                        color = colors.muted, fontSize = 11.sp)
+                    Box(Modifier.fillMaxWidth().background(colors.border.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text("${text.ifEmpty { "0" }} mm", color = colors.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Keypad(true, colors, onKey = { text = padInput(text, fresh, it); fresh = false },
+                        onCancel = { controller.cancelPicks() },
+                        onDone = {
+                            val d = text.toDoubleOrNull()
+                            if (d == null) controller.message = "Type a number, like 2 or -1.5." else controller.applyOffset(d)
+                        }, doneLabel = "OK")
+                }
+            }
+        }
+        else -> {}
+    }
+}
+
+@Composable
+private fun Hint(text: String, colors: SketchColors, modifier: Modifier) {
+    Text(text, color = colors.muted, fontSize = 12.sp, modifier = modifier)
+}
+
+@Composable
+private fun Chip(label: String, on: Boolean, colors: SketchColors, enabled: Boolean = true, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .heightIn(min = 40.dp)
+            .background(if (on) colors.line.copy(alpha = 0.25f) else colors.border.copy(alpha = 0.35f), shape)
+            .then(if (on) Modifier.border(1.dp, colors.line, shape) else Modifier)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp),
+    ) {
+        Text(label, color = if (enabled) colors.text else colors.muted.copy(alpha = 0.5f), fontSize = 13.sp,
+            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+    }
+}
+

@@ -1,0 +1,235 @@
+package app.styluscad.feature
+
+import app.styluscad.NativeCore
+import app.styluscad.sketch.Sketch
+import app.styluscad.sketch.profileData
+
+/**
+ * A face, edge or corner of a component, found again by a point on it
+ * (component coordinates). kind: 0 face, 1 edge, 2 corner.
+ */
+class Ref(val componentId: Int, val kind: Int, val point: DoubleArray) {
+    fun encode() = doubleArrayOf(componentId.toDouble(), kind.toDouble(), point[0], point[1], point[2])
+    fun sameAs(o: Ref) = componentId == o.componentId && kind == o.kind &&
+        (0..2).all { kotlin.math.abs(point[it] - o.point[it]) < 1e-3 }
+}
+
+fun List<Ref>.encode(): DoubleArray = flatMap { it.encode().toList() }.toDoubleArray()
+
+/** Result of a tap with NativeCore.select. */
+class Selection(
+    val ref: Ref,
+    val world: DoubleArray,
+    val planar: Boolean,
+    val frame: DoubleArray,  // sketch plane (origin, u, v), component coordinates
+    val normal: DoubleArray, // outward, component coordinates
+) {
+    companion object {
+        fun from(raw: DoubleArray): Selection? = if (raw.isEmpty() || raw[0] == 0.0) null else Selection(
+            Ref(raw[1].toInt(), raw[2].toInt(), raw.copyOfRange(3, 6)),
+            raw.copyOfRange(6, 9), raw[9] != 0.0, raw.copyOfRange(10, 19), raw.copyOfRange(19, 22),
+        )
+    }
+}
+
+/**
+ * One step of the design's history. Each knows how to apply itself to the
+ * C++ design, so the timeline can be rebuilt after an earlier step changes.
+ * [checkpoint] is the core's saved design from just before the step;
+ * [error] is set when the step failed in the last rebuild.
+ */
+sealed class Feature {
+    abstract val label: String
+    abstract val checkpoint: Int
+    abstract val error: String?
+    abstract fun with(checkpoint: Int, error: String?): Feature
+
+    /** The sketch this step uses, if any. */
+    open val sketch: Sketch? get() = null
+
+    /** Applies the step to the design (worker thread). "" or an error. */
+    abstract fun apply(commit: Boolean): String
+
+    /** True for steps that can be opened again to change values. */
+    open val editable: Boolean get() = true
+}
+
+data class TestPartFeature(override val checkpoint: Int = 0, override val error: String? = null) : Feature() {
+    override val label get() = "Test bracket"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean): String { NativeCore.loadTestPart(); return "" }
+    override val editable get() = false
+}
+
+/** A STEP file opened as the design; kept as a .brep copy so the timeline can rebuild. */
+data class ImportFeature(val name: String, val brepPath: String, override val checkpoint: Int = 0, override val error: String? = null) : Feature() {
+    override val label get() = "Import $name"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean) = NativeCore.loadComponents(arrayOf(name), arrayOf(brepPath), booleanArrayOf(true), NativeCore.IDENTITY, 0)
+    override val editable get() = false
+}
+
+/** Another design or STEP file inserted as a component (.brep copy). */
+data class InsertFeature(val name: String, val brepPath: String, override val checkpoint: Int = 0, override val error: String? = null) : Feature() {
+    override val label get() = "Insert $name"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean) = NativeCore.insertBrepComponent(name, arrayOf(brepPath), NativeCore.IDENTITY)
+    override val editable get() = false
+}
+
+data class AddComponentFeature(val name: String, override val checkpoint: Int = 0, override val error: String? = null) : Feature() {
+    override val label get() = "New $name"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean): String { NativeCore.addComponent(name); return "" }
+    override val editable get() = false
+}
+
+data class DeleteComponentFeature(val id: Int, val name: String, override val checkpoint: Int = 0, override val error: String? = null) : Feature() {
+    override val label get() = "Delete $name"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean) = if (NativeCore.deleteComponent(id)) "" else "That component couldn't be deleted."
+    override val editable get() = false
+}
+
+data class SketchFeature(
+    override val sketch: Sketch, val componentId: Int, val number: Int,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "Sketch $number"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean) = ""
+}
+
+data class ExtrudeFeature(
+    override val sketch: Sketch, val componentId: Int, val settings: ExtrudeSettings, val number: Int,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "Extrude $number"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean): String {
+        NativeCore.setActiveComponent(componentId)
+        val (profile, regions) = sketch.profileData()
+        if (regions == 0) return "The sketch has no closed shapes any more."
+        return NativeCore.extrudeOn(sketch.frame, profile, settings.absoluteDistance, settings.offset, settings.symmetric,
+            settings.effectiveFlip, settings.operation.code, commit)
+    }
+}
+
+/** Which line a revolve turns round: the sketch's u or v axis, or a line of the sketch. */
+data class RevolveSettings(
+    val operation: ExtrudeOp = ExtrudeOp.NewBody,
+    val axis: Int = 1,              // 0 u axis, 1 v axis, 2 a sketch line
+    val line: DoubleArray? = null,  // u0, v0, u1, v1 when axis = 2
+    val angleText: String = "360",
+    val fresh: Boolean = true,
+) {
+    val angle get() = angleText.toDoubleOrNull()
+    val axisData: DoubleArray? get() = when (axis) {
+        0 -> doubleArrayOf(0.0, 0.0, 1.0, 0.0)
+        1 -> doubleArrayOf(0.0, 0.0, 0.0, 1.0)
+        else -> line
+    }
+}
+
+data class RevolveFeature(
+    override val sketch: Sketch, val componentId: Int, val settings: RevolveSettings, val number: Int,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "Revolve $number"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean): String {
+        NativeCore.setActiveComponent(componentId)
+        val (profile, regions) = sketch.profileData()
+        if (regions == 0) return "The sketch has no closed shapes any more."
+        val axis = settings.axisData ?: return "Tap a line of the sketch for the axis."
+        val angle = settings.angle ?: return "The angle isn't a number."
+        return NativeCore.revolve(sketch.frame, profile, axis, angle, settings.operation.code, commit)
+    }
+}
+
+/** Fillet (round) or chamfer (bevel) of edges. */
+data class EdgeFeature(
+    val chamfer: Boolean, val componentId: Int, val edges: List<Ref>, val size: Double, val number: Int,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "${if (chamfer) "Chamfer" else "Fillet"} $number"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean) =
+        if (chamfer) NativeCore.chamfer(componentId, edges.encode(), size, commit)
+        else NativeCore.fillet(componentId, edges.encode(), size, commit)
+}
+
+data class ShellFeature(
+    val componentId: Int, val faces: List<Ref>, val thickness: Double, val number: Int,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "Shell $number"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean) = NativeCore.shell(componentId, faces.encode(), thickness, commit)
+}
+
+data class HoleFeature(
+    val componentId: Int, val frame: DoubleArray, val diameter: Double, val depth: Double,
+    val counterboreDiameter: Double, val counterboreDepth: Double, val number: Int,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "Hole $number"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean) =
+        NativeCore.hole(componentId, frame, diameter, depth, counterboreDiameter, counterboreDepth, commit)
+}
+
+data class PatternFeature(
+    val componentId: Int, val body: Ref, val round: Boolean, val axis: Int, val count: Int, val spacing: Double,
+    val join: Boolean, val number: Int,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "Pattern $number"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean) =
+        NativeCore.pattern(componentId, body.encode(), if (round) 1 else 0, axis, count, spacing, join, commit)
+}
+
+data class MoveFeature(
+    val componentId: Int, val name: String, val settings: MoveSettings,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "Move $name"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean) =
+        NativeCore.moveComponent(componentId, settings.dx, settings.dy, settings.dz, settings.axis, settings.angle, commit)
+}
+
+data class JointFeature(
+    val record: JointRecord, val name: String,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "${record.kind.label}: $name"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean) = NativeCore.joint(record.movingId, record.movingFrame, record.fixedId, record.fixedFrame,
+        record.kind.code, record.flip, record.value, commit)
+}
+
+/** Rebuilding the design from the feature list (worker thread). */
+object Timeline {
+    /**
+     * Applies [features] from index [from] on, starting from the design as it
+     * was before that step ([startCheckpoint]). When that saved design is gone,
+     * rebuilds everything from an empty design. Returns the list with fresh
+     * checkpoints and errors. Call between NativeCore.beginBatch/endBatch.
+     */
+    fun replay(features: List<Feature>, from: Int, startCheckpoint: Int): List<Feature> {
+        val list = features.toMutableList()
+        var begin = from
+        if (startCheckpoint <= 0 || !NativeCore.restoreCheckpoint(startCheckpoint)) {
+            NativeCore.newDesign()
+            begin = 0
+        }
+        for (i in begin until list.size) {
+            val cp = NativeCore.checkpoint()
+            val error = try { list[i].apply(true) } catch (e: Exception) { e.message ?: "Failed" }
+            list[i] = list[i].with(cp, error.ifEmpty { null })
+        }
+        return list
+    }
+}

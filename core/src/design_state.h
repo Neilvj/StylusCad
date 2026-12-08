@@ -1,6 +1,7 @@
 // Internal to core/: lets file loading replace the current design.
 #pragma once
 
+#include <functional>
 #include <string>
 
 #include <vector>
@@ -39,5 +40,13 @@ bool designPlacementOf(int id, gp_Trsf& out);
 
 // Sets a component's placement (preview or committed, undoable).
 std::string designSetPlacement(int id, const gp_Trsf& placement, bool commit, Model& out);
+
+// Changes one component's bodies (component coordinates) through `change`,
+// which returns "" or an error. Preview or committed (undoable).
+std::string designModifyComponent(int id, const std::function<std::string(TopoDS_Shape&)>& change, bool commit,
+                                  Model& out);
+
+// A component's bodies (component coordinates, may be null) and placement.
+bool designComponentShape(int id, TopoDS_Shape& local, gp_Trsf& placement);
 
 }  // namespace scad::detail
