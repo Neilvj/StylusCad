@@ -60,6 +60,10 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     private var edgeVertices: VertexBuffer? = null
     private var edgeIndices: IndexBuffer? = null
     private val grid = EntityManager.get().create()
+    // Declared up here: init builds the grid and axes, so these must exist first.
+    private val axes = IntArray(3) { EntityManager.get().create() }
+    private var axisVertices: VertexBuffer? = null
+    private var axisIndices: IndexBuffer? = null
     private var gridVertices: VertexBuffer? = null
     private var gridIndices: IndexBuffer? = null
 
@@ -277,7 +281,9 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         uiHelper.detach()
         clearMesh()
         clearGrid()
+        clearAxes()
         EntityManager.get().destroy(grid)
+        for (e in axes) EntityManager.get().destroy(e)
         engine.destroyMaterialInstance(edgesInstance)
         engine.destroyMaterialInstance(gridInstance)
         engine.destroyMaterialInstance(axesInstance)
@@ -324,6 +330,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         val chain = swapChain ?: return
         if (!uiHelper.isReadyToRender) return
         orbit.update(frameTimeNanos)
+        scaleAxes()
         if (orbit.yawDeg != reportedYaw || orbit.pitchDeg != reportedPitch) {
             reportedYaw = orbit.yawDeg
             reportedPitch = orbit.pitchDeg
@@ -373,11 +380,9 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         }
         val gridLineVertices = positions.size / 3
 
-        line(0f, 0f, z, extent, 0f, z, 0.90f, 0.28f, 0.30f, 1f)        // +X
-        line(-extent, 0f, z, 0f, 0f, z, 0.90f, 0.28f, 0.30f, 0.35f)    // -X
-        line(0f, 0f, z, 0f, extent, z, 0.27f, 0.65f, 0.35f, 1f)        // +Y
-        line(0f, -extent, z, 0f, 0f, z, 0.27f, 0.65f, 0.35f, 0.35f)    // -Y
-        line(0f, 0f, 0f, 0f, 0f, extent * 0.5f, 0.24f, 0.56f, 1.0f, 1f) // +Z
+        // Negative halves as thin lines; positive halves are the thick bars below.
+        line(-extent, 0f, z, 0f, 0f, z, 1.0f, 0.25f, 0.25f, 0.5f)      // -X
+        line(0f, -extent, z, 0f, 0f, z, 0.20f, 0.90f, 0.30f, 0.5f)     // -Y
         val vertexCount = positions.size / 3
 
         val vb = VertexBuffer.Builder()
@@ -407,6 +412,114 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         scene.addEntity(grid)
         gridVertices = vb
         gridIndices = ib
+        buildAxes(extent)
+    }
+
+    // ---- Thick axes: thin boxes whose thickness follows the zoom ----
+
+
+    private fun clearAxes() {
+        for (e in axes) {
+            scene.removeEntity(e)
+            engine.transformManager.destroy(e)
+            engine.destroyEntity(e)
+        }
+        axisVertices?.let { engine.destroyVertexBuffer(it) }
+        axisIndices?.let { engine.destroyIndexBuffer(it) }
+        axisVertices = null
+        axisIndices = null
+    }
+
+    /**
+     * X, Y and Z from the origin as bright bars (Z half as long). Each is a
+     * box 1 mm thick; scaleAxes() resizes the thickness every frame so they
+     * stay about 3 pixels wide at any zoom.
+     */
+    private fun buildAxes(extent: Float) {
+        clearAxes()
+        val colors = listOf(
+            floatArrayOf(1.0f, 0.25f, 0.25f), // X red
+            floatArrayOf(0.20f, 0.90f, 0.30f), // Y green
+            floatArrayOf(0.25f, 0.55f, 1.0f),  // Z blue
+        )
+        val lengths = floatArrayOf(extent, extent, extent * 0.5f)
+        val positions = ArrayList<Float>()
+        val vColors = ArrayList<Float>()
+        val indices = ArrayList<Int>()
+        for (axis in 0..2) {
+            val base = positions.size / 3
+            // 8 corners: along the axis 0..length, across -0.5..0.5.
+            for (i in 0..7) {
+                val along = if (i and 1 == 0) 0f else lengths[axis]
+                val a = if (i and 2 == 0) -0.5f else 0.5f
+                val b = if (i and 4 == 0) -0.5f else 0.5f
+                val p = when (axis) {
+                    0 -> floatArrayOf(along, a, b)
+                    1 -> floatArrayOf(a, along, b)
+                    else -> floatArrayOf(a, b, along)
+                }
+                positions += p.toList()
+                vColors += listOf(colors[axis][0], colors[axis][1], colors[axis][2], 1f)
+            }
+            // 12 triangles (unlit, so winding only matters for culling - off below).
+            val quads = listOf(
+                intArrayOf(0, 1, 3, 2), intArrayOf(4, 5, 7, 6), intArrayOf(0, 1, 5, 4),
+                intArrayOf(2, 3, 7, 6), intArrayOf(0, 2, 6, 4), intArrayOf(1, 3, 7, 5),
+            )
+            for (q in quads) {
+                indices += listOf(base + q[0], base + q[1], base + q[2], base + q[0], base + q[2], base + q[3])
+            }
+        }
+        val vertexCount = positions.size / 3
+        val vb = VertexBuffer.Builder()
+            .bufferCount(2)
+            .vertexCount(vertexCount)
+            .attribute(VertexBuffer.VertexAttribute.POSITION, 0, VertexBuffer.AttributeType.FLOAT3, 0, 12)
+            .attribute(VertexBuffer.VertexAttribute.COLOR, 1, VertexBuffer.AttributeType.FLOAT4, 0, 16)
+            .build(engine)
+        vb.setBufferAt(engine, 0, floatBuffer(positions.toFloatArray()))
+        vb.setBufferAt(engine, 1, floatBuffer(vColors.toFloatArray()))
+        val ib = IndexBuffer.Builder()
+            .indexCount(indices.size)
+            .bufferType(IndexBuffer.Builder.IndexType.UINT)
+            .build(engine)
+        ib.setBuffer(engine, intBuffer(indices.toIntArray()))
+
+        for (axis in 0..2) {
+            RenderableManager.Builder(1)
+                .boundingBox(Box(0f, 0f, 0f, extent * 2, extent * 2, extent * 2))
+                .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, vb, ib, axis * 36, 36)
+                .material(0, axesInstance)
+                .culling(false)
+                .castShadows(false)
+                .receiveShadows(false)
+                .build(engine, axes[axis])
+            engine.transformManager.create(axes[axis])
+            scene.addEntity(axes[axis])
+        }
+        axisVertices = vb
+        axisIndices = ib
+        scaleAxes()
+    }
+
+    /** Keeps the axis bars about 3.5 pixels thick at the current zoom. */
+    private fun scaleAxes() {
+        val tm = engine.transformManager
+        val mmPerPx = 2 * orbit.distance * kotlin.math.tan(orbit.fovDeg * Math.PI / 360) / heightPx.coerceAtLeast(1)
+        val t = (3.5 * mmPerPx).toFloat()
+        val scales = arrayOf(floatArrayOf(1f, t, t), floatArrayOf(t, 1f, t), floatArrayOf(t, t, 1f))
+        for (axis in 0..2) {
+            val inst = tm.getInstance(axes[axis])
+            if (inst == 0) continue
+            val s = scales[axis]
+            // Column-major 4x4: a plain scale.
+            tm.setTransform(inst, floatArrayOf(
+                s[0], 0f, 0f, 0f,
+                0f, s[1], 0f, 0f,
+                0f, 0f, s[2], 0f,
+                0f, 0f, 0f, 1f,
+            ))
+        }
     }
 
     private fun intBuffer(values: IntArray): ByteBuffer {
