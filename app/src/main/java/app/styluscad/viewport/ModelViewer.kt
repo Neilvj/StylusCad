@@ -8,6 +8,7 @@ import android.view.SurfaceView
 import app.styluscad.NativeCore
 import com.google.android.filament.Box
 import com.google.android.filament.Camera
+import com.google.android.filament.ColorGrading
 import com.google.android.filament.Colors
 import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
@@ -19,6 +20,7 @@ import com.google.android.filament.MaterialInstance
 import com.google.android.filament.RenderableManager
 import com.google.android.filament.Renderer
 import com.google.android.filament.SwapChain
+import com.google.android.filament.ToneMapper
 import com.google.android.filament.VertexBuffer
 import com.google.android.filament.View
 import com.google.android.filament.Viewport
@@ -50,6 +52,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     private var widthPx = 1
     private var heightPx = 1
 
+    private val colorGrading: ColorGrading
     private val material: Material
     private val materialInstance: MaterialInstance
     private val lineMaterial: Material
@@ -64,6 +67,10 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     private val axes = IntArray(3) { EntityManager.get().create() }
     private var axisVertices: VertexBuffer? = null
     private var axisIndices: IndexBuffer? = null
+    private val originBall = EntityManager.get().create()
+    private var ballVertices: VertexBuffer? = null
+    private var ballIndices: IndexBuffer? = null
+    private lateinit var ballInstance: MaterialInstance
     private var gridVertices: VertexBuffer? = null
     private var gridIndices: IndexBuffer? = null
 
@@ -91,6 +98,10 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         view.setScene(scene)
         view.setCamera(camera)
         view.setAntiAliasing(View.AntiAliasing.FXAA)
+        // CAD wants true colours: no film-style tone mapping that bleaches
+        // saturated colours (the axes) towards white.
+        colorGrading = ColorGrading.Builder().toneMapper(ToneMapper.Linear()).build(engine)
+        view.setColorGrading(colorGrading)
 
         material = loadMaterial("materials/model.filamat")
         materialInstance = material.createInstance()
@@ -102,17 +113,21 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         axesInstance = lineMaterial.createInstance()
         axesInstance.setParameter("tint", 1f, 1f, 1f, 1f)
         edgesInstance = lineMaterial.createInstance()
+        ballInstance = material.createInstance()
+        ballInstance.setParameter("baseColor", Colors.RgbType.SRGB, 0.92f, 0.93f, 0.95f)
+        ballInstance.setParameter("roughness", 0.35f)
+        buildOriginBall()
         buildGrid(100f, 10f)
 
         // Soft light from all round plus a sun from above-front, Z up.
         indirectLight = IndirectLight.Builder()
             .irradiance(1, floatArrayOf(1f, 1f, 1f))
-            .intensity(30_000f)
+            .intensity(24_000f)
             .build(engine)
         scene.setIndirectLight(indirectLight)
         LightManager.Builder(LightManager.Type.DIRECTIONAL)
             .color(1f, 1f, 1f)
-            .intensity(90_000f)
+            .intensity(70_000f)
             .direction(0.35f, 0.6f, -1f)
             .castShadows(false)
             .build(engine, sun)
@@ -284,6 +299,13 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         clearAxes()
         EntityManager.get().destroy(grid)
         for (e in axes) EntityManager.get().destroy(e)
+        scene.removeEntity(originBall)
+        engine.transformManager.destroy(originBall)
+        engine.destroyEntity(originBall)
+        EntityManager.get().destroy(originBall)
+        ballVertices?.let { engine.destroyVertexBuffer(it) }
+        ballIndices?.let { engine.destroyIndexBuffer(it) }
+        engine.destroyMaterialInstance(ballInstance)
         engine.destroyMaterialInstance(edgesInstance)
         engine.destroyMaterialInstance(gridInstance)
         engine.destroyMaterialInstance(axesInstance)
@@ -296,6 +318,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         engine.destroyCameraComponent(cameraEntity)
         EntityManager.get().destroy(cameraEntity)
         engine.destroyView(view)
+        engine.destroyColorGrading(colorGrading)
         engine.destroyScene(scene)
         engine.destroyRenderer(renderer)
         engine.destroy()
@@ -381,8 +404,9 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         val gridLineVertices = positions.size / 3
 
         // Negative halves as thin lines; positive halves are the thick bars below.
-        line(-extent, 0f, z, 0f, 0f, z, 1.0f, 0.25f, 0.25f, 0.5f)      // -X
-        line(0f, -extent, z, 0f, 0f, z, 0.20f, 0.90f, 0.30f, 0.5f)     // -Y
+        val x = linear(AXIS_X); val y = linear(AXIS_Y)
+        line(-extent, 0f, z, 0f, 0f, z, x[0], x[1], x[2], 0.55f)      // -X
+        line(0f, -extent, z, 0f, 0f, z, y[0], y[1], y[2], 0.55f)      // -Y
         val vertexCount = positions.size / 3
 
         val vb = VertexBuffer.Builder()
@@ -437,11 +461,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
      */
     private fun buildAxes(extent: Float) {
         clearAxes()
-        val colors = listOf(
-            floatArrayOf(1.0f, 0.25f, 0.25f), // X red
-            floatArrayOf(0.20f, 0.90f, 0.30f), // Y green
-            floatArrayOf(0.25f, 0.55f, 1.0f),  // Z blue
-        )
+        val colors = listOf(AXIS_X, AXIS_Y, AXIS_Z).map { linear(it) }
         val lengths = floatArrayOf(extent, extent, extent * 0.5f)
         val positions = ArrayList<Float>()
         val vColors = ArrayList<Float>()
@@ -502,11 +522,65 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         scaleAxes()
     }
 
+    /** Unit sphere (lit, light grey) marking the origin; scaled every frame. */
+    private fun buildOriginBall() {
+        val rings = 12
+        val segments = 24
+        val data = ArrayList<Float>()
+        for (r in 0..rings) {
+            val phi = Math.PI * r / rings - Math.PI / 2 // -90..90 degrees
+            for (sgm in 0..segments) {
+                val theta = 2 * Math.PI * sgm / segments
+                val nx = (kotlin.math.cos(phi) * kotlin.math.cos(theta)).toFloat()
+                val ny = (kotlin.math.cos(phi) * kotlin.math.sin(theta)).toFloat()
+                val nz = kotlin.math.sin(phi).toFloat()
+                data += listOf(nx, ny, nz)
+                data += normalToQuaternion(nx, ny, nz).toList()
+            }
+        }
+        val indices = ArrayList<Int>()
+        val row = segments + 1
+        for (r in 0 until rings) for (sgm in 0 until segments) {
+            val a = r * row + sgm; val b = a + row
+            indices += listOf(a, a + 1, b + 1, a, b + 1, b) // counter-clockwise from outside
+        }
+        val vertexCount = data.size / 7
+        val vb = VertexBuffer.Builder()
+            .bufferCount(1)
+            .vertexCount(vertexCount)
+            .attribute(VertexBuffer.VertexAttribute.POSITION, 0, VertexBuffer.AttributeType.FLOAT3, 0, 28)
+            .attribute(VertexBuffer.VertexAttribute.TANGENTS, 0, VertexBuffer.AttributeType.FLOAT4, 12, 28)
+            .build(engine)
+        vb.setBufferAt(engine, 0, floatBuffer(data.toFloatArray()))
+        val ib = IndexBuffer.Builder()
+            .indexCount(indices.size)
+            .bufferType(IndexBuffer.Builder.IndexType.UINT)
+            .build(engine)
+        ib.setBuffer(engine, intBuffer(indices.toIntArray()))
+        RenderableManager.Builder(1)
+            .boundingBox(Box(0f, 0f, 0f, 1f, 1f, 1f))
+            .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, vb, ib, 0, indices.size)
+            .material(0, ballInstance)
+            .culling(false) // its scale changes every frame; never cull it away
+            .castShadows(false)
+            .receiveShadows(false)
+            .build(engine, originBall)
+        engine.transformManager.create(originBall)
+        scene.addEntity(originBall)
+        ballVertices = vb
+        ballIndices = ib
+    }
+
     /** Keeps the axis bars about 3.5 pixels thick at the current zoom. */
     private fun scaleAxes() {
         val tm = engine.transformManager
         val mmPerPx = 2 * orbit.distance * kotlin.math.tan(orbit.fovDeg * Math.PI / 360) / heightPx.coerceAtLeast(1)
         val t = (3.5 * mmPerPx).toFloat()
+        // Origin ball: about 7 pixels across.
+        val r = (3.5 * mmPerPx).toFloat()
+        tm.getInstance(originBall).takeIf { it != 0 }?.let {
+            tm.setTransform(it, floatArrayOf(r, 0f, 0f, 0f, 0f, r, 0f, 0f, 0f, 0f, r, 0f, 0f, 0f, 0f, 1f))
+        }
         val scales = arrayOf(floatArrayOf(1f, t, t), floatArrayOf(t, 1f, t), floatArrayOf(t, t, 1f))
         for (axis in 0..2) {
             val inst = tm.getInstance(axes[axis])
@@ -578,5 +652,48 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         lastPointers = if (event.actionMasked == MotionEvent.ACTION_UP ||
             event.actionMasked == MotionEvent.ACTION_POINTER_UP) n - 1 else n
         if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) lastPointers = -1
+    }
+
+    companion object {
+        // Axis colours (sRGB): bright and fully saturated.
+        private val AXIS_X = floatArrayOf(1.00f, 0.23f, 0.23f)
+        private val AXIS_Y = floatArrayOf(0.18f, 0.88f, 0.35f)
+        private val AXIS_Z = floatArrayOf(0.24f, 0.55f, 1.00f)
+
+        /** sRGB 0..1 to linear light, which unlit materials expect. */
+        private fun linear(c: FloatArray) = FloatArray(3) { i ->
+            val v = c[i]
+            if (v <= 0.04045f) v / 12.92f else Math.pow(((v + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+        }
+
+        /** Same as the C++ core's normalToQuaternion: rotation taking +Z to n. */
+        private fun normalToQuaternion(nx: Float, ny: Float, nz: Float): FloatArray {
+            val n = doubleArrayOf(nx.toDouble(), ny.toDouble(), nz.toDouble())
+            val up = if (kotlin.math.abs(n[2]) < 0.999) doubleArrayOf(0.0, 0.0, 1.0) else doubleArrayOf(1.0, 0.0, 0.0)
+            fun cross(a: DoubleArray, b: DoubleArray) =
+                doubleArrayOf(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+            fun norm(a: DoubleArray): DoubleArray {
+                val l = kotlin.math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); return doubleArrayOf(a[0] / l, a[1] / l, a[2] / l)
+            }
+            val t = norm(cross(up, n)); val b = norm(cross(n, t))
+            val m00 = t[0]; val m01 = b[0]; val m02 = n[0]
+            val m10 = t[1]; val m11 = b[1]; val m12 = n[1]
+            val m20 = t[2]; val m21 = b[2]; val m22 = n[2]
+            var x: Double; var y: Double; var z: Double; var w: Double
+            val trace = m00 + m11 + m22
+            if (trace > 0) {
+                val s = kotlin.math.sqrt(trace + 1) * 2; w = 0.25 * s; x = (m21 - m12) / s; y = (m02 - m20) / s; z = (m10 - m01) / s
+            } else if (m00 > m11 && m00 > m22) {
+                val s = kotlin.math.sqrt(1 + m00 - m11 - m22) * 2; w = (m21 - m12) / s; x = 0.25 * s; y = (m01 + m10) / s; z = (m02 + m20) / s
+            } else if (m11 > m22) {
+                val s = kotlin.math.sqrt(1 + m11 - m00 - m22) * 2; w = (m02 - m20) / s; x = (m01 + m10) / s; y = 0.25 * s; z = (m12 + m21) / s
+            } else {
+                val s = kotlin.math.sqrt(1 + m22 - m00 - m11) * 2; w = (m10 - m01) / s; x = (m02 + m20) / s; y = (m12 + m21) / s; z = 0.25 * s
+            }
+            if (w < 0) { x = -x; y = -y; z = -z; w = -w }
+            val bias = 1.0 / 32767.0
+            if (w < bias) { val f = kotlin.math.sqrt(1 - bias * bias); x *= f; y *= f; z *= f; w = bias }
+            return floatArrayOf(x.toFloat(), y.toFloat(), z.toFloat(), w.toFloat())
+        }
     }
 }
