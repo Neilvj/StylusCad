@@ -33,6 +33,8 @@ data class ProjectData(
     val features: List<Feature> = emptyList(),
     /** True when the timeline couldn't be rebuilt and the saved shapes were loaded instead. */
     val rebuildFailed: Boolean = false,
+    /** Rolled back: only steps before this index are applied (-1 = all). */
+    val marker: Int = -1,
 )
 
 /**
@@ -105,8 +107,9 @@ object ProjectFile {
                         val entry = "timeline/g${geometry.size + 1}.brep"
                         geometry[entry] = File(path)
                         entry
-                    }
+                    }?.put("suppressed", f.suppressed)
                 }))
+                .put("marker", data.marker)
                 .put("joints", JSONArray(data.joints.mapNotNull { j ->
                     // Components are stored by position: 0, 1, 2...
                     val moving = components.indexOfFirst { it.id == j.movingId }
@@ -212,6 +215,7 @@ object ProjectFile {
             // Version 2: sketches with their owners' ids, and the timeline.
             var features = emptyList<Feature>()
             var rebuildFailed = false
+            var marker = -1
             project.optJSONArray("sketchList")?.let { list ->
                 for (k in 0 until list.length()) {
                     val obj = list.getJSONObject(k)
@@ -223,9 +227,13 @@ object ProjectFile {
             }
             val featureList = project.optJSONArray("features")
             if (featureList != null && featureList.length() > 0) {
-                features = (0 until featureList.length()).mapNotNull { featureFromJson(featureList.getJSONObject(it), sketches, files) }
+                features = (0 until featureList.length()).mapNotNull { k ->
+                    val o = featureList.getJSONObject(k)
+                    featureFromJson(o, sketches, files)?.also { it.suppressed = o.optBoolean("suppressed", false) }
+                }
+                marker = project.optInt("marker", -1).takeIf { it in 0 until features.size } ?: -1
                 NativeCore.beginBatch()
-                features = try { Timeline.replay(features, 0, 0) } finally { NativeCore.endBatch() }
+                features = try { Timeline.replay(features, 0, 0, if (marker >= 0) marker else features.size) } finally { NativeCore.endBatch() }
                 rebuildFailed = features.any { it.error != null }
             }
 
@@ -236,7 +244,7 @@ object ProjectFile {
                     names.toTypedArray(), paths.toTypedArray(), visible.toBooleanArray(), placements.toDoubleArray(), active,
                 )
                 if (error.isNotEmpty()) return error to null
-                if (rebuildFailed) features = features.map { it.with(0, it.error) }
+                if (rebuildFailed) { features = features.map { it.withState(0, it.error) }; marker = -1 }
             } else {
                 // Names and visibility as saved.
                 val now = NativeCore.componentList()
@@ -272,6 +280,7 @@ object ProjectFile {
                 joints = joints,
                 features = features,
                 rebuildFailed = rebuildFailed,
+                marker = marker,
             )
         } catch (e: Exception) {
             return (e.message ?: "The project couldn't be read.") to null

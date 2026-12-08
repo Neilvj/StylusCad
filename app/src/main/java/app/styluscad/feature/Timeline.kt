@@ -53,6 +53,15 @@ sealed class Feature {
 
     /** True for steps that can be opened again to change values. */
     open val editable: Boolean get() = true
+
+    /** Switched off for now: skipped in rebuilds, kept in the timeline. */
+    var suppressed = false
+
+    /** [with], keeping [suppressed]. */
+    fun withState(checkpoint: Int, error: String?): Feature = with(checkpoint, error).also { it.suppressed = suppressed }
+
+    /** A copy switched off or on. */
+    fun suppressedCopy(on: Boolean): Feature = with(checkpoint, error).also { it.suppressed = on }
 }
 
 data class TestPartFeature(override val checkpoint: Int = 0, override val error: String? = null) : Feature() {
@@ -234,18 +243,25 @@ object Timeline {
      * rebuilds everything from an empty design. Returns the list with fresh
      * checkpoints and errors. Call between NativeCore.beginBatch/endBatch.
      */
-    fun replay(features: List<Feature>, from: Int, startCheckpoint: Int): List<Feature> {
+    fun replay(
+        features: List<Feature>, from: Int, startCheckpoint: Int, until: Int = features.size,
+        progress: ((done: Int, total: Int) -> Unit)? = null,
+    ): List<Feature> {
         val list = features.toMutableList()
         var begin = from
         if (startCheckpoint <= 0 || !NativeCore.restoreCheckpoint(startCheckpoint)) {
             NativeCore.newDesign()
             begin = 0
         }
-        for (i in begin until list.size) {
+        val end = until.coerceIn(0, list.size)
+        for (i in begin until end) {
+            progress?.invoke(i - begin, end - begin)
             val cp = NativeCore.checkpoint()
-            val error = try { list[i].apply(true) } catch (e: Exception) { e.message ?: "Failed" }
-            list[i] = list[i].with(cp, error.ifEmpty { null })
+            // A switched-off step is skipped, but still knows the design before it.
+            val error = if (list[i].suppressed) "" else try { list[i].apply(true) } catch (e: Exception) { e.message ?: "Failed" }
+            list[i] = list[i].withState(cp, error.ifEmpty { null })
         }
+        progress?.invoke(end - begin, end - begin)
         return list
     }
 }

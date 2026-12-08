@@ -188,6 +188,10 @@ private fun CadScreen(loadError: String?) {
     var modelName by remember { mutableStateOf("Untitled") }
     // The design's history; every step can be rebuilt (see feature/Timeline.kt).
     var features by remember { mutableStateOf(emptyList<Feature>()) }
+    // Rolled back: only steps before this index are applied (-1 = all of them).
+    var marker by remember { mutableStateOf(-1) }
+    // Timeline rebuild progress (0..1), shown with the busy message.
+    var progress by remember { mutableStateOf<Float?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -249,12 +253,12 @@ private fun CadScreen(loadError: String?) {
     data class DesignSnapshot(
         val name: String, val features: List<Feature>, val finished: List<Sketch>,
         val hidden: List<Sketch>, val sketches: Int, val extrudes: Int,
-        val kind: DesignKind, val owners: Map<Sketch, Int>,
+        val kind: DesignKind, val owners: Map<Sketch, Int>, val marker: Int,
     )
     val designHistory = remember { mutableStateListOf<DesignSnapshot>() }
     fun rememberDesign() {
         designHistory += DesignSnapshot(modelName, features, sketcher.finished.toList(),
-            sketcher.hidden.toList(), sketchCount, extrudeCount, designKind, sketchOwner.toMap())
+            sketcher.hidden.toList(), sketchCount, extrudeCount, designKind, sketchOwner.toMap(), marker)
     }
     /** Next number for a step's label, e.g. Fillet 3. */
     fun nextNumber(kind: Class<out Feature>) = features.count { kind.isInstance(it) } + 1
@@ -313,6 +317,7 @@ private fun CadScreen(loadError: String?) {
             designKind = data.kind
             modelName = name.substringBeforeLast('.')
             features = data.features
+            marker = data.marker
             if (data.rebuildFailed) sketcher.message = "The timeline couldn't be rebuilt exactly; the saved shapes are shown. Editing old steps may not work."
             sketchCount = data.sketchCount
             extrudeCount = data.extrudeCount
@@ -327,7 +332,7 @@ private fun CadScreen(loadError: String?) {
             name = modelName, kind = designKind, timeline = features.map { it.label },
             sketches = sketcher.finished.toList(), hidden = sketcher.hidden.toSet(),
             owners = sketchOwner.toMap(), joints = joints, sketchCount = sketchCount, extrudeCount = extrudeCount,
-            features = features,
+            features = features, marker = marker,
         )
         busy = "Saving…"
         scope.launch {
@@ -426,6 +431,7 @@ private fun CadScreen(loadError: String?) {
                 viewer?.setModel(model)
                 modelName = name
                 features = listOfNotNull(importedStep)
+                marker = -1
                 projectUri = null
             } else {
                 importError = result.first
@@ -460,6 +466,22 @@ private fun CadScreen(loadError: String?) {
 
     LaunchedEffect(dark, viewer) { viewer?.setDarkTheme(dark) }
 
+    // Big models get a coarse copy for smooth orbiting (made in the background).
+    var coarseJob by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(viewer) {
+        viewer?.onModelSet = { triangles ->
+            coarseJob?.cancel()
+            if (triangles > 120_000) coarseJob = scope.launch {
+                delay(400) // wait for previews to settle
+                val mesh = withContext(Dispatchers.Default) {
+                    NativeCore.computeCoarse()
+                    NativeCore.coarseVertices() to NativeCore.coarseIndices()
+                }
+                viewer?.setCoarse(mesh.first, mesh.second)
+            }
+        }
+    }
+
     // While a sketch is open, the pen (and one finger, if switched on) draws.
     LaunchedEffect(sketcher.active, viewer) {
         viewer?.drawInput = if (sketcher.active) {
@@ -492,7 +514,14 @@ private fun CadScreen(loadError: String?) {
         }
         val model = result.third ?: return result.first
         rememberDesign()
-        features = features + f.with(result.second, null)
+        val added = f.withState(result.second, null)
+        if (marker >= 0) {
+            // Rolled back: the new step goes in at the marker; later steps wait to be rolled forward.
+            features = features.take(marker) + added + features.drop(marker)
+            marker += 1
+        } else {
+            features = features + added
+        }
         refreshComponents()
         viewer?.clearCutTool()
         viewer?.setModel(model, fit = fit)
@@ -506,10 +535,17 @@ private fun CadScreen(loadError: String?) {
         val activeId = activeComponent?.id
         val endCp = editEndCp
         busy = "Rebuilding the timeline…"
+        progress = 0f
+        val until = if (marker >= 0) marker.coerceAtMost(list.size) else list.size
         val result = withContext(Dispatchers.Default) {
             if (backToEnd && endCp > 0) NativeCore.restoreCheckpoint(endCp)
             NativeCore.beginBatch()
-            val rebuilt = try { Timeline.replay(list, from, startCheckpoint) } finally { NativeCore.endBatch() }
+            val rebuilt = try {
+                Timeline.replay(list, from, startCheckpoint, until) { done, total ->
+                    busy = "Rebuilding the timeline: step ${(done + 1).coerceAtMost(total)} of $total"
+                    progress = if (total > 0) done.toFloat() / total else 1f
+                }
+            } finally { NativeCore.endBatch() }
             // Names, visibility and the active component aren't steps: keep them.
             val now = NativeCore.componentList()
             for (c in now) keep.firstOrNull { it.id == c.id }?.let { old ->
@@ -521,6 +557,7 @@ private fun CadScreen(loadError: String?) {
             rebuilt to NativeCore.currentModel()
         }
         busy = null
+        progress = null
         editEndCp = 0
         if (remember) rememberDesign()
         features = result.first
@@ -1178,6 +1215,7 @@ private fun CadScreen(loadError: String?) {
 
     fun editStep(index: Int) {
         stepMenu = -1
+        if (marker in 0..index) { sketcher.message = "That step is rolled back. Roll forward, or roll back to after it, first."; return }
         if (sketcher.active || extrudeSketch != null || moveOpen || jointSettings != null || toolState != null) {
             sketcher.message = "Finish what's open first."
             return
@@ -1271,6 +1309,45 @@ private fun CadScreen(loadError: String?) {
         }
     }
 
+    /** Rolls the design back to just before step [index]; later steps wait. */
+    fun rollBack(index: Int) {
+        stepMenu = -1
+        val f = features.getOrNull(index) ?: return
+        if (sketcher.active || extrudeSketch != null || moveOpen || jointSettings != null || toolState != null) {
+            sketcher.message = "Finish what's open first."
+            return
+        }
+        scope.launch {
+            val model = withContext(Dispatchers.Default) {
+                if (f.checkpoint > 0 && NativeCore.restoreCheckpoint(f.checkpoint)) NativeCore.currentModel() else null
+            }
+            if (model == null) { sketcher.message = "Can't roll back to there; the design from that point isn't available."; return@launch }
+            marker = index
+            refreshComponents()
+            viewer?.setModel(model, fit = false)
+            sketcher.message = "Rolled back. New steps go in here; tap Roll forward to bring the rest back."
+        }
+    }
+
+    /** Applies the steps after the marker again. */
+    fun rollForward() {
+        val m = marker
+        if (m < 0) return
+        marker = -1
+        if (m >= features.size) return
+        scope.launch { rebuild(features, m, features[m].checkpoint, backToEnd = false) }
+    }
+
+    /** Switches a step off (or back on) and rebuilds from it. */
+    fun toggleSuppress(index: Int) {
+        stepMenu = -1
+        val f = features.getOrNull(index) ?: return
+        if (f is SketchFeature) { sketcher.message = "Sketches can't be switched off; switch off the steps that use them."; return }
+        val list = features.toMutableList().also { it[index] = f.suppressedCopy(!f.suppressed) }
+        if (marker in 0..index) { rememberDesign(); features = list; return } // not applied anyway
+        scope.launch { rebuild(list, index, f.checkpoint, backToEnd = false) }
+    }
+
     fun deleteStep(index: Int) {
         stepMenu = -1
         val f = features.getOrNull(index) ?: return
@@ -1282,8 +1359,15 @@ private fun CadScreen(loadError: String?) {
             sketcher.message = "Finish what's open first."
             return
         }
+        if (marker in 0..index) {
+            // Not applied anyway: just take it out.
+            rememberDesign()
+            features = features.filterIndexed { i, _ -> i != index }
+            return
+        }
         scope.launch {
             rememberDesign()
+            if (marker > index) marker -= 1
             if (f is SketchFeature) {
                 sketcher.finished.remove(f.sketch); sketcher.hidden.remove(f.sketch); sketchOwner.remove(f.sketch)
             }
@@ -1428,6 +1512,7 @@ private fun CadScreen(loadError: String?) {
                         viewer?.setModel(model)
                         modelName = "Test bracket"
                         features = listOf(TestPartFeature(cp))
+                        marker = -1
                     }
                 },
                 onEngineCheck = { menuOpen = false; showChecks = true },
@@ -1446,7 +1531,7 @@ private fun CadScreen(loadError: String?) {
                 onNewDesign = { menuOpen = false; newDesignOpen = true },
                 sketching = sketcher.active,
                 canUndo = if (sketcher.active) sketcher.canUndo else designHistory.isNotEmpty() && extrudeSketch == null && !moveOpen &&
-                    jointSettings == null && toolState == null && editEndCp == 0,
+                    jointSettings == null && toolState == null && editEndCp == 0 && marker < 0,
                 canRedo = sketcher.active && sketcher.canRedo,
                 onUndo = {
                     if (sketcher.active) sketcher.undo()
@@ -1458,6 +1543,7 @@ private fun CadScreen(loadError: String?) {
                         designHistory.removeLastOrNull()?.let { snap ->
                             modelName = snap.name
                             features = snap.features
+                            marker = snap.marker
                             sketcher.finished.clear(); sketcher.finished.addAll(snap.finished)
                             sketcher.hidden.clear(); sketcher.hidden.addAll(snap.hidden)
                             sketchCount = snap.sketches
@@ -1680,6 +1766,7 @@ private fun CadScreen(loadError: String?) {
                 p, features, timelineOpen, { timelineOpen = !timelineOpen },
                 menuIndex = stepMenu, onStep = { stepMenu = it }, onDismissMenu = { stepMenu = -1 },
                 onEdit = { editStep(it) }, onDelete = { deleteStep(it) },
+                marker = marker, onRollBack = { rollBack(it) }, onRollForward = { rollForward() }, onSuppress = { toggleSuppress(it) },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp, start = 140.dp, end = 140.dp),
             )
 
@@ -1788,7 +1875,12 @@ private fun CadScreen(loadError: String?) {
             busy?.let {
                 Surface(color = p.panel, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, p.border),
                     modifier = Modifier.align(Alignment.Center)) {
-                    Text(it, color = p.text, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp))
+                    Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(it, color = p.text, fontSize = 15.sp)
+                        progress?.let { f ->
+                            androidx.compose.material3.LinearProgressIndicator(progress = { f }, modifier = Modifier.width(240.dp))
+                        }
+                    }
                 }
             }
 
@@ -1841,6 +1933,7 @@ private fun CadScreen(loadError: String?) {
                                         projectUri = null
                                         modelName = "Untitled"
                                         features = emptyList()
+                                        marker = -1
                                         Design.reset()
                                         sketchCount = 0
                                         extrudeCount = 0
@@ -2048,6 +2141,10 @@ private fun TimelineBar(
     onDismissMenu: () -> Unit,
     onEdit: (Int) -> Unit,
     onDelete: (Int) -> Unit,
+    marker: Int,
+    onRollBack: (Int) -> Unit,
+    onRollForward: () -> Unit,
+    onSuppress: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val failed = Color(0xFFE5534B)
@@ -2071,8 +2168,16 @@ private fun TimelineBar(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     steps.forEachIndexed { i, step ->
+                        // The rollback marker sits before the first step that's waiting.
+                        if (i == marker) {
+                            Box(Modifier.clip(RoundedCornerShape(8.dp)).background(p.accent).padding(horizontal = 6.dp, vertical = 8.dp)) {
+                                Text("▌", color = Color.White, fontSize = 12.sp)
+                            }
+                        }
                         val last = i == steps.lastIndex
                         val bad = step.error != null
+                        val waiting = marker in 0..i
+                        val off = step.suppressed
                         Box {
                             Box(
                                 Modifier.clip(RoundedCornerShape(8.dp))
@@ -2080,16 +2185,30 @@ private fun TimelineBar(
                                     .border(1.dp, if (bad) failed else if (last) p.accent else p.border, RoundedCornerShape(8.dp))
                                     .clickable { onStep(i) }
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                            ) { Text(step.label, color = if (bad) failed else p.text, fontSize = 12.sp) }
+                            ) {
+                                Text(
+                                    step.label, fontSize = 12.sp,
+                                    color = when { bad && !waiting -> failed; waiting || off -> p.muted; else -> p.text },
+                                    textDecoration = if (off) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
+                                )
+                            }
                             DropdownMenu(expanded = menuIndex == i, onDismissRequest = onDismissMenu) {
                                 step.error?.let { DropdownMenuItem(text = { Text(it, color = failed, fontSize = 13.sp) }, onClick = onDismissMenu) }
                                 when {
                                     step is SketchFeature -> DropdownMenuItem(text = { Text("Edit sketch") }, onClick = { onEdit(i) })
                                     step.editable -> DropdownMenuItem(text = { Text("Edit values") }, onClick = { onEdit(i) })
                                 }
+                                DropdownMenuItem(text = { Text(if (off) "Switch back on" else "Switch off (suppress)") }, onClick = { onSuppress(i) })
+                                DropdownMenuItem(text = { Text("Roll back to here") }, onClick = { onRollBack(i) })
                                 DropdownMenuItem(text = { Text("Delete step") }, onClick = { onDelete(i) })
                             }
                         }
+                    }
+                    if (marker >= 0) {
+                        Box(
+                            Modifier.clip(RoundedCornerShape(8.dp)).background(p.accent).clickable(onClick = onRollForward)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        ) { Text("Roll forward ▸", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
                     }
                 }
             } else {

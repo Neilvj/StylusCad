@@ -91,6 +91,14 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     var drawInput: ((action: Int, x: Float, y: Float) -> Unit)? = null
     /** The pen hovering over the screen (x, y), or null when it leaves. */
     var hoverInput: ((x: Float?, y: Float?) -> Unit)? = null
+    /** Called after each model is set, with its triangle count (to offer a coarse mesh for big models). */
+    var onModelSet: ((Int) -> Unit)? = null
+
+    // A coarse copy of a big model, shown instead while orbiting; edges hide then too.
+    private var coarseEntity = 0
+    private var coarseVb: VertexBuffer? = null
+    private var coarseIb: IndexBuffer? = null
+    private var moving = false
     var fingerDraws = false
     private var fingerDrawing = false
 
@@ -278,6 +286,59 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         setEdges(model.edges)
         resizeGrid(meshBounds)
         if (fit) orbit.fit(meshBounds, aspect())
+        onModelSet?.invoke(indices.size / 3)
+    }
+
+    /** A coarse mesh of the current model for orbiting (same layout as setModel). */
+    fun setCoarse(vertices: FloatArray, indices: IntArray) {
+        clearCoarse()
+        if (indices.isEmpty() || renderable == 0) return
+        val vb = VertexBuffer.Builder()
+            .bufferCount(1)
+            .vertexCount(vertices.size / 7)
+            .attribute(VertexBuffer.VertexAttribute.POSITION, 0, VertexBuffer.AttributeType.FLOAT3, 0, 28)
+            .attribute(VertexBuffer.VertexAttribute.TANGENTS, 0, VertexBuffer.AttributeType.FLOAT4, 12, 28)
+            .build(engine)
+        vb.setBufferAt(engine, 0, floatBuffer(vertices))
+        val ib = IndexBuffer.Builder().indexCount(indices.size).bufferType(IndexBuffer.Builder.IndexType.UINT).build(engine)
+        ib.setBuffer(engine, intBuffer(indices))
+        val b = bounds ?: return
+        coarseEntity = EntityManager.get().create()
+        RenderableManager.Builder(1)
+            .boundingBox(Box((b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2, (b[3] - b[0]) / 2, (b[4] - b[1]) / 2, (b[5] - b[2]) / 2))
+            .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, vb, ib, 0, indices.size)
+            .material(0, materialInstance)
+            .castShadows(false).receiveShadows(false)
+            .build(engine, coarseEntity)
+        coarseVb = vb
+        coarseIb = ib
+        if (moving) { scene.removeEntity(renderable); scene.addEntity(coarseEntity) }
+    }
+
+    private fun clearCoarse() {
+        if (coarseEntity != 0) {
+            scene.removeEntity(coarseEntity)
+            engine.destroyEntity(coarseEntity)
+            EntityManager.get().destroy(coarseEntity)
+            coarseEntity = 0
+        }
+        coarseVb?.let { engine.destroyVertexBuffer(it) }
+        coarseIb?.let { engine.destroyIndexBuffer(it) }
+        coarseVb = null
+        coarseIb = null
+    }
+
+    /** While the view moves: coarse mesh (if any) and no edge lines, for a smooth orbit. */
+    private fun setMoving(on: Boolean) {
+        if (on == moving) return
+        moving = on
+        if (on) {
+            if (edgesEntity != 0) scene.removeEntity(edgesEntity)
+            if (coarseEntity != 0 && renderable != 0) { scene.removeEntity(renderable); scene.addEntity(coarseEntity) }
+        } else {
+            if (edgesEntity != 0) scene.addEntity(edgesEntity)
+            if (coarseEntity != 0 && renderable != 0) { scene.removeEntity(coarseEntity); scene.addEntity(renderable) }
+        }
     }
 
     private fun setEdges(segments: FloatArray) {
@@ -437,6 +498,8 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     }
 
     private fun clearMesh() {
+        clearCoarse()
+        moving = false
         if (edgesEntity != 0) {
             scene.removeEntity(edgesEntity)
             engine.destroyEntity(edgesEntity)
@@ -800,6 +863,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
                 lastTapTime = event.eventTime
             }
             MotionEvent.ACTION_MOVE -> if (n == lastPointers) {
+                if (hypot(cx - lastX, cy - lastY) > 0.5f || (lastSpan > 0f && kotlin.math.abs(span - lastSpan) > 0.5f)) setMoving(true)
                 if (n == 1) {
                     orbit.orbit(cx - lastX, cy - lastY)
                 } else if (n >= 2) {
@@ -808,6 +872,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
                 }
             }
         }
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) setMoving(false)
         // Re-anchor whenever the number of fingers changes, so nothing jumps.
         lastX = cx; lastY = cy; lastSpan = span
         lastPointers = if (event.actionMasked == MotionEvent.ACTION_UP ||
