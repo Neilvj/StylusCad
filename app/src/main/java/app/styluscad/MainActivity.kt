@@ -1333,9 +1333,10 @@ private fun CadScreen(loadError: String?) {
     fun rollForward() {
         val m = marker
         if (m < 0) return
+        rememberDesign() // undo goes back to the rolled-back design
         marker = -1
-        if (m >= features.size) return
-        scope.launch { rebuild(features, m, features[m].checkpoint, backToEnd = false) }
+        if (m >= features.size) { NativeCore.beginBatch(); NativeCore.endBatch(); return }
+        scope.launch { rebuild(features, m, features[m].checkpoint, backToEnd = false, remember = false) }
     }
 
     /** Switches a step off (or back on) and rebuilds from it. */
