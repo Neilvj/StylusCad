@@ -252,6 +252,40 @@ std::string designAddShapeComponent(const std::string& name, const TopoDS_Shape&
     return {};
 }
 
+std::vector<PlacedComponent> designPlacedComponents() {
+    std::lock_guard lock(gMutex);
+    std::vector<PlacedComponent> out;
+    for (const auto& c : gState.components) {
+        if (c.visible && !c.shape.IsNull()) out.push_back({c.id, c.name, placed(c), c.placement});
+    }
+    return out;
+}
+
+bool designPlacementOf(int id, gp_Trsf& out) {
+    std::lock_guard lock(gMutex);
+    if (Component* c = find(gState, id)) { out = c->placement; return true; }
+    return false;
+}
+
+std::string designSetPlacement(int id, const gp_Trsf& placement, bool commit, Model& out) {
+    State current;
+    {
+        std::lock_guard lock(gMutex);
+        current = gState;
+    }
+    Component* c = find(current, id);
+    if (!c) return "That component doesn't exist.";
+    c->placement = placement;
+    refreshShown(*c);
+    out = combined(current);
+    if (commit) {
+        std::lock_guard lock(gMutex);
+        pushUndo();
+        gState = current;
+    }
+    return {};
+}
+
 }  // namespace detail
 
 void designClear(Model& out) {

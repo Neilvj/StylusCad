@@ -163,6 +163,42 @@ void designRenameComponent(int id, const std::string& name);
 std::string designInsertBrepComponent(const std::string& name, const std::vector<std::string>& paths,
                                      const std::vector<double>& placements, Model& out);
 
+// ---- Selection and joints ----
+
+enum class PickKind : int { Face = 0, FaceCentre = 1, CylinderAxis = 2, EdgeMiddle = 3, CircleCentre = 4, Vertex = 5 };
+
+// What a tap hit: a component and a joint frame there (origin + axis),
+// in world and in that component's own coordinates.
+struct PickResult {
+    bool found = false;
+    int componentId = 0;
+    PickKind kind = PickKind::Face;
+    double world[6] = {};  // origin x, y, z, axis x, y, z
+    double local[6] = {};
+};
+
+// Casts a ray (world mm) at the visible components. Within toleranceMm of
+// a corner or an edge of the hit face, that wins: a round edge gives its
+// centre and axis, a straight edge its middle; a round face gives its axis,
+// a flat face its centre.
+PickResult designPick(const double origin[3], const double direction[3], double toleranceMm);
+
+enum class JointType : int { Rigid = 0, Revolute = 1, Slider = 2 };
+
+// Places the moving component so its frame (component coordinates) meets
+// the fixed component's frame, facing it (or the same way when flipped).
+// value: rigid = offset along the axis mm, revolute = angle degrees,
+// slider = distance mm. commit = false previews. "" or an error.
+std::string designJoint(int movingId, const double movingFrame[6], int fixedId, const double fixedFrame[6],
+                        JointType type, bool flip, double value, bool commit, Model& out);
+
+// Components whose bodies overlap: names and the shared volume (mm^3).
+struct Overlap {
+    std::string a, b;
+    double volume;
+};
+std::vector<Overlap> designCheckFit();
+
 // Inserts a STEP file as a new component at the origin.
 std::string designInsertStepComponent(const std::string& path, const std::string& name, Model& out);
 

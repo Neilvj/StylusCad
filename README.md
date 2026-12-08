@@ -42,6 +42,13 @@ Insert component… (Assembly designs): brings another .stcad project (its
 visible bodies, where they were placed) or a STEP file in as one new
 component at the origin. Position it with Move.
 
+Joint (Solid drawer, 2+ components with bodies): tap a spot on the part
+that moves, then where it goes (face centre, hole/pin axis, edge middle,
+circle centre or corner). Rigid (offset), Hinge (angle) or Slider
+(distance); Facing or Same way. Joints are listed in the browser - tap one
+to change its value. Check fit lists overlapping components and the
+shared volume. Joints are saved in projects.
+
 Filament materials live in `app/src/main/materials/` and are compiled to
 `app/src/main/assets/materials/` with `scripts/compile_materials.sh`.
 

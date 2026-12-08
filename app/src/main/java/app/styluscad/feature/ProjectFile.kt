@@ -28,6 +28,7 @@ data class ProjectData(
     val owners: Map<Sketch, Int>,
     val sketchCount: Int,
     val extrudeCount: Int,
+    val joints: List<JointRecord> = emptyList(),
 )
 
 /**
@@ -86,6 +87,19 @@ object ProjectFile {
                 .put("extrudeCount", data.extrudeCount)
                 .put("activeComponent", activeIndex)
                 .put("components", list)
+                .put("joints", JSONArray(data.joints.mapNotNull { j ->
+                    // Components are stored by position: 0, 1, 2...
+                    val moving = components.indexOfFirst { it.id == j.movingId }
+                    val fixed = components.indexOfFirst { it.id == j.fixedId }
+                    if (moving < 0 || fixed < 0) null else JSONObject()
+                        .put("type", j.kind.name)
+                        .put("moving", moving)
+                        .put("movingFrame", JSONArray(j.movingFrame.toList()))
+                        .put("fixed", fixed)
+                        .put("fixedFrame", JSONArray(j.fixedFrame.toList()))
+                        .put("flip", j.flip)
+                        .put("value", j.value)
+                }))
             val out = context.contentResolver.openOutputStream(uri, "wt") ?: return "The file couldn't be opened for writing."
             ZipOutputStream(out).use { zip ->
                 zip.putNextEntry(ZipEntry("project.json"))
@@ -164,6 +178,16 @@ object ProjectFile {
 
             val timeline = project.optJSONArray("timeline")?.let { t -> (0 until t.length()).map { t.getString(it) } } ?: emptyList()
             val kind = DesignKind.entries.firstOrNull { it.fileName == project.optString("kind") } ?: DesignKind.Part
+            val jointList = project.optJSONArray("joints") ?: JSONArray()
+            fun frame(a: JSONArray) = DoubleArray(6) { a.getDouble(it) }
+            val joints = (0 until jointList.length()).mapNotNull { k ->
+                val j = jointList.getJSONObject(k)
+                val jointKind = JointKind.entries.firstOrNull { it.name == j.optString("type") } ?: return@mapNotNull null
+                JointRecord(
+                    jointKind, j.getInt("moving") + 1, frame(j.getJSONArray("movingFrame")),
+                    j.getInt("fixed") + 1, frame(j.getJSONArray("fixedFrame")), j.optBoolean("flip"), j.optDouble("value", 0.0),
+                )
+            }
             return "" to ProjectData(
                 name = project.optString("name", "Untitled"),
                 kind = kind,
@@ -173,6 +197,7 @@ object ProjectFile {
                 owners = owners,
                 sketchCount = project.optInt("sketchCount", sketches.size),
                 extrudeCount = project.optInt("extrudeCount", 0),
+                joints = joints,
             )
         } catch (e: Exception) {
             return (e.message ?: "The project couldn't be read.") to null

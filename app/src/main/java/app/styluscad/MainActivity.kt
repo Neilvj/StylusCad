@@ -65,7 +65,13 @@ import app.styluscad.feature.ExportFormat
 import app.styluscad.feature.allowedOperations
 import app.styluscad.feature.ExtrudeOp
 import app.styluscad.feature.ExtrudePanel
+import app.styluscad.feature.JointKind
+import app.styluscad.feature.JointMarkers
+import app.styluscad.feature.JointPanel
+import app.styluscad.feature.JointRecord
+import app.styluscad.feature.JointSettings
 import app.styluscad.feature.MovePanel
+import app.styluscad.feature.PickHit
 import app.styluscad.feature.MoveSettings
 import app.styluscad.feature.ProjectData
 import app.styluscad.feature.ProjectFile
@@ -125,7 +131,7 @@ private val Light = Palette(
 )
 
 private val SketchTools = listOf("Line", "Arc", "Circle", "Rectangle", "Dimension", "Constraint", "Trim", "Offset")
-private val SolidTools = listOf("Extrude", "Move", "Revolve", "Fillet", "Chamfer", "Shell", "Hole", "Pattern", "Combine")
+private val SolidTools = listOf("Extrude", "Move", "Joint", "Revolve", "Fillet", "Chamfer", "Shell", "Hole", "Pattern", "Combine")
 
 @Composable
 private fun CadScreen(loadError: String?) {
@@ -158,6 +164,10 @@ private fun CadScreen(loadError: String?) {
     var components by remember { mutableStateOf(listOf(NativeCore.ComponentInfo(1, "Component 1", 0, true, true))) }
     val sketchOwner = remember { mutableStateMapOf<Sketch, Int>() }
     var browserOpen by remember { mutableStateOf(true) }
+    val joints = remember { mutableStateListOf<JointRecord>() }
+    var jointSettings by remember { mutableStateOf<JointSettings?>(null) }
+    var jointError by remember { mutableStateOf<String?>(null) }
+    var fitResult by remember { mutableStateOf<String?>(null) }
     val activeComponent = components.firstOrNull { it.active }
     suspend fun refreshComponents() {
         val list = withContext(Dispatchers.Default) { NativeCore.componentList() }
@@ -168,6 +178,15 @@ private fun CadScreen(loadError: String?) {
             list.firstOrNull { it.id == sketchOwner[s] }?.let { s.placement = it.placement }
         }
     }
+    /** A frame in component coordinates, placed in the world (for markers). */
+    fun applyPlacementFrame(componentId: Int, local: DoubleArray): DoubleArray {
+        val m = components.firstOrNull { it.id == componentId }?.placement ?: NativeCore.IDENTITY
+        val o = app.styluscad.sketch.applyPlacement(m, local.copyOfRange(0, 3))
+        val zero = app.styluscad.sketch.applyPlacement(m, doubleArrayOf(0.0, 0.0, 0.0))
+        val a = app.styluscad.sketch.applyPlacement(m, local.copyOfRange(3, 6))
+        return doubleArrayOf(o[0], o[1], o[2], a[0] - zero[0], a[1] - zero[1], a[2] - zero[2])
+    }
+
     /** Sketches drawn and usable: their component is visible and they aren't used up. */
     fun sketchVisible(s: Sketch): Boolean =
         s !in sketcher.hidden && components.firstOrNull { it.id == sketchOwner[s] }?.visible != false
@@ -183,12 +202,12 @@ private fun CadScreen(loadError: String?) {
     data class DesignSnapshot(
         val name: String, val timeline: List<String>, val finished: List<Sketch>,
         val hidden: List<Sketch>, val sketches: Int, val extrudes: Int,
-        val kind: DesignKind, val owners: Map<Sketch, Int>,
+        val kind: DesignKind, val owners: Map<Sketch, Int>, val joints: List<JointRecord>,
     )
     val designHistory = remember { mutableStateListOf<DesignSnapshot>() }
     fun rememberDesign() {
         designHistory += DesignSnapshot(modelName, timelineSteps, sketcher.finished.toList(),
-            sketcher.hidden.toList(), sketchCount, extrudeCount, designKind, sketchOwner.toMap())
+            sketcher.hidden.toList(), sketchCount, extrudeCount, designKind, sketchOwner.toMap(), joints.toList())
     }
     @Suppress("UNUSED_VARIABLE") val sketchVersion = sketcher.version
     val p = if (dark) Dark else Light
@@ -218,6 +237,7 @@ private fun CadScreen(loadError: String?) {
             sketcher.finished.addAll(data.sketches)
             sketcher.hidden.addAll(data.hidden)
             sketchOwner.clear(); sketchOwner.putAll(data.owners)
+            joints.clear(); joints.addAll(data.joints)
             designKind = data.kind
             modelName = name.substringBeforeLast('.')
             timelineSteps = data.timeline
@@ -233,7 +253,7 @@ private fun CadScreen(loadError: String?) {
         val data = ProjectData(
             name = modelName, kind = designKind, timeline = timelineSteps,
             sketches = sketcher.finished.toList(), hidden = sketcher.hidden.toSet(),
-            owners = sketchOwner.toMap(), sketchCount = sketchCount, extrudeCount = extrudeCount,
+            owners = sketchOwner.toMap(), joints = joints.toList(), sketchCount = sketchCount, extrudeCount = extrudeCount,
         )
         busy = "Saving…"
         scope.launch {
@@ -318,7 +338,7 @@ private fun CadScreen(loadError: String?) {
             val model = result.second
             if (model != null) {
                 rememberDesign()
-                sketcher.clearAll(); sketchOwner.clear()
+                sketcher.clearAll(); sketchOwner.clear(); joints.clear()
                 refreshComponents()
                 viewer?.setModel(model)
                 modelName = name
@@ -526,6 +546,117 @@ private fun CadScreen(loadError: String?) {
         moveOpen = true
     }
 
+    // ---- Joints ----
+    var jointJob by remember { mutableStateOf<Job?>(null) }
+    fun componentName(id: Int) = components.firstOrNull { it.id == id }?.name ?: "?"
+
+    fun previewJoint(settings: JointSettings) {
+        val moving = settings.moving ?: return
+        val fixed = settings.fixed ?: return
+        jointJob?.cancel()
+        jointJob = scope.launch {
+            delay(120)
+            val value = settings.value ?: return@launch
+            val result = withContext(Dispatchers.Default) {
+                val error = NativeCore.joint(moving.componentId, moving.local, fixed.componentId, fixed.local,
+                    settings.kind.code, settings.flip, value, false)
+                error to (if (error.isEmpty()) NativeCore.currentModel() else null)
+            }
+            jointError = result.first.ifEmpty { null }
+            result.second?.let { viewer?.setModel(it, fit = false) }
+        }
+    }
+
+    fun onJointTap(x: Float, y: Float) {
+        val settings = jointSettings ?: return
+        val cam = camera.value ?: return
+        val (origin, dir) = cam.ray(x, y)
+        val tolerance = cam.mmPerPixelAt(cam.target) * 24
+        scope.launch {
+            val hit = PickHit.from(withContext(Dispatchers.Default) { NativeCore.pick(origin, dir, tolerance) })
+            if (hit == null) { jointError = "Tap on a part."; return@launch }
+            jointError = null
+            when (settings.step) {
+                1 -> jointSettings = settings.copy(moving = hit, step = 2)
+                2 -> if (hit.componentId == settings.moving?.componentId) {
+                    jointError = "Tap a spot on a different component."
+                } else {
+                    val next = settings.copy(fixed = hit, step = 3)
+                    jointSettings = next
+                    previewJoint(next)
+                }
+            }
+        }
+    }
+
+    fun startJoint() {
+        rightOpen = false
+        jointError = null
+        jointSettings = JointSettings()
+    }
+
+    fun editJoint(index: Int) {
+        val j = joints.getOrNull(index) ?: return
+        jointError = null
+        val settings = JointSettings(
+            step = 3,
+            moving = PickHit(j.movingId, 0, applyPlacementFrame(j.movingId, j.movingFrame), j.movingFrame),
+            fixed = PickHit(j.fixedId, 0, applyPlacementFrame(j.fixedId, j.fixedFrame), j.fixedFrame),
+            kind = j.kind, flip = j.flip, valueText = app.styluscad.sketch.formatValue(j.value), editing = index,
+        )
+        jointSettings = settings
+    }
+
+    fun cancelJoint() {
+        jointJob?.cancel()
+        val wasPreviewing = jointSettings?.step == 3
+        jointSettings = null
+        if (wasPreviewing) scope.launch {
+            val model = withContext(Dispatchers.Default) { NativeCore.showCommittedDesign(); NativeCore.currentModel() }
+            viewer?.setModel(model, fit = false)
+        }
+    }
+
+    fun commitJoint() {
+        val settings = jointSettings ?: return
+        val moving = settings.moving ?: return
+        val fixed = settings.fixed ?: return
+        val value = settings.value ?: run { jointError = "The value isn't a number."; return }
+        jointJob?.cancel()
+        scope.launch {
+            val result = withContext(Dispatchers.Default) {
+                val error = NativeCore.joint(moving.componentId, moving.local, fixed.componentId, fixed.local,
+                    settings.kind.code, settings.flip, value, true)
+                error to (if (error.isEmpty()) NativeCore.currentModel() else null)
+            }
+            val model = result.second
+            if (model == null) { jointError = result.first; return@launch }
+            rememberDesign()
+            val record = JointRecord(settings.kind, moving.componentId, moving.local, fixed.componentId, fixed.local, settings.flip, value)
+            if (settings.editing >= 0 && settings.editing < joints.size) joints[settings.editing] = record else joints += record
+            refreshComponents()
+            viewer?.setModel(model, fit = false)
+            timelineSteps = timelineSteps + "${settings.kind.label}: ${componentName(moving.componentId)}"
+            jointSettings = null
+        }
+    }
+
+    fun checkFit() {
+        scope.launch {
+            val raw = withContext(Dispatchers.Default) { NativeCore.checkFit() }
+            val lines = raw.lines().filter { it.isNotBlank() }.map { line ->
+                val f = line.split('\t')
+                "${f[0]} and ${f[1]} overlap by ${app.styluscad.sketch.formatValue(f[2].toDouble())} mm³"
+            }
+            fitResult = if (lines.isEmpty()) "No components overlap." else lines.joinToString("\n")
+        }
+    }
+
+    // Taps pick joint spots while the joint panel is waiting for them.
+    LaunchedEffect(jointSettings?.step, viewer) {
+        viewer?.tapInput = if ((jointSettings?.step ?: 0) in 1..2) { x, y -> onJointTap(x, y) } else null
+    }
+
     val sketchColors = SketchColors(
         line = p.accent,
         constrained = Color(0xFF3FB950),
@@ -552,6 +683,12 @@ private fun CadScreen(loadError: String?) {
         // Sketches are drawn over the 3D view, in the same pixel space.
         SketchOverlay(sketcher, camera.value, sketchColors,
             alsoHidden = sketcher.finished.filter { !sketchVisible(it) }.toSet())
+        // Joint spots, in the same pixel space as the 3D view.
+        jointSettings?.let { js ->
+            JointMarkers(camera.value, listOfNotNull(js.moving, js.fixed).map {
+                it.copy(world = applyPlacementFrame(it.componentId, it.local))
+            }, sketchColors)
+        }
 
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             TopBar(
@@ -571,7 +708,7 @@ private fun CadScreen(loadError: String?) {
                             NativeCore.currentModel()
                         }
                         rememberDesign()
-                        sketcher.clearAll(); sketchOwner.clear()
+                        sketcher.clearAll(); sketchOwner.clear(); joints.clear()
                         refreshComponents()
                         viewer?.setModel(model)
                         modelName = "Test bracket"
@@ -593,7 +730,7 @@ private fun CadScreen(loadError: String?) {
                 onSaveAs = { saveProject(askWhere = true) },
                 onNewDesign = { menuOpen = false; newDesignOpen = true },
                 sketching = sketcher.active,
-                canUndo = if (sketcher.active) sketcher.canUndo else designHistory.isNotEmpty() && extrudeSketch == null && !moveOpen,
+                canUndo = if (sketcher.active) sketcher.canUndo else designHistory.isNotEmpty() && extrudeSketch == null && !moveOpen && jointSettings == null,
                 canRedo = sketcher.active && sketcher.canRedo,
                 onUndo = {
                     if (sketcher.active) sketcher.undo()
@@ -611,6 +748,7 @@ private fun CadScreen(loadError: String?) {
                             extrudeCount = snap.extrudes
                             designKind = snap.kind
                             sketchOwner.clear(); sketchOwner.putAll(snap.owners)
+                            joints.clear(); joints.addAll(snap.joints)
                         }
                         refreshComponents()
                     }
@@ -688,6 +826,9 @@ private fun CadScreen(loadError: String?) {
                             refreshComponents()
                         }
                     },
+                    joints = joints.map { j -> "${j.kind.label}: ${componentName(j.movingId)} → ${componentName(j.fixedId)}" },
+                    onEditJoint = { editJoint(it) },
+                    onCheckFit = { checkFit() },
                     modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 12.dp),
                 )
             }
@@ -719,10 +860,15 @@ private fun CadScreen(loadError: String?) {
                         enabled = buildSet {
                             if (canExtrude && !moveOpen) add("Extrude")
                             if (canMove && !moveOpen) add("Move")
+                            if (canMove && components.count { it.bodies > 0 } >= 2) add("Joint")
                         },
-                        selected = when { extrudeSketch != null -> "Extrude"; moveOpen -> "Move"; else -> null },
+                        selected = when {
+                            extrudeSketch != null -> "Extrude"; moveOpen -> "Move"; jointSettings != null -> "Joint"; else -> null
+                        },
                         note = if (canExtrude) "More features coming" else "Finish a sketch first",
-                        onSelect = { if (it == "Extrude") startExtrude() else if (it == "Move") startMove() },
+                        onSelect = {
+                            when (it) { "Extrude" -> startExtrude(); "Move" -> startMove(); "Joint" -> startJoint() }
+                        },
                     ) { rightOpen = false }
                 }
             }
@@ -772,6 +918,25 @@ private fun CadScreen(loadError: String?) {
                 color = p.muted, fontSize = 12.sp,
                 modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
             )
+
+            jointSettings?.let { js ->
+                JointPanel(
+                    settings = js,
+                    movingName = js.moving?.let { componentName(it.componentId) },
+                    fixedName = js.fixed?.let { componentName(it.componentId) },
+                    error = jointError,
+                    colors = sketchColors,
+                    onChange = { jointSettings = it; previewJoint(it) },
+                    onKey = { key ->
+                        val next = js.copy(valueText = padInput(js.valueText, js.fresh, key), fresh = false)
+                        jointSettings = next
+                        previewJoint(next)
+                    },
+                    onCancel = { cancelJoint() },
+                    onOk = { commitJoint() },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 16.dp),
+                )
+            }
 
             if (moveOpen) {
                 MovePanel(
@@ -828,6 +993,14 @@ private fun CadScreen(loadError: String?) {
         }
 
         if (showChecks) EngineChecksDialog(loadError) { showChecks = false }
+        fitResult?.let { text ->
+            AlertDialog(
+                onDismissRequest = { fitResult = null },
+                confirmButton = { TextButton(onClick = { fitResult = null }) { Text("OK") } },
+                title = { Text("Fit check") },
+                text = { Text(text) },
+            )
+        }
         if (newDesignOpen) {
             AlertDialog(
                 onDismissRequest = { newDesignOpen = false },
@@ -849,6 +1022,7 @@ private fun CadScreen(loadError: String?) {
                                         viewer?.clearModel()
                                         designKind = kind
                                         sketchOwner.clear()
+                                        joints.clear()
                                         refreshComponents()
                                         projectUri = null
                                         modelName = "Untitled"

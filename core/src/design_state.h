@@ -3,7 +3,10 @@
 
 #include <string>
 
+#include <vector>
+
 #include <TopoDS_Shape.hxx>
+#include <gp_Trsf.hxx>
 
 #include "scad/core.h"
 
@@ -21,5 +24,19 @@ TopoDS_Shape designShape();
 // Adds a component holding `shape` (undoable). The active one stays active.
 // Returns "" or an error.
 std::string designAddShapeComponent(const std::string& name, const TopoDS_Shape& shape, Model& out);
+
+// Visible components that have bodies, placed in the world.
+struct PlacedComponent {
+    int id;
+    std::string name;
+    TopoDS_Shape shape;  // already placed
+    gp_Trsf placement;
+};
+std::vector<PlacedComponent> designPlacedComponents();
+
+bool designPlacementOf(int id, gp_Trsf& out);
+
+// Sets a component's placement (preview or committed, undoable).
+std::string designSetPlacement(int id, const gp_Trsf& placement, bool commit, Model& out);
 
 }  // namespace scad::detail

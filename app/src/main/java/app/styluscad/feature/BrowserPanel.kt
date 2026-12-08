@@ -57,6 +57,9 @@ fun BrowserPanel(
     onAdd: () -> Unit,
     onRename: (Int, String) -> Unit,
     onDelete: (Int) -> Unit,
+    joints: List<String> = emptyList(),
+    onEditJoint: (Int) -> Unit = {},
+    onCheckFit: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var renaming by remember { mutableStateOf<NativeCore.ComponentInfo?>(null) }
@@ -102,6 +105,26 @@ fun BrowserPanel(
                         .clickable(onClick = onAdd).padding(horizontal = 12.dp),
                 ) {
                     Text("+ New component", color = colors.line, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (joints.isNotEmpty()) {
+                    Text("JOINTS (tap to change)", color = colors.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 2.dp))
+                    joints.forEachIndexed { index, label ->
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                                .clickable { onEditJoint(index) }.padding(horizontal = 12.dp),
+                        ) { Text(label, color = colors.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                }
+                if (components.size > 1) {
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onCheckFit).padding(horizontal = 12.dp),
+                    ) {
+                        Text("Check fit (overlaps)", color = colors.line, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

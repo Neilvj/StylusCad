@@ -350,4 +350,45 @@ Java_app_styluscad_NativeCore_insertStepComponent(JNIEnv* env, jobject /*thiz*/,
     return toJava(env, error);
 }
 
+// [found 0/1, componentId, kind, world origin xyz + axis xyz, local origin xyz + axis xyz]
+JNIEXPORT jdoubleArray JNICALL
+Java_app_styluscad_NativeCore_pick(JNIEnv* env, jobject /*thiz*/, jdoubleArray jorigin, jdoubleArray jdir,
+                                   jdouble tolerance) {
+    double origin[3], dir[3];
+    env->GetDoubleArrayRegion(jorigin, 0, 3, origin);
+    env->GetDoubleArrayRegion(jdir, 0, 3, dir);
+    const scad::PickResult r = scad::designPick(origin, dir, tolerance);
+    std::vector<double> out{r.found ? 1.0 : 0.0, double(r.componentId), double(int(r.kind))};
+    out.insert(out.end(), r.world, r.world + 6);
+    out.insert(out.end(), r.local, r.local + 6);
+    jdoubleArray result = env->NewDoubleArray(jsize(out.size()));
+    env->SetDoubleArrayRegion(result, 0, jsize(out.size()), out.data());
+    return result;
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_joint(JNIEnv* env, jobject /*thiz*/, jint movingId, jdoubleArray jmoving, jint fixedId,
+                                    jdoubleArray jfixed, jint type, jboolean flip, jdouble value, jboolean commit) {
+    double moving[6], fixed[6];
+    env->GetDoubleArrayRegion(jmoving, 0, 6, moving);
+    env->GetDoubleArrayRegion(jfixed, 0, 6, fixed);
+    scad::Model model;
+    const std::string error = scad::designJoint(movingId, moving, fixedId, fixed, scad::JointType(type), flip, value,
+                                                commit, model);
+    if (error.empty()) show(std::move(model));
+    return toJava(env, error);
+}
+
+// One line per overlap: name A, name B, volume mm3 (tab separated).
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_checkFit(JNIEnv* env, jobject /*thiz*/) {
+    std::string out;
+    char number[40];
+    for (const auto& o : scad::designCheckFit()) {
+        std::snprintf(number, sizeof number, "%.3f", o.volume);
+        out += o.a + "\t" + o.b + "\t" + number + "\n";
+    }
+    return toJava(env, out);
+}
+
 }  // extern "C"

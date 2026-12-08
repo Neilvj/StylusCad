@@ -132,6 +132,55 @@ int main() {
              std::abs(shown.mesh.max[2] - 145) < 1e-3;
         std::printf("[%s] Insert design as component: z max %.2f %s\n", ok ? "PASS" : "FAIL", shown.mesh.max[2], err.c_str());
         if (!ok) ++failures;
+
+        // Joints: a fresh assembly with a 40x40x10 base and a 10x10x5 block.
+        scad::designClear(shown);
+        const std::vector<double> base = {1, 1, 0, 4, 0, 0, 40, 0, 40, 40, 0, 40};
+        scad::designExtrude(0, base, 10, 0, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+        const int baseId = scad::designComponents()[0].id;
+        const int blockId = scad::designAddComponent("Block", shown);
+        const std::vector<double> block = {1, 1, 0, 4, 100, 0, 110, 0, 110, 10, 100, 10};
+        scad::designExtrude(0, block, 5, 0, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+
+        // Pick the base's top face (straight down at its middle) and the
+        // block's bottom face (straight up from below).
+        const double down[3] = {0, 0, -1}, up3[3] = {0, 0, 1};
+        const double above[3] = {20, 20, 100}, below[3] = {105, 5, -100};
+        const scad::PickResult top = scad::designPick(above, down, 0.5);
+        const scad::PickResult bottom = scad::designPick(below, up3, 0.5);
+        ok = top.found && top.componentId == baseId && top.kind == scad::PickKind::FaceCentre &&
+             std::abs(top.world[2] - 10) < 1e-6 && std::abs(top.world[5] - 1) < 1e-6 &&
+             bottom.found && bottom.componentId == blockId && std::abs(bottom.world[5] + 1) < 1e-6;
+        std::printf("[%s] Pick faces: top (%.1f, %.1f, %.1f) kind %d, bottom normal z %.1f\n", ok ? "PASS" : "FAIL",
+                    top.world[0], top.world[1], top.world[2], int(top.kind), bottom.world[5]);
+        if (!ok) ++failures;
+
+        // Rigid: the block sits centred on the base: x 15..25, z 10..15.
+        err = scad::designJoint(blockId, bottom.local, baseId, top.local, scad::JointType::Rigid, false, 0, true, shown);
+        ok = err.empty() && std::abs(shown.mesh.max[2] - 15) < 1e-3 && std::abs(shown.mesh.min[2]) < 1e-3;
+        auto blockInfo = scad::designComponents()[1];
+        ok = ok && std::abs(blockInfo.placement[3] - (-85)) < 1e-6 && std::abs(blockInfo.placement[11] - 10) < 1e-6;
+        std::printf("[%s] Rigid joint: block moved by (%.1f, %.1f, %.1f) %s\n", ok ? "PASS" : "FAIL",
+                    blockInfo.placement[3], blockInfo.placement[7], blockInfo.placement[11], err.c_str());
+        if (!ok) ++failures;
+
+        auto fit = scad::designCheckFit();
+        ok = fit.empty();
+        std::printf("[%s] Fit check, touching only: %zu overlaps\n", ok ? "PASS" : "FAIL", fit.size());
+        if (!ok) ++failures;
+
+        // Slider -2 mm: the block sinks 2 mm into the base, 10x10x2 = 200 mm3.
+        err = scad::designJoint(blockId, bottom.local, baseId, top.local, scad::JointType::Slider, false, -2, true, shown);
+        fit = scad::designCheckFit();
+        ok = err.empty() && fit.size() == 1 && std::abs(fit[0].volume - 200) < 1e-3;
+        std::printf("[%s] Fit check, 2 mm overlap: %.1f mm3\n", ok ? "PASS" : "FAIL", fit.empty() ? 0.0 : fit[0].volume);
+        if (!ok) ++failures;
+
+        // Revolute 90 degrees about the base's top-face axis: still 10x10, same height.
+        err = scad::designJoint(blockId, bottom.local, baseId, top.local, scad::JointType::Revolute, false, 90, true, shown);
+        ok = err.empty() && std::abs(shown.mesh.max[2] - 15) < 1e-3;
+        std::printf("[%s] Revolute joint: %s\n", ok ? "PASS" : "FAIL", err.c_str());
+        if (!ok) ++failures;
     }
     return failures == 0 ? 0 : 1;
 }

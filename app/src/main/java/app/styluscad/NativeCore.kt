@@ -114,6 +114,20 @@ object NativeCore {
     /** Inserts a STEP file as a new component. "" or an error. */
     external fun insertStepComponent(path: String, name: String): String
 
+    // ---- Selection and joints ----
+
+    /** [found, componentId, kind, world origin+axis (6), local origin+axis (6)] */
+    external fun pick(origin: DoubleArray, direction: DoubleArray, toleranceMm: Double): DoubleArray
+
+    /** type: 0 rigid, 1 revolute (value degrees), 2 slider (value mm). "" or an error. */
+    external fun joint(
+        movingId: Int, movingFrame: DoubleArray, fixedId: Int, fixedFrame: DoubleArray,
+        type: Int, flip: Boolean, value: Double, commit: Boolean,
+    ): String
+
+    /** Overlapping components: lines "name A\tname B\tvolume". */
+    external fun checkFit(): String
+
     fun componentList(): List<ComponentInfo> = components().lines().filter { it.isNotBlank() }.map { line ->
         val f = line.split('\t')
         ComponentInfo(f[0].toInt(), f[1], f[2].toInt(), f[3] == "1", f[4] == "1",

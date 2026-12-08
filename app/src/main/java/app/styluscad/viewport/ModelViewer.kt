@@ -91,6 +91,16 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     var drawInput: ((action: Int, x: Float, y: Float) -> Unit)? = null
     var fingerDraws = false
     private var fingerDrawing = false
+
+    /**
+     * Picking: a quick tap (pen, or one finger that hardly moved) at view
+     * pixels x, y. Only used while nothing is drawing.
+     */
+    var tapInput: ((x: Float, y: Float) -> Unit)? = null
+    private var tapDownX = 0f
+    private var tapDownY = 0f
+    private var tapDownTime = 0L
+    private var tapCandidate = false
     private val sun = EntityManager.get().create()
     private val indirectLight: IndirectLight
     private var renderable = 0
@@ -706,6 +716,23 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         return Material.Builder().payload(buffer, buffer.remaining()).build(engine)
     }
 
+    /** A tap is down and up within 350 ms, moving less than 12 px, with one pointer. */
+    private fun trackTap(event: MotionEvent) {
+        val tap = tapInput ?: return
+        if (drawInput != null) return
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                tapDownX = event.x; tapDownY = event.y; tapDownTime = event.eventTime; tapCandidate = true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> tapCandidate = false
+            MotionEvent.ACTION_MOVE -> if (hypot(event.x - tapDownX, event.y - tapDownY) > 12f) tapCandidate = false
+            MotionEvent.ACTION_UP -> {
+                if (tapCandidate && event.eventTime - tapDownTime < 350) tap(event.x, event.y)
+                tapCandidate = false
+            }
+        }
+    }
+
     // ---- Touch: fingers move the camera, the pen is left for drawing ----
 
     private var lastX = 0f
@@ -715,6 +742,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     private var lastTapTime = 0L
 
     private fun onTouch(event: MotionEvent) {
+        trackTap(event)
         val stylus = (0 until event.pointerCount).any { event.getToolType(it) == MotionEvent.TOOL_TYPE_STYLUS }
         val draw = drawInput
         if (stylus) {
