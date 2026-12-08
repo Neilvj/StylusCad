@@ -13,4 +13,7 @@ void designSetShape(const TopoDS_Shape& shape, const Model& shown);
 // A mesh only (STL): shown, but solid operations aren't possible on it.
 void designSetMesh(const Model& shown);
 
+// The committed solid (null when empty or mesh-only).
+TopoDS_Shape designShape();
+
 }  // namespace scad::detail

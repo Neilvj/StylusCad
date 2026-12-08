@@ -39,6 +39,7 @@ struct State {
 std::mutex gMutex;
 State gState;
 std::vector<State> gUndo;
+Model gCutTool;  // last cut preview's tool body
 
 constexpr std::size_t kMaxUndo = 30;
 
@@ -125,6 +126,11 @@ void designSetMesh(const Model& shown) {
     std::lock_guard lock(gMutex);
     pushUndo();
     gState = State{TopoDS_Shape(), true, shown};
+}
+
+TopoDS_Shape designShape() {
+    std::lock_guard lock(gMutex);
+    return gState.shape;
 }
 
 }  // namespace detail
@@ -218,6 +224,14 @@ std::string designExtrude(int plane, const std::vector<double>& profile, double 
         Model shown;
         detail::tessellateShape(result, detail::defaultChordTolerance(result), shown);
         out = shown;
+        {
+            Model toolShown;
+            if (!commit && operation == ExtrudeOperation::Cut) {
+                detail::tessellateShape(tool, detail::defaultChordTolerance(tool), toolShown);
+            }
+            std::lock_guard lock(gMutex);
+            gCutTool = std::move(toolShown);
+        }
         if (commit) {
             std::lock_guard lock(gMutex);
             pushUndo();
@@ -229,6 +243,11 @@ std::string designExtrude(int plane, const std::vector<double>& profile, double 
     } catch (const std::exception& e) {
         return std::string("Error: ") + e.what();
     }
+}
+
+void designLastCutTool(Model& out) {
+    std::lock_guard lock(gMutex);
+    out = gCutTool;
 }
 
 bool designUndo(Model& out) {

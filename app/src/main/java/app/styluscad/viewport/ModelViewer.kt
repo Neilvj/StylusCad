@@ -55,6 +55,11 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     private val colorGrading: ColorGrading
     private val material: Material
     private val materialInstance: MaterialInstance
+    private val toolMaterial: Material
+    private val toolInstance: MaterialInstance
+    private var toolEntity = 0
+    private var toolVertices: VertexBuffer? = null
+    private var toolIndices: IndexBuffer? = null
     private val lineMaterial: Material
     private val gridInstance: MaterialInstance
     private val axesInstance: MaterialInstance
@@ -116,6 +121,10 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         materialInstance.setParameter("roughness", 0.55f)
         // Push faces back a touch so edge lines drawn on them stay visible.
         materialInstance.setPolygonOffset(1f, 1f)
+        toolMaterial = loadMaterial("materials/tool.filamat")
+        toolInstance = toolMaterial.createInstance()
+        // Orange, see-through (premultiplied: linear orange x 0.45 alpha).
+        toolInstance.setParameter("color", 0.45f, 0.118f, 0.006f, 0.45f)
         lineMaterial = loadMaterial("materials/lines.filamat")
         gridInstance = lineMaterial.createInstance()
         axesInstance = lineMaterial.createInstance()
@@ -296,6 +305,53 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         buildGrid(extent, step)
     }
 
+    /**
+     * Shows a see-through orange body (the Cut tool) over the model, or
+     * removes it when the arrays are empty.
+     */
+    fun setCutTool(vertices: FloatArray, indices: IntArray) {
+        clearCutTool()
+        if (indices.isEmpty()) return
+        val vertexCount = vertices.size / 7
+        val vb = VertexBuffer.Builder()
+            .bufferCount(1)
+            .vertexCount(vertexCount)
+            .attribute(VertexBuffer.VertexAttribute.POSITION, 0, VertexBuffer.AttributeType.FLOAT3, 0, 28)
+            .attribute(VertexBuffer.VertexAttribute.TANGENTS, 0, VertexBuffer.AttributeType.FLOAT4, 12, 28)
+            .build(engine)
+        vb.setBufferAt(engine, 0, floatBuffer(vertices))
+        val ib = IndexBuffer.Builder()
+            .indexCount(indices.size)
+            .bufferType(IndexBuffer.Builder.IndexType.UINT)
+            .build(engine)
+        ib.setBuffer(engine, intBuffer(indices))
+        toolEntity = EntityManager.get().create()
+        RenderableManager.Builder(1)
+            .boundingBox(Box(0f, 0f, 0f, 10_000f, 10_000f, 10_000f))
+            .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, vb, ib, 0, indices.size)
+            .material(0, toolInstance)
+            .culling(false)
+            .castShadows(false)
+            .receiveShadows(false)
+            .build(engine, toolEntity)
+        scene.addEntity(toolEntity)
+        toolVertices = vb
+        toolIndices = ib
+    }
+
+    fun clearCutTool() {
+        if (toolEntity != 0) {
+            scene.removeEntity(toolEntity)
+            engine.destroyEntity(toolEntity)
+            EntityManager.get().destroy(toolEntity)
+            toolEntity = 0
+        }
+        toolVertices?.let { engine.destroyVertexBuffer(it) }
+        toolIndices?.let { engine.destroyIndexBuffer(it) }
+        toolVertices = null
+        toolIndices = null
+    }
+
     /** Empty workspace: removes the model, grid back to its default size. */
     fun clearModel() {
         clearMesh()
@@ -318,6 +374,9 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         choreographer.removeFrameCallback(frameCallback)
         uiHelper.detach()
         clearMesh()
+        clearCutTool()
+        engine.destroyMaterialInstance(toolInstance)
+        engine.destroyMaterial(toolMaterial)
         clearGrid()
         clearAxes()
         EntityManager.get().destroy(grid)

@@ -1,0 +1,19 @@
+// See-through body for previews (the orange cut tool). Colour is
+// premultiplied: rgb already multiplied by alpha.
+material {
+    name : tool,
+    shadingModel : lit,
+    blending : transparent,
+    parameters : [
+        { type : float4, name : color }
+    ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = materialParams.color;
+        material.metallic = 0.0;
+        material.roughness = 0.6;
+    }
+}

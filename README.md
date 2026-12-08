@@ -16,6 +16,11 @@ horizontal/vertical within 3°. Each new shape shows dimension boxes: tap one,
 type a value, Done. PlaneGCS solves the sketch; fully constrained geometry
 turns green. Undo/Redo work inside a sketch.
 
+Extrude (Solid drawer): New body / Join / Cut, one side or symmetric,
+flip, distance and start offset on the keypad, live preview (cut tool shown
+see-through orange). Export from the menu: STL (binary), 3MF (welded,
+watertight mesh, mm) and STEP (AP214, mm).
+
 Filament materials live in `app/src/main/materials/` and are compiled to
 `app/src/main/assets/materials/` with `scripts/compile_materials.sh`.
 

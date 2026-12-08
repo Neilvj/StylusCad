@@ -169,4 +169,44 @@ Java_app_styluscad_NativeCore_solveSketch(JNIEnv* env, jobject /*thiz*/, jdouble
     return result;
 }
 
+// The see-through tool of the last Cut preview: 7 floats per vertex, then indices.
+JNIEXPORT jfloatArray JNICALL
+Java_app_styluscad_NativeCore_cutToolVertices(JNIEnv* env, jobject /*thiz*/) {
+    scad::Model tool;
+    scad::designLastCutTool(tool);
+    return toJava(env, tool.mesh.vertices);
+}
+
+JNIEXPORT jintArray JNICALL
+Java_app_styluscad_NativeCore_cutToolIndices(JNIEnv* env, jobject /*thiz*/) {
+    scad::Model tool;
+    scad::designLastCutTool(tool);
+    const auto& i = tool.mesh.indices;
+    jintArray out = env->NewIntArray(jsize(i.size()));
+    env->SetIntArrayRegion(out, 0, jsize(i.size()), reinterpret_cast<const jint*>(i.data()));
+    return out;
+}
+
+static std::string fromJava(JNIEnv* env, jstring s) {
+    const char* chars = env->GetStringUTFChars(s, nullptr);
+    std::string out(chars);
+    env->ReleaseStringUTFChars(s, chars);
+    return out;
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_exportStep(JNIEnv* env, jobject /*thiz*/, jstring path) {
+    return toJava(env, scad::designExportStep(fromJava(env, path)));
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_exportStl(JNIEnv* env, jobject /*thiz*/, jstring path) {
+    return toJava(env, scad::designExportStl(fromJava(env, path)));
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_export3mfModel(JNIEnv* env, jobject /*thiz*/, jstring path) {
+    return toJava(env, scad::designExport3mfModel(fromJava(env, path)));
+}
+
 }  // extern "C"

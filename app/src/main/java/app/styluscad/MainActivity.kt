@@ -58,7 +58,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.styluscad.feature.ExportFormat
+import app.styluscad.feature.ExtrudeOp
 import app.styluscad.feature.ExtrudePanel
+import app.styluscad.feature.Exporter
 import app.styluscad.feature.ExtrudeSettings
 import app.styluscad.sketch.Sketch
 import app.styluscad.sketch.SketchColors
@@ -197,6 +200,32 @@ private fun CadScreen(loadError: String?) {
             }
         }
     }
+    // Export: the user picks where to save, then the core writes the file.
+    var exportFormat by remember { mutableStateOf<ExportFormat?>(null) }
+    val saveFile = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri: Uri? ->
+        val format = exportFormat ?: return@rememberLauncherForActivityResult
+        exportFormat = null
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = "Exporting ${format.label}…"
+        scope.launch {
+            val error = withContext(Dispatchers.IO) { Exporter.export(context, format, uri) }
+            busy = null
+            if (error.isEmpty()) {
+                sketcher.message = "Exported ${displayName(context, uri) ?: format.label}."
+            } else {
+                importError = error
+            }
+        }
+    }
+    fun startExport(format: ExportFormat) {
+        menuOpen = false
+        exportFormat = format
+        val base = modelName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9 _-]"), "").ifBlank { "Design" }
+        saveFile.launch("$base.${format.extension}")
+    }
+
     LaunchedEffect(dark, viewer) { viewer?.setDarkTheme(dark) }
 
     // While a sketch is open, the pen (and one finger, if switched on) draws.
@@ -235,10 +264,16 @@ private fun CadScreen(loadError: String?) {
             val result = withContext(Dispatchers.Default) {
                 val error = NativeCore.extrude(sketch.plane.ordinal, profile, distance, settings.offset, settings.symmetric,
                     settings.flip, settings.operation.code, false)
-                error to (if (error.isEmpty()) NativeCore.currentModel() else null)
+                val tool = if (error.isEmpty() && settings.operation == ExtrudeOp.Cut) {
+                    NativeCore.cutToolVertices() to NativeCore.cutToolIndices()
+                } else null
+                Triple(error, if (error.isEmpty()) NativeCore.currentModel() else null, tool)
             }
             extrudeError = result.first.ifEmpty { null }
             result.second?.let { viewer?.setModel(it, fit = false) }
+            // Cut: show the removed volume see-through orange.
+            val tool = result.third
+            if (tool != null) viewer?.setCutTool(tool.first, tool.second) else viewer?.clearCutTool()
         }
     }
 
@@ -257,6 +292,7 @@ private fun CadScreen(loadError: String?) {
 
     fun cancelExtrude() {
         previewJob?.cancel()
+        viewer?.clearCutTool()
         extrudeSketch = null
         scope.launch {
             val model = withContext(Dispatchers.Default) {
@@ -286,6 +322,7 @@ private fun CadScreen(loadError: String?) {
             val model = result.second
             if (model == null) { extrudeError = result.first; return@launch }
             rememberDesign()
+            viewer?.clearCutTool()
             viewer?.setModel(model, fit = false)
             extrudeCount += 1
             timelineSteps = timelineSteps + "Extrude $extrudeCount"
@@ -345,6 +382,7 @@ private fun CadScreen(loadError: String?) {
                     }
                 },
                 onEngineCheck = { menuOpen = false; showChecks = true },
+                onExport = { startExport(it) },
                 onNewDesign = {
                     menuOpen = false
                     scope.launch {
@@ -504,7 +542,7 @@ private fun CadScreen(loadError: String?) {
             AlertDialog(
                 onDismissRequest = { importError = null },
                 confirmButton = { TextButton(onClick = { importError = null }) { Text("OK") } },
-                title = { Text("Couldn't open the file") },
+                title = { Text("That didn't work") },
                 text = { Text(message) },
             )
         }
@@ -523,6 +561,7 @@ private fun TopBar(
     onOpenFile: () -> Unit,
     onTestPart: () -> Unit,
     onEngineCheck: () -> Unit,
+    onExport: (ExportFormat) -> Unit,
     onNewDesign: () -> Unit,
     sketching: Boolean,
     canUndo: Boolean,
@@ -550,6 +589,9 @@ private fun TopBar(
                 DropdownMenu(expanded = menuOpen, onDismissRequest = onMenuDismiss) {
                     DropdownMenuItem(text = { Text("New design (empty)") }, onClick = onNewDesign)
                     DropdownMenuItem(text = { Text("Open STEP or STL file…") }, onClick = onOpenFile)
+                    ExportFormat.entries.forEach { format ->
+                        DropdownMenuItem(text = { Text("Export ${format.label}…") }, onClick = { onExport(format) })
+                    }
                     DropdownMenuItem(text = { Text("Show test bracket") }, onClick = onTestPart)
                     DropdownMenuItem(text = { Text("Engine check") }, onClick = onEngineCheck)
                 }

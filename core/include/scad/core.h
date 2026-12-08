@@ -87,6 +87,23 @@ enum class ExtrudeOperation : int { NewBody = 0, Join = 1, Cut = 2 };
 std::string designExtrude(int plane, const std::vector<double>& profile, double distanceMm, double startOffsetMm,
                           bool symmetric, bool flip, ExtrudeOperation operation, bool commit, Model& out);
 
+// The extruded tool body of the last Cut preview (empty otherwise), so it
+// can be shown see-through over the result.
+void designLastCutTool(Model& out);
+
+// ---- Export ----
+// Each returns "" on success, otherwise a message for the user.
+
+// STEP AP214, millimetres.
+std::string designExportStep(const std::string& path);
+
+// Binary STL, finely meshed, millimetres.
+std::string designExportStl(const std::string& path);
+
+// The 3D/3dmodel.model part of a 3MF file (the app zips it up): one
+// welded triangle mesh per body, millimetres.
+std::string designExport3mfModel(const std::string& path);
+
 // Steps back one committed change. False when there's nothing to undo.
 bool designUndo(Model& out);
 

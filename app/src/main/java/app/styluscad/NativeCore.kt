@@ -63,6 +63,16 @@ object NativeCore {
      */
     external fun solveSketch(params: DoubleArray, constraints: IntArray, values: DoubleArray): DoubleArray
 
+    /** The orange see-through tool of the last Cut preview (empty if none). */
+    external fun cutToolVertices(): FloatArray
+    external fun cutToolIndices(): IntArray
+
+    // ---- Export (call from a worker thread). Each returns "" or an error. ----
+    external fun exportStep(path: String): String
+    external fun exportStl(path: String): String
+    /** Writes only the 3D/3dmodel.model XML; Exporter zips the 3MF. */
+    external fun export3mfModel(path: String): String
+
     fun currentModel() = ModelData(modelVertices(), modelIndices(), modelBounds(), modelEdges())
 
     /** Runs every core check. Call from a background thread. */
