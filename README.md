@@ -5,7 +5,8 @@ A stylus-first parametric CAD app for Android.
 **Current build:** Phase 1 (native pipeline) plus a first look at Phases 2–3:
 the app opens on the dark/light CAD interface with a test bracket in 3D.
 Orbit with one finger (no end stops), pan and zoom with two, double-tap to
-fit. View cube with arrows and home, ground grid with X/Y/Z axes. The menu
+fit. Axis navigator (tap an axis end to look along it, drag to orbit) and a
+Views menu (named views, home, 90° turns), ground grid with X/Y/Z axes. The menu
 (≡) opens STEP/STL files, switches back to the test bracket and runs the
 engine check, and starts a new empty design.
 

@@ -10,7 +10,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
 
-/** Named views, as on the view cube. Front looks along +Y (front plane = XZ). */
+/** Named views (view navigator and Views menu). Front looks along +Y (front plane = XZ). */
 enum class StandardView(val yawDeg: Double, val pitchDeg: Double) {
     Home(-45.0, 35.26),
     Front(-90.0, 0.0),
@@ -21,7 +21,7 @@ enum class StandardView(val yawDeg: Double, val pitchDeg: Double) {
     Bottom(-90.0, -90.0),
 }
 
-/** Arrows around the view cube. */
+/** 90° view steps (Views menu). */
 enum class ViewStep { Left, Right, Up, Down }
 
 /**

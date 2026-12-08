@@ -85,11 +85,12 @@ import app.styluscad.sketch.SketchController
 import app.styluscad.sketch.SketchOverlay
 import app.styluscad.sketch.SketchPlane
 import app.styluscad.sketch.SketchTool
-import app.styluscad.viewport.AxisTriad
 import app.styluscad.viewport.CameraState
-import app.styluscad.viewport.CubeColors
+import app.styluscad.viewport.NavigatorColors
+import app.styluscad.viewport.StandardView
+import app.styluscad.viewport.ViewStep
 import app.styluscad.viewport.ModelViewer
-import app.styluscad.viewport.ViewCube
+import app.styluscad.viewport.ViewNavigator
 import com.google.android.filament.Filament
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -211,11 +212,12 @@ private fun CadScreen(loadError: String?) {
     }
     @Suppress("UNUSED_VARIABLE") val sketchVersion = sketcher.version
     val p = if (dark) Dark else Light
-    val cubeColors = if (dark) {
-        CubeColors(Color(0xFF222831), Color(0xFF3A4350), Color(0xFF8FA3B8), Color(0xFFE6EBF1), p.accent)
+    val navigatorColors = if (dark) {
+        NavigatorColors(Color(0xCC1B2027), Color(0xFF2A313B), Color(0xFFE6EBF1))
     } else {
-        CubeColors(Color(0xFFDDE3E9), Color(0xFFFFFFFF), Color(0xFF5B6672), Color(0xFF101317), p.accent)
+        NavigatorColors(Color(0xCCFFFFFF), Color(0xFFD3D9E0), Color(0xFF101317))
     }
+    var viewsMenuOpen by remember { mutableStateOf(false) }
 
     // Start with an empty design; the test bracket is in the menu.
     LaunchedEffect(viewer) { viewer?.clearModel() }
@@ -764,14 +766,37 @@ private fun CadScreen(loadError: String?) {
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
             )
 
-            ViewCube(
-                yawDeg = camYaw,
-                pitchDeg = camPitch,
-                colors = cubeColors,
-                onView = { viewer?.showView(it) },
-                onStep = { viewer?.stepView(it) },
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp),
-            )
+            // Own design: axis navigator plus a Views menu (named views, home, 90° turns).
+            Column(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp), horizontalAlignment = Alignment.End) {
+                ViewNavigator(
+                    yawDeg = camYaw,
+                    pitchDeg = camPitch,
+                    colors = navigatorColors,
+                    onView = { viewer?.showView(it) },
+                    onOrbit = { dx, dy -> viewer?.orbitBy(dx, dy) },
+                )
+                Box {
+                    BarButton(p, "Views ▾", enabled = true) { viewsMenuOpen = true }
+                    DropdownMenu(expanded = viewsMenuOpen, onDismissRequest = { viewsMenuOpen = false }) {
+                        val views = listOf(
+                            "Home" to StandardView.Home, "Front" to StandardView.Front, "Back" to StandardView.Back,
+                            "Left" to StandardView.Left, "Right" to StandardView.Right,
+                            "Top" to StandardView.Top, "Bottom" to StandardView.Bottom,
+                        )
+                        views.forEach { (label, view) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = { viewsMenuOpen = false; viewer?.showView(view) })
+                        }
+                        val steps = listOf(
+                            "Turn 90° left" to ViewStep.Left, "Turn 90° right" to ViewStep.Right,
+                            "Turn 90° up" to ViewStep.Up, "Turn 90° down" to ViewStep.Down,
+                        )
+                        steps.forEach { (label, step) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = { viewsMenuOpen = false; viewer?.stepView(step) })
+                        }
+                        DropdownMenuItem(text = { Text("Fit to screen") }, onClick = { viewsMenuOpen = false; viewer?.fitView() })
+                    }
+                }
+            }
 
             if (!sketcher.active) {
                 BrowserPanel(
@@ -833,7 +858,6 @@ private fun CadScreen(loadError: String?) {
                 )
             }
 
-            AxisTriad(camYaw, camPitch, Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 44.dp))
 
             // Left: sketch tools
             Box(Modifier.align(Alignment.CenterStart)) {

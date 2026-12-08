@@ -374,11 +374,14 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         bounds?.let { orbit.fit(it, aspect()) }
     }
 
-    /** Turns smoothly to a named view (view cube face or home). */
+    /** Turns smoothly to a named view (navigator axis end, Views menu or home). */
     fun showView(view: StandardView) = orbit.animateTo(view)
 
-    /** View cube arrows. */
+    /** Turns the view 90° in a direction (Views menu). */
     fun stepView(step: ViewStep) = orbit.step(step)
+
+    /** Orbits by a drag on the view navigator, in pixels. */
+    fun orbitBy(dx: Float, dy: Float) = orbit.orbit(dx, dy)
 
     fun destroy() {
         choreographer.removeFrameCallback(frameCallback)
