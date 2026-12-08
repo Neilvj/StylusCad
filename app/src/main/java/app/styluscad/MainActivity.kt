@@ -82,6 +82,7 @@ import app.styluscad.feature.ToolField
 import app.styluscad.feature.ToolPanel
 import app.styluscad.feature.ToolState
 import app.styluscad.feature.encode
+import app.styluscad.feature.WithTip
 import app.styluscad.feature.PrintPanel
 import app.styluscad.feature.PrintPick
 import app.styluscad.feature.PrintSettings
@@ -471,6 +472,16 @@ private fun CadScreen(loadError: String?) {
     }
 
     LaunchedEffect(dark, viewer) { viewer?.setDarkTheme(dark) }
+
+    // First start: point out the tool tips.
+    LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("styluscad", android.content.Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("tipsShown", false)) {
+            delay(800)
+            sketcher.message = "Tip: long-press any tool or button (or hover the pen over it) to see what it does."
+            prefs.edit().putBoolean("tipsShown", true).apply()
+        }
+    }
 
     // Big models get a coarse copy for smooth orbiting (made in the background).
     var coarseJob by remember { mutableStateOf<Job?>(null) }
@@ -2177,7 +2188,7 @@ private fun TopBar(
 }
 
 @Composable
-private fun BarButton(p: Palette, label: String, enabled: Boolean, highlighted: Boolean = false, onClick: () -> Unit) {
+private fun BarButton(p: Palette, label: String, enabled: Boolean, highlighted: Boolean = false, onClick: () -> Unit) = WithTip(label) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -2238,7 +2249,8 @@ private fun ToolDrawer(
             }
             tools.forEach { tool ->
                 val on = tool in enabled
-                Box(
+                // Long-press (or hover the pen) for what the tool does.
+                WithTip(tool) { Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp))
                         .background(if (tool == selected) p.selectedFill else Color.Transparent)
@@ -2246,9 +2258,9 @@ private fun ToolDrawer(
                 ) {
                     Text(tool, color = if (on) p.text else p.muted.copy(alpha = 0.6f), fontSize = 13.sp,
                         fontWeight = if (tool == selected) FontWeight.SemiBold else FontWeight.Normal)
-                }
+                } }
             }
-            Text(note, color = p.muted, fontSize = 11.sp, modifier = Modifier.padding(4.dp))
+            Text("$note · long-press a tool for help", color = p.muted, fontSize = 11.sp, modifier = Modifier.padding(4.dp))
         }
     }
 }

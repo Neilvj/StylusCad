@@ -124,10 +124,28 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     private var firstFit = true  // refit once when the real view size is known
 
     private val choreographer = Choreographer.getInstance()
+    // Frames are drawn only when something changes (or while the view animates),
+    // so a still model costs no battery or heat.
+    private var framePosted = false
+    private var pendingFrames = 0
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
-            choreographer.postFrameCallback(this)
-            renderFrame(frameTimeNanos)
+            framePosted = false
+            val animating = renderFrame(frameTimeNanos)
+            if (pendingFrames > 0) pendingFrames--
+            if (animating || pendingFrames > 0) {
+                framePosted = true
+                choreographer.postFrameCallback(this)
+            }
+        }
+    }
+
+    /** Draws a few frames soon: call after anything on screen changes. */
+    fun requestRender() {
+        pendingFrames = 3
+        if (!framePosted) {
+            framePosted = true
+            choreographer.postFrameCallback(frameCallback)
         }
     }
 
@@ -187,6 +205,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
                 swapChain?.let { engine.destroySwapChain(it) }
                 swapChain = engine.createSwapChain(surface)
                 displayHelper.attach(renderer, surfaceView.display)
+                requestRender()
             }
 
             override fun onDetachedFromSurface() {
@@ -203,6 +222,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
                 heightPx = height
                 view.setViewport(Viewport(0, 0, width, height))
                 bounds?.let { if (firstFit) { orbit.fit(it, aspect()); firstFit = false } }
+                requestRender()
             }
         }
         uiHelper.attachTo(surfaceView)
@@ -218,10 +238,11 @@ class ModelViewer(private val surfaceView: SurfaceView) {
                 else -> false
             }
         }
-        choreographer.postFrameCallback(frameCallback)
+        requestRender()
     }
 
     fun setDarkTheme(dark: Boolean) {
+        requestRender()
         // Light theme: one calm, flat light blue behind the grid.
         val bg = if (dark) doubleArrayOf(0.063, 0.075, 0.090, 1.0) else doubleArrayOf(0.863, 0.910, 0.957, 1.0)
         renderer.setClearOptions(Renderer.ClearOptions().apply {
@@ -244,6 +265,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
      * orientation quaternion), triangle indices, min/max bounds and edges.
      */
     fun setModel(model: NativeCore.ModelData, fit: Boolean = true) {
+        requestRender()
         if (model.indices.isEmpty()) {
             // Nothing to show (empty design).
             clearMesh()
@@ -301,6 +323,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
 
     /** A coarse mesh of the current model for orbiting (same layout as setModel). */
     fun setCoarse(vertices: FloatArray, indices: IntArray) {
+        requestRender()
         clearCoarse()
         if (indices.isEmpty() || renderable == 0) return
         val vb = VertexBuffer.Builder()
@@ -341,6 +364,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     /** While the view moves: coarse mesh (if any) and no edge lines, for a smooth orbit. */
     private fun setMoving(on: Boolean) {
         if (on == moving) return
+        requestRender()
         moving = on
         if (on) {
             if (edgesEntity != 0) scene.removeEntity(edgesEntity)
@@ -405,6 +429,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
      * removes it when the arrays are empty.
      */
     fun setCutTool(vertices: FloatArray, indices: IntArray) {
+        requestRender()
         clearCutTool()
         if (indices.isEmpty()) return
         val vertexCount = vertices.size / 7
@@ -435,6 +460,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     }
 
     fun clearCutTool() {
+        requestRender()
         if (toolEntity != 0) {
             scene.removeEntity(toolEntity)
             engine.destroyEntity(toolEntity)
@@ -484,18 +510,26 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     }
 
     /** Print view: red overhang areas (empty arrays remove them). */
-    fun setOverhangs(vertices: FloatArray, indices: IntArray) { overhangMesh = extraMesh(overhangMesh, vertices, indices, overhangInstance) }
+    fun setOverhangs(vertices: FloatArray, indices: IntArray) {
+        overhangMesh = extraMesh(overhangMesh, vertices, indices, overhangInstance)
+        requestRender()
+    }
 
     /** Print view: support fins. */
-    fun setSupports(vertices: FloatArray, indices: IntArray) { supportMesh = extraMesh(supportMesh, vertices, indices, supportInstance) }
+    fun setSupports(vertices: FloatArray, indices: IntArray) {
+        supportMesh = extraMesh(supportMesh, vertices, indices, supportInstance)
+        requestRender()
+    }
 
     fun clearPrintMeshes() {
+        requestRender()
         dropMesh(overhangMesh); overhangMesh = null
         dropMesh(supportMesh); supportMesh = null
     }
 
     /** Empty workspace: removes the model, grid back to its default size. */
     fun clearModel() {
+        requestRender()
         clearMesh()
         bounds = null
         buildGrid(100f, 10f)
@@ -504,19 +538,20 @@ class ModelViewer(private val surfaceView: SurfaceView) {
 
     fun fitView() {
         bounds?.let { orbit.fit(it, aspect()) }
+        requestRender()
     }
 
     /** Turns smoothly to a named view (navigator axis end, Views menu or home). */
-    fun showView(view: StandardView) = orbit.animateTo(view)
+    fun showView(view: StandardView) { orbit.animateTo(view); requestRender() }
 
     /** Turns the view 90° in a direction (Views menu). */
-    fun stepView(step: ViewStep) = orbit.step(step)
+    fun stepView(step: ViewStep) { orbit.step(step); requestRender() }
 
     /** Orbits by a drag on the view navigator, in pixels. */
-    fun orbitBy(dx: Float, dy: Float) = orbit.orbit(dx, dy)
+    fun orbitBy(dx: Float, dy: Float) { orbit.orbit(dx, dy); requestRender() }
 
     /** Looks straight at a face whose outward normal (world) is given. */
-    fun lookFrom(normal: DoubleArray) = orbit.lookFrom(normal[0], normal[1], normal[2])
+    fun lookFrom(normal: DoubleArray) { orbit.lookFrom(normal[0], normal[1], normal[2]); requestRender() }
 
     fun destroy() {
         choreographer.removeFrameCallback(frameCallback)
@@ -584,10 +619,11 @@ class ModelViewer(private val surfaceView: SurfaceView) {
 
     private fun aspect() = widthPx.toDouble() / heightPx.coerceAtLeast(1)
 
-    private fun renderFrame(frameTimeNanos: Long) {
-        val chain = swapChain ?: return
-        if (!uiHelper.isReadyToRender) return
-        orbit.update(frameTimeNanos)
+    /** Draws one frame. Returns true while the view is still animating. */
+    private fun renderFrame(frameTimeNanos: Long): Boolean {
+        val chain = swapChain ?: return false
+        if (!uiHelper.isReadyToRender) return false
+        val animating = orbit.update(frameTimeNanos)
         scaleAxes()
         val state = CameraState(
             eye = orbit.eye(),
@@ -611,6 +647,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
             renderer.render(view)
             renderer.endFrame()
         }
+        return animating
     }
 
     private fun clearGrid() {
@@ -885,6 +922,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     private var lastTapTime = 0L
 
     private fun onTouch(event: MotionEvent) {
+        requestRender()
         trackTap(event)
         val stylus = (0 until event.pointerCount).any { event.getToolType(it) == MotionEvent.TOOL_TYPE_STYLUS }
         val draw = drawInput
