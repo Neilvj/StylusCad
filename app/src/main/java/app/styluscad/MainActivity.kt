@@ -2021,6 +2021,12 @@ private fun TopBar(
                     DropdownMenuItem(text = { Text("Engine check") }, onClick = onEngineCheck)
                 }
             }
+            // Our logo: the version made for the current background.
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(if (dark) R.drawable.logo_dark else R.drawable.logo),
+                contentDescription = "Stylus CAD",
+                modifier = Modifier.padding(start = 4.dp).size(32.dp),
+            )
             Text(title, color = p.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
                 modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 220.dp))
             BarButton(p, "Undo", enabled = canUndo, onClick = onUndo)
