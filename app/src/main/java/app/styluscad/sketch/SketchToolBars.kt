@@ -139,7 +139,19 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
         }
         SketchTool.Trim -> Hint("Tap the piece of a line, circle or arc to cut away, up to where it crosses something.", colors, modifier.then(panel))
         SketchTool.Dimension -> Hint("Tap a line, circle or arc to add its dimension.", colors, modifier.then(panel))
-        SketchTool.Arc -> Hint("Draw the arc as one stroke: start, bend, end.", colors, modifier.then(panel))
+        SketchTool.Arc -> ModeBar(ArcMode.entries.map { it.label }, controller.arcMode.label, colors, modifier.then(panel),
+            if (controller.arcMode == ArcMode.Tangent) "Start on the free end of a line and drag to where the arc ends."
+            else "Draw one stroke: start, bend, end.") { l -> controller.arcMode = ArcMode.entries.first { it.label == l } }
+        SketchTool.Circle -> ModeBar(CircleMode.entries.map { it.label }, controller.circleMode.label, colors, modifier.then(panel),
+            when (controller.circleMode) {
+                CircleMode.Center -> "Drag from the centre out to the edge."
+                CircleMode.TwoPoint -> "Drag across: the stroke is the diameter."
+                CircleMode.ThreePoint -> "Draw one stroke through three points of the circle: start, bend, end."
+            }) { l -> controller.circleMode = CircleMode.entries.first { it.label == l } }
+        SketchTool.Rectangle -> ModeBar(RectMode.entries.map { it.label }, controller.rectMode.label, colors, modifier.then(panel),
+            if (controller.rectMode == RectMode.Center) "Drag from the centre to a corner." else "Drag from one corner to the opposite one.") { l ->
+            controller.rectMode = RectMode.entries.first { it.label == l }
+        }
         SketchTool.Project -> Hint("Tap an edge, face or corner of a part: it's copied onto the sketch, fixed in place.", colors, modifier.then(panel))
         SketchTool.Fillet -> {
             if (controller.filletTarget == null) {
@@ -186,6 +198,17 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
             }
         }
         else -> {}
+    }
+}
+
+/** Which way a shape tool draws, with a one-line hint. */
+@Composable
+private fun ModeBar(options: List<String>, selected: String, colors: SketchColors, modifier: Modifier, hint: String, onSelect: (String) -> Unit) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            options.forEach { o -> Chip(o, o == selected, colors) { onSelect(o) } }
+        }
+        Text(hint, color = colors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
     }
 }
 

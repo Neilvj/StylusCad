@@ -254,12 +254,15 @@ class Sketch(val frame: DoubleArray, val label: String) {
     /** Removes entities and whatever only they used (points, constraints). */
     fun remove(gone: Collection<SketchEntity>) {
         if (gone.isEmpty()) return
-        entities.removeAll(gone.toSet())
+        val goneSet = gone.toSet()
+        entities.removeAll(goneSet)
         val used = entities.flatMap { it.allPoints }.toSet()
+        // Points only the removed pieces used go too; standalone points (a rectangle's centre) stay.
+        val orphans = goneSet.flatMap { it.allPoints }.filter { it !in used && !it.fixed }.toSet()
         constraints.removeAll { c ->
-            c.owner in gone || c.circle in gone || c.circle2 in gone || c.points.any { it !in used && !it.fixed }
+            c.owner in goneSet || c.circle in goneSet || c.circle2 in goneSet || c.points.any { it in orphans }
         }
-        points.removeAll { !it.fixed && it !in used }
+        points.removeAll { it in orphans }
     }
 
     /** Puts [keep] wherever [drop] was used (coincident by sharing the point). */

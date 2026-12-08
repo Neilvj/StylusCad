@@ -568,3 +568,23 @@ fun Sketch.addProjected(items: DoubleArray): Int {
     }
     return added
 }
+
+/**
+ * An arc that leaves (px, py) in direction (tx, ty) and ends at (ex, ey):
+ * [centre x, centre y, radius, +1 anticlockwise / -1 clockwise], or null
+ * when the end lies straight ahead (no bend).
+ */
+fun tangentArc(px: Double, py: Double, tx0: Double, ty0: Double, ex: Double, ey: Double): DoubleArray? {
+    val tl = hypot(tx0, ty0)
+    if (tl < 1e-12) return null
+    val tx = tx0 / tl; val ty = ty0 / tl
+    val dx = ex - px; val dy = ey - py
+    var nx = -ty; var ny = tx // left of the direction
+    var dn = dx * nx + dy * ny
+    val d2 = dx * dx + dy * dy
+    if (d2 < 1e-12 || abs(dn) < 1e-6 * sqrt(d2)) return null
+    val turn = if (dn > 0) 1.0 else -1.0
+    if (dn < 0) { nx = -nx; ny = -ny; dn = -dn }
+    val r = d2 / (2 * dn)
+    return doubleArrayOf(px + nx * r, py + ny * r, r, turn)
+}

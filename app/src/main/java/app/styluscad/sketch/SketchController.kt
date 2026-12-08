@@ -20,6 +20,14 @@ enum class SketchTool(val label: String, val draws: Boolean) {
     Trim("Trim", false), Offset("Offset", false), Fillet("Fillet", false), Project("Project", false),
 }
 
+/** How the shape tools draw. */
+enum class RectMode(val label: String) { Corners("2 corners"), Center("Centre") }
+enum class CircleMode(val label: String) { Center("Centre"), TwoPoint("2 point"), ThreePoint("3 point") }
+enum class ArcMode(val label: String) { ThreePoint("3 point"), Tangent("Tangent") }
+
+/** A spot the pen would snap to, shown with a small symbol: kind 0 point, 1 midpoint. */
+data class SnapHint(val u: Double, val v: Double, val kind: Int)
+
 /** Constraints the user can add by tapping geometry. */
 enum class ConstraintTool(val label: String, val hint: String) {
     Horizontal("Horizontal", "Tap a line"),
@@ -57,6 +65,11 @@ data class Draft(
     val vertical: Boolean = false,
     val snapStart: SketchPoint? = null,
     val snapEnd: SketchPoint? = null,
+    /** Midpoints of lines the start/end snapped to (the point is tied there). */
+    val midStart: SketchEntity.Line? = null,
+    val midEnd: SketchEntity.Line? = null,
+    /** Tangent arc: the line it carries on from. */
+    val tangentFrom: SketchEntity.Line? = null,
     /** Arc: the stroke's point furthest from the line start-end (the arc goes through it). */
     val midX: Double = 0.0, val midY: Double = 0.0, val bulge: Double = 0.0,
 )
@@ -104,6 +117,13 @@ class SketchController {
     var patternOpen by mutableStateOf(false)
     /** Project tool: what to do with a tap on the model (set by the screen, which can reach the model). */
     var projectHandler: ((Float, Float) -> Unit)? = null
+
+    var rectMode by mutableStateOf(RectMode.Corners)
+    var circleMode by mutableStateOf(CircleMode.Center)
+    var arcMode by mutableStateOf(ArcMode.ThreePoint)
+    /** The snap the pen is near (point or midpoint), shown while drawing or hovering. */
+    var snapHint by mutableStateOf<SnapHint?>(null)
+        private set
 
     /** Select tool: the box being dragged (screen x0, y0, x1, y1), or null. */
     var selectBox by mutableStateOf<FloatArray?>(null)
@@ -220,13 +240,23 @@ class SketchController {
             MotionEvent.ACTION_DOWN -> {
                 editing = null
                 val hit = snap(s, sx, sy, cam) ?: return
-                draft = Draft(tool, hit.x, hit.y, hit.x, hit.y, snapStart = hit.point)
+                var tangentFrom: SketchEntity.Line? = null
+                if (tool == SketchTool.Arc && arcMode == ArcMode.Tangent) {
+                    // Starts on the end of a line and carries on smoothly from it.
+                    tangentFrom = hit.point?.let { p -> s.entities.filterIsInstance<SketchEntity.Line>().singleOrNull { it.start === p || it.end === p } }
+                    if (tangentFrom == null) { message = "Start a tangent arc on the free end of a line."; return }
+                }
+                showSnap(hit)
+                draft = Draft(tool, hit.x, hit.y, hit.x, hit.y, snapStart = hit.point, midStart = hit.mid, tangentFrom = tangentFrom)
             }
             MotionEvent.ACTION_MOVE -> {
                 val d = draft ?: return
                 val hit = snap(s, sx, sy, cam) ?: return
-                var next = d.copy(endX = hit.x, endY = hit.y, snapEnd = hit.point)
-                if (d.tool == SketchTool.Arc) {
+                showSnap(hit)
+                var next = d.copy(endX = hit.x, endY = hit.y, snapEnd = hit.point, midEnd = hit.mid)
+                val throughThree = (d.tool == SketchTool.Arc && arcMode == ArcMode.ThreePoint) ||
+                    (d.tool == SketchTool.Circle && circleMode == CircleMode.ThreePoint)
+                if (throughThree) {
                     // Remember the stroke point furthest from the chord: the arc passes through it.
                     val raw = planePoint(s, sx, sy, cam)
                     if (raw != null) {
@@ -239,9 +269,10 @@ class SketchController {
             MotionEvent.ACTION_UP -> {
                 val d = draft ?: return
                 draft = null
+                snapHint = null
                 commit(s, d, cam)
             }
-            MotionEvent.ACTION_CANCEL -> draft = null
+            MotionEvent.ACTION_CANCEL -> { draft = null; snapHint = null }
         }
     }
 
@@ -273,13 +304,17 @@ class SketchController {
         }
 
         val before = s.copy()
-        fun pointAt(snapped: SketchPoint?, x: Double, y: Double) = snapped ?: s.addPoint(x, y)
+        fun pointAt(snapped: SketchPoint?, x: Double, y: Double, mid: SketchEntity.Line? = null): SketchPoint =
+            snapped ?: s.addPoint(x, y).also { p ->
+                // Snapped to a line's midpoint: keep it there.
+                if (mid != null) s.constraints += Constraint(ConstraintType.Midpoint, p, mid.start, c = mid.end)
+            }
         val newPending = ArrayList<DimTarget>()
 
         when (d.tool) {
             SketchTool.Line -> {
-                val a = pointAt(d.snapStart, d.startX, d.startY)
-                val b = pointAt(d.snapEnd, d.endX, d.endY)
+                val a = pointAt(d.snapStart, d.startX, d.startY, d.midStart)
+                val b = pointAt(d.snapEnd, d.endX, d.endY, d.midEnd)
                 if (a === b) return
                 val line = SketchEntity.Line(a, b)
                 s.entities += line
@@ -292,10 +327,21 @@ class SketchController {
             }
             SketchTool.Rectangle -> {
                 if (abs(d.endX - d.startX) < minSize || abs(d.endY - d.startY) < minSize) return
-                val c0 = pointAt(d.snapStart, d.startX, d.startY)
-                val c2 = pointAt(d.snapEnd, d.endX, d.endY)
-                val c1 = s.addPoint(d.endX, d.startY)
-                val c3 = s.addPoint(d.startX, d.endY)
+                val c0: SketchPoint; val c1: SketchPoint; val c2: SketchPoint; val c3: SketchPoint
+                if (rectMode == RectMode.Center) {
+                    // Dragged from the centre to a corner; the centre stays in the middle.
+                    val hx = abs(d.endX - d.startX); val hy = abs(d.endY - d.startY)
+                    val cx = d.startX; val cy = d.startY
+                    c0 = s.addPoint(cx - hx, cy - hy); c1 = s.addPoint(cx + hx, cy - hy)
+                    c2 = s.addPoint(cx + hx, cy + hy); c3 = s.addPoint(cx - hx, cy + hy)
+                    val center = pointAt(d.snapStart, cx, cy, d.midStart)
+                    s.constraints += Constraint(ConstraintType.Midpoint, center, c0, c = c2)
+                } else {
+                    c0 = pointAt(d.snapStart, d.startX, d.startY, d.midStart)
+                    c2 = pointAt(d.snapEnd, d.endX, d.endY, d.midEnd)
+                    c1 = s.addPoint(d.endX, d.startY)
+                    c3 = s.addPoint(d.startX, d.endY)
+                }
                 val bottom = SketchEntity.Line(c0, c1)
                 val right = SketchEntity.Line(c1, c2)
                 val top = SketchEntity.Line(c2, c3)
@@ -309,12 +355,44 @@ class SketchController {
                 newPending += DimTarget(DimKind.Length, right, "height")
             }
             SketchTool.Circle -> {
-                val center = pointAt(d.snapStart, d.startX, d.startY)
-                val circle = SketchEntity.Circle(center, size)
-                s.entities += circle
+                val circle: SketchEntity.Circle
+                when (circleMode) {
+                    CircleMode.Center -> {
+                        circle = SketchEntity.Circle(pointAt(d.snapStart, d.startX, d.startY, d.midStart), size)
+                        s.entities += circle
+                    }
+                    CircleMode.TwoPoint -> {
+                        // The stroke is a diameter.
+                        val center = s.addPoint((d.startX + d.endX) / 2, (d.startY + d.endY) / 2)
+                        circle = SketchEntity.Circle(center, size / 2)
+                        s.entities += circle
+                        listOfNotNull(d.snapStart, d.snapEnd).forEach { s.constraints += Constraint(ConstraintType.PointOnCircle, it, center, circle = circle) }
+                    }
+                    CircleMode.ThreePoint -> {
+                        val c = circleThrough(d.startX, d.startY, d.midX, d.midY, d.endX, d.endY)
+                        if (c == null || d.bulge < minSize * 0.5) { message = "Draw one stroke through three points of the circle: start, bend, end."; return }
+                        val center = s.addPoint(c[0], c[1])
+                        circle = SketchEntity.Circle(center, c[2])
+                        s.entities += circle
+                        listOfNotNull(d.snapStart, d.snapEnd).forEach { s.constraints += Constraint(ConstraintType.PointOnCircle, it, center, circle = circle) }
+                    }
+                }
                 newPending += DimTarget(DimKind.Diameter, circle)
             }
-            SketchTool.Arc -> {
+            SketchTool.Arc -> if (d.tangentFrom != null) {
+                val l = d.tangentFrom
+                val p = d.snapStart ?: return
+                val other = if (l.start === p) l.end else l.start
+                val ta = tangentArc(p.x, p.y, p.x - other.x, p.y - other.y, d.endX, d.endY)
+                if (ta == null) { message = "Bend away from the line's direction to make a tangent arc."; return }
+                val e = pointAt(d.snapEnd, d.endX, d.endY, d.midEnd)
+                if (e === p) return
+                val center = s.addPoint(ta[0], ta[1])
+                val arc = if (ta[3] > 0) SketchEntity.Arc(center, p, e, ta[2]) else SketchEntity.Arc(center, e, p, ta[2])
+                s.addArc(arc)
+                s.constraints += Constraint(ConstraintType.Tangent, l.start, l.end, circle = arc, c = center)
+                newPending += DimTarget(DimKind.Radius, arc)
+            } else {
                 val c = circleThrough(d.startX, d.startY, d.midX, d.midY, d.endX, d.endY)
                 if (c == null || d.bulge < minSize * 0.5) {
                     message = "Draw the arc as a curve: start, bend, end."
@@ -599,12 +677,17 @@ class SketchController {
      */
     fun hover(sx: Float, sy: Float, cam: CameraState) {
         val s = sketch
+        if (s != null && tool.draws && draft == null) {
+            // Show what the pen would snap to before it touches.
+            val hit = snap(s, sx, sy, cam)
+            if (hit != null) showSnap(hit) else snapHint = null
+        }
         if (s == null || tool != SketchTool.Trim) { if (trimPreview != null) trimPreview = null; return }
         val hit = pickAt(s, sx, sy, cam, wantPoints = false)
         trimPreview = hit?.entity?.let { s.trimPiece(it, hit.u, hit.v, cam.mmPerPixelAt(s.toWorld(hit.u, hit.v)) * 20) }
     }
 
-    fun endHover() { trimPreview = null }
+    fun endHover() { trimPreview = null; if (draft == null) snapHint = null }
 
     /**
      * Runs a change on a copy of the sketch and keeps the pieces it adds, to
@@ -835,7 +918,15 @@ class SketchController {
 
     // ---- Snapping ----
 
-    private class Hit(val x: Double, val y: Double, val point: SketchPoint?)
+    private class Hit(val x: Double, val y: Double, val point: SketchPoint?, val mid: SketchEntity.Line? = null)
+
+    private fun showSnap(hit: Hit) {
+        snapHint = when {
+            hit.point != null -> SnapHint(hit.x, hit.y, 0)
+            hit.mid != null -> SnapHint(hit.x, hit.y, 1)
+            else -> null
+        }
+    }
 
     /**
      * Where the pen is on the sketch plane: an existing point within 18 px
@@ -851,6 +942,17 @@ class SketchController {
             if (dist < bestDist) { bestDist = dist; best = p }
         }
         best?.let { return Hit(it.x, it.y, it) }
+
+        // Midpoints of lines: a gentler pull (12 px), so they help without grabbing.
+        var bestMid: SketchEntity.Line? = null
+        var midDist = 12f
+        for (l in s.entities.filterIsInstance<SketchEntity.Line>()) {
+            val mx = (l.start.x + l.end.x) / 2; val my = (l.start.y + l.end.y) / 2
+            val scr = cam.project(s.toWorld(mx, my)) ?: continue
+            val dist = hypot(scr[0] - sx, scr[1] - sy)
+            if (dist < midDist) { midDist = dist; bestMid = l }
+        }
+        bestMid?.let { l -> return Hit((l.start.x + l.end.x) / 2, (l.start.y + l.end.y) / 2, null, l) }
 
         val uv = planePoint(s, sx, sy, cam) ?: return null
         if (!app.styluscad.model.Design.gridSnap) return Hit(uv[0], uv[1], null)

@@ -102,6 +102,21 @@ fun SketchOverlay(
                     cam.project(active.toWorld(p.x, p.y))?.let { drawCircle(mark, radius = 9f, center = Offset(it[0], it[1])) }
                 }
                 drawConstraintMarks(active, cam, colors.muted, measurer)
+                // Snap symbol: a small square on a point, a triangle on a midpoint.
+                controller.snapHint?.let { h ->
+                    cam.project(active.toWorld(h.u, h.v))?.let { q ->
+                        val c = Offset(q[0], q[1])
+                        val snapColor = Color(0xFF2EA8FF)
+                        if (h.kind == 1) {
+                            val path = androidx.compose.ui.graphics.Path().apply {
+                                moveTo(c.x, c.y - 11f); lineTo(c.x + 10f, c.y + 7f); lineTo(c.x - 10f, c.y + 7f); close()
+                            }
+                            drawPath(path, snapColor, style = Stroke(2.5f))
+                        } else {
+                            drawRect(snapColor, c - Offset(8f, 8f), androidx.compose.ui.geometry.Size(16f, 16f), style = Stroke(2.5f))
+                        }
+                    }
+                }
                 // Previews: the piece Trim would cut (red), the Offset copy (dashed).
                 controller.trimPreview?.let { pts ->
                     drawPolyline(pts.mapNotNull { p -> cam.project(active.toWorld(p[0], p[1]))?.let { Offset(it[0], it[1]) } },
@@ -130,7 +145,7 @@ fun SketchOverlay(
                 }
             }
             if (active != null && draft != null) {
-                drawDraft(active, draft, cam, colors.line)
+                drawDraft(active, draft, cam, colors.line, controller)
                 // Live readout next to the pen.
                 val end = cam.project(active.toWorld(draft.endX, draft.endY))
                 if (end != null) {
@@ -145,9 +160,22 @@ fun SketchOverlay(
                                 else -> append("  ·  ").append(formatValue(Math.toDegrees(kotlin.math.atan2(dy, dx)))).append("°")
                             }
                         }
-                        SketchTool.Rectangle -> "${app.styluscad.model.Values.fmtLength(kotlin.math.abs(dx))} × ${app.styluscad.model.Values.lengthLabel(kotlin.math.abs(dy))}"
-                        SketchTool.Circle -> "⌀ ${app.styluscad.model.Values.lengthLabel(hypot(dx, dy) * 2)}"
-                        SketchTool.Arc -> circleThrough(draft.startX, draft.startY, draft.midX, draft.midY, draft.endX, draft.endY)
+                        SketchTool.Rectangle -> {
+                            val k = if (controller.rectMode == RectMode.Center) 2 else 1
+                            "${app.styluscad.model.Values.fmtLength(kotlin.math.abs(dx) * k)} × ${app.styluscad.model.Values.lengthLabel(kotlin.math.abs(dy) * k)}"
+                        }
+                        SketchTool.Circle -> when (controller.circleMode) {
+                            CircleMode.Center -> "⌀ ${app.styluscad.model.Values.lengthLabel(hypot(dx, dy) * 2)}"
+                            CircleMode.TwoPoint -> "⌀ ${app.styluscad.model.Values.lengthLabel(hypot(dx, dy))}"
+                            CircleMode.ThreePoint -> circleThrough(draft.startX, draft.startY, draft.midX, draft.midY, draft.endX, draft.endY)
+                                ?.let { "⌀ ${app.styluscad.model.Values.lengthLabel(it[2] * 2)}" } ?: "bend the stroke"
+                        }
+                        SketchTool.Arc -> if (draft.tangentFrom != null) {
+                            draft.snapStart?.let { p ->
+                                val o = if (draft.tangentFrom.start === p) draft.tangentFrom.end else draft.tangentFrom.start
+                                tangentArc(p.x, p.y, p.x - o.x, p.y - o.y, draft.endX, draft.endY)?.let { "R ${app.styluscad.model.Values.lengthLabel(it[2])}" }
+                            } ?: "bend away from the line"
+                        } else circleThrough(draft.startX, draft.startY, draft.midX, draft.midY, draft.endX, draft.endY)
                             ?.let { "R ${app.styluscad.model.Values.lengthLabel(it[2])}" } ?: "bend the stroke"
                         else -> ""
                     }
@@ -264,7 +292,7 @@ private fun DrawScope.drawSketch(s: Sketch, cam: CameraState, color: Color, show
     }
 }
 
-private fun DrawScope.drawDraft(s: Sketch, d: Draft, cam: CameraState, color: Color) {
+private fun DrawScope.drawDraft(s: Sketch, d: Draft, cam: CameraState, color: Color, controller: SketchController) {
     fun scr(x: Double, y: Double) = cam.project(s.toWorld(x, y))?.let { Offset(it[0], it[1]) }
     val dash = PathEffect.dashPathEffect(floatArrayOf(14f, 8f))
     when (d.tool) {
@@ -274,18 +302,50 @@ private fun DrawScope.drawDraft(s: Sketch, d: Draft, cam: CameraState, color: Co
             drawLine(color, a, b, strokeWidth = 2.5f, pathEffect = dash)
         }
         SketchTool.Rectangle -> {
-            val corners = listOf(
-                doubleArrayOf(d.startX, d.startY), doubleArrayOf(d.endX, d.startY),
-                doubleArrayOf(d.endX, d.endY), doubleArrayOf(d.startX, d.endY),
-            ).mapNotNull { scr(it[0], it[1]) }
+            val (x0, y0, x1, y1) = if (controller.rectMode == RectMode.Center) {
+                val hx = kotlin.math.abs(d.endX - d.startX); val hy = kotlin.math.abs(d.endY - d.startY)
+                listOf(d.startX - hx, d.startY - hy, d.startX + hx, d.startY + hy)
+            } else listOf(d.startX, d.startY, d.endX, d.endY)
+            val corners = listOf(doubleArrayOf(x0, y0), doubleArrayOf(x1, y0), doubleArrayOf(x1, y1), doubleArrayOf(x0, y1))
+                .mapNotNull { scr(it[0], it[1]) }
             drawPolyline(corners, color, closed = true, dash = dash)
+            if (controller.rectMode == RectMode.Center) scr(d.startX, d.startY)?.let { drawCircle(color, radius = 4f, center = it) }
         }
         SketchTool.Circle -> {
-            val r = hypot(d.endX - d.startX, d.endY - d.startY)
-            drawPolyline(circlePoints(d.startX, d.startY, r).mapNotNull { scr(it[0], it[1]) }, color, closed = true, dash = dash)
-            scr(d.startX, d.startY)?.let { drawCircle(color, radius = 4f, center = it) }
+            val c: DoubleArray? = when (controller.circleMode) {
+                CircleMode.Center -> doubleArrayOf(d.startX, d.startY, hypot(d.endX - d.startX, d.endY - d.startY))
+                CircleMode.TwoPoint -> doubleArrayOf((d.startX + d.endX) / 2, (d.startY + d.endY) / 2, hypot(d.endX - d.startX, d.endY - d.startY) / 2)
+                CircleMode.ThreePoint -> circleThrough(d.startX, d.startY, d.midX, d.midY, d.endX, d.endY)
+            }
+            if (c != null) {
+                drawPolyline(circlePoints(c[0], c[1], c[2]).mapNotNull { scr(it[0], it[1]) }, color, closed = true, dash = dash)
+                scr(c[0], c[1])?.let { drawCircle(color, radius = 4f, center = it) }
+            } else {
+                val a = scr(d.startX, d.startY) ?: return
+                val b = scr(d.endX, d.endY) ?: return
+                drawLine(color, a, b, strokeWidth = 2.5f, pathEffect = dash)
+            }
         }
         SketchTool.Arc -> {
+            if (d.tangentFrom != null) {
+                // Tangent arc: carries on from the line's end.
+                val l = d.tangentFrom
+                val p = d.snapStart ?: return
+                val o = if (l.start === p) l.end else l.start
+                val ta = tangentArc(p.x, p.y, p.x - o.x, p.y - o.y, d.endX, d.endY)
+                if (ta == null) {
+                    val a = scr(p.x, p.y) ?: return
+                    val b = scr(d.endX, d.endY) ?: return
+                    drawLine(color, a, b, strokeWidth = 2.5f, pathEffect = dash)
+                    return
+                }
+                val a0 = kotlin.math.atan2(p.y - ta[1], p.x - ta[0])
+                var a1 = kotlin.math.atan2(d.endY - ta[1], d.endX - ta[0])
+                if (ta[3] > 0) { while (a1 < a0) a1 += 2 * PI } else { while (a1 > a0) a1 -= 2 * PI }
+                val pts = (0..48).map { i -> val a = a0 + (a1 - a0) * i / 48; doubleArrayOf(ta[0] + ta[2] * cos(a), ta[1] + ta[2] * sin(a)) }
+                drawPolyline(pts.mapNotNull { scr(it[0], it[1]) }, color, closed = false, dash = dash)
+                return
+            }
             val c = circleThrough(d.startX, d.startY, d.midX, d.midY, d.endX, d.endY)
             if (c == null) {
                 val a = scr(d.startX, d.startY) ?: return
