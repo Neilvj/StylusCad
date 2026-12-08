@@ -84,10 +84,21 @@ object NativeCore {
     /** One component's bodies as an OCCT .brep file. "", "empty" or an error. */
     external fun saveComponentBrep(id: Int, path: String): String
     /** Replaces the design with these components (undoable). "" or an error. Empty path = no bodies. */
-    external fun loadComponents(names: Array<String>, paths: Array<String>, visible: BooleanArray, activeIndex: Int): String
+    external fun loadComponents(
+        names: Array<String>, paths: Array<String>, visible: BooleanArray, placements: DoubleArray, activeIndex: Int,
+    ): String
 
     // ---- Components ----
-    data class ComponentInfo(val id: Int, val name: String, val bodies: Int, val visible: Boolean, val active: Boolean)
+    /** placement: component -> world, 3x4 row-major (rotation | translation mm). */
+    data class ComponentInfo(
+        val id: Int, val name: String, val bodies: Int, val visible: Boolean, val active: Boolean,
+        val placement: DoubleArray = IDENTITY,
+    )
+
+    val IDENTITY = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+
+    /** Rotates (angleDeg about world axis 0=X 1=Y 2=Z, through its centre), then moves. "" or an error. */
+    external fun moveComponent(id: Int, dx: Double, dy: Double, dz: Double, axis: Int, angleDeg: Double, commit: Boolean): String
 
     /** Tab-separated lines: id, name, bodies, visible, active. */
     external fun components(): String
@@ -100,7 +111,8 @@ object NativeCore {
 
     fun componentList(): List<ComponentInfo> = components().lines().filter { it.isNotBlank() }.map { line ->
         val f = line.split('\t')
-        ComponentInfo(f[0].toInt(), f[1], f[2].toInt(), f[3] == "1", f[4] == "1")
+        ComponentInfo(f[0].toInt(), f[1], f[2].toInt(), f[3] == "1", f[4] == "1",
+            if (f.size >= 17) DoubleArray(12) { f[5 + it].toDouble() } else IDENTITY)
     }
 
     fun currentModel() = ModelData(modelVertices(), modelIndices(), modelBounds(), modelEdges())

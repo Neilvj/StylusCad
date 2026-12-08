@@ -126,6 +126,8 @@ struct ComponentFile {
     std::string name;
     std::string brepPath;  // empty = no bodies
     bool visible = true;
+    // Placement, 3x4 row-major (rotation | translation in mm). Identity by default.
+    double placement[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 };
 
 // Replaces the design with these components (undoable).
@@ -141,6 +143,7 @@ struct ComponentInfo {
     int bodies;
     bool visible;
     bool active;
+    double placement[12];  // component -> world, 3x4 row-major
 };
 
 std::vector<ComponentInfo> designComponents();
@@ -154,6 +157,12 @@ bool designDeleteComponent(int id, Model& out);
 void designSetActiveComponent(int id);
 void designSetComponentVisible(int id, bool visible, Model& out);
 void designRenameComponent(int id, const std::string& name);
+
+// Positions a component: rotates it by angleDeg about a world axis
+// (0 = X, 1 = Y, 2 = Z) through its centre, then moves it by dx, dy, dz mm.
+// Its sketches move with it. commit = false previews. "" or an error.
+std::string designMoveComponent(int id, double dx, double dy, double dz, int axis, double angleDeg, bool commit,
+                                Model& out);
 
 // Steps back one committed change. False when there's nothing to undo.
 bool designUndo(Model& out);

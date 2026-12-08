@@ -43,7 +43,6 @@ object ProjectFile {
     const val EXTENSION = "stcad"
     private const val FORMAT = "stylus-cad-project"
     private const val VERSION = 1
-    private val IDENTITY = listOf(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
 
     fun save(context: Context, uri: Uri, data: ProjectData): String {
         if (NativeCore.designIsMeshOnly()) {
@@ -70,7 +69,7 @@ object ProjectFile {
                         .put("id", "c${index + 1}")
                         .put("name", c.name)
                         .put("parent", JSONObject.NULL)
-                        .put("transform", JSONArray(IDENTITY))
+                        .put("transform", JSONArray(c.placement.toList() + listOf(0.0, 0.0, 0.0, 1.0)))
                         .put("visible", c.visible)
                         .put("geometry", if (hasGeometry) entry else JSONObject.NULL)
                         .put("sketches", JSONArray(data.sketches.filter { data.owners[it] == c.id }
@@ -134,6 +133,7 @@ object ProjectFile {
             val names = ArrayList<String>()
             val paths = ArrayList<String>()
             val visible = ArrayList<Boolean>()
+            val placements = ArrayList<Double>()
             val sketches = ArrayList<Sketch>()
             val hidden = HashSet<Sketch>()
             val owners = HashMap<Sketch, Int>()
@@ -143,6 +143,9 @@ object ProjectFile {
                 val geometry = if (c.isNull("geometry")) null else c.optString("geometry")
                 paths += geometry?.let { files[it]?.absolutePath } ?: ""
                 visible += c.optBoolean("visible", true)
+                // 4x4 row-major in the file; the core takes the top 3 rows.
+                val t = c.optJSONArray("transform")
+                for (k in 0 until 12) placements += if (t != null && t.length() >= 12) t.getDouble(k) else NativeCore.IDENTITY[k]
                 val list = c.optJSONArray("sketches") ?: JSONArray()
                 for (k in 0 until list.length()) {
                     val obj = list.getJSONObject(k)
@@ -154,7 +157,9 @@ object ProjectFile {
             }
             // Version 1 files from before components stored activeComponent as "root".
             val active = project.opt("activeComponent").let { if (it is Number) it.toInt() else 0 }
-            val error = NativeCore.loadComponents(names.toTypedArray(), paths.toTypedArray(), visible.toBooleanArray(), active)
+            val error = NativeCore.loadComponents(
+                names.toTypedArray(), paths.toTypedArray(), visible.toBooleanArray(), placements.toDoubleArray(), active,
+            )
             if (error.isNotEmpty()) return error to null
 
             val timeline = project.optJSONArray("timeline")?.let { t -> (0 until t.length()).map { t.getString(it) } } ?: emptyList()

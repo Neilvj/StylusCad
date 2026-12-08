@@ -34,6 +34,10 @@ sketches. Tap one to make it active - new sketches and extrudes go into
 it. Hide/show, rename, delete. Assemblies add components with
 "+ New component"; a part has one. Undo covers add/delete.
 
+Move (Solid drawer): moves the active component by X/Y/Z mm and rotates it
+about a world axis through its centre, previewed as you type. Its sketches
+and later extrudes follow it. Placements are saved in project files.
+
 Filament materials live in `app/src/main/materials/` and are compiled to
 `app/src/main/assets/materials/` with `scripts/compile_materials.sh`.
 

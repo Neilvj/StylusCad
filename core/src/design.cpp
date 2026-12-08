@@ -10,7 +10,11 @@
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepTools.hxx>
+#include <Bnd_Box.hxx>
+#include <TopLoc_Location.hxx>
+#include <cmath>
 #include <TopExp_Explorer.hxx>
 #include <algorithm>
 #include <string>
@@ -36,12 +40,15 @@ namespace {
 
 // A component: its own bodies (one shape, a compound when several) and
 // visibility. Positions come in the next step (all at the origin for now).
+// Bodies and sketches live in the component's own coordinates; placement
+// puts the component in the world (moving it moves both).
 struct Component {
     int id = 0;
     std::string name;
-    TopoDS_Shape shape;  // null = no bodies yet
+    TopoDS_Shape shape;  // null = no bodies yet; component coordinates
     bool visible = true;
-    Model shown;         // tessellation of shape, cached
+    gp_Trsf placement;   // component -> world
+    Model shown;         // tessellation of the placed shape, cached
 };
 
 struct State {
@@ -113,6 +120,25 @@ Model tessellated(const TopoDS_Shape& shape) {
     Model m;
     if (!shape.IsNull()) detail::tessellateShape(shape, detail::defaultChordTolerance(shape), m);
     return m;
+}
+
+TopoDS_Shape placed(const Component& c) {
+    return c.shape.IsNull() ? c.shape : c.shape.Moved(TopLoc_Location(c.placement));
+}
+
+void refreshShown(Component& c) { c.shown = tessellated(placed(c)); }
+
+// 3x4 row-major matrix (rotation | translation) <-> gp_Trsf.
+void toMatrix(const gp_Trsf& t, double m[12]) {
+    for (int r = 1; r <= 3; ++r) {
+        for (int k = 1; k <= 4; ++k) m[(r - 1) * 4 + (k - 1)] = t.Value(r, k);
+    }
+}
+
+gp_Trsf fromMatrix(const double m[12]) {
+    gp_Trsf t;
+    t.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
+    return t;
 }
 
 // The sketch plane: u, v axes in world space and the extrude direction
@@ -206,7 +232,7 @@ TopoDS_Shape designShape() {
     builder.MakeCompound(all);
     bool any = false;
     for (const auto& c : gState.components) {
-        if (c.visible && !c.shape.IsNull()) { builder.Add(all, c.shape); any = true; }
+        if (c.visible && !c.shape.IsNull()) { builder.Add(all, placed(c)); any = true; }
     }
     return any ? TopoDS_Shape(all) : TopoDS_Shape();
 }
@@ -303,12 +329,14 @@ std::string designExtrude(int plane, const std::vector<double>& profile, double 
         if (result.IsNull()) return "The result is empty.";
 
         target.shape = result;
-        target.shown = tessellated(result);
+        refreshShown(target);
         target.visible = true;
         out = combined(current);
         {
             Model toolShown;
-            if (!commit && operation == ExtrudeOperation::Cut) toolShown = tessellated(tool);
+            if (!commit && operation == ExtrudeOperation::Cut) {
+                toolShown = tessellated(tool.Moved(TopLoc_Location(target.placement)));
+            }
             std::lock_guard lock(gMutex);
             gCutTool = std::move(toolShown);
         }
@@ -346,7 +374,9 @@ std::vector<ComponentInfo> designComponents() {
         if (!c.shape.IsNull()) {
             for (TopExp_Explorer it(c.shape, TopAbs_SOLID); it.More(); it.Next()) ++bodies;
         }
-        out.push_back({c.id, c.name, bodies, c.visible, c.id == gState.activeId});
+        ComponentInfo info{c.id, c.name, bodies, c.visible, c.id == gState.activeId, {}};
+        toMatrix(c.placement, info.placement);
+        out.push_back(info);
     }
     return out;
 }
@@ -412,12 +442,13 @@ std::string designLoadComponents(const std::vector<ComponentFile>& files, int ac
             c.id = loaded.nextId++;
             c.name = f.name;
             c.visible = f.visible;
+            c.placement = fromMatrix(f.placement);
             if (!f.brepPath.empty()) {
                 BRep_Builder builder;
                 if (!BRepTools::Read(c.shape, f.brepPath.c_str(), builder) || c.shape.IsNull()) {
                     return "The geometry of \"" + f.name + "\" couldn't be read.";
                 }
-                c.shown = tessellated(c.shape);
+                refreshShown(c);
             }
             loaded.components.push_back(std::move(c));
         }
@@ -428,6 +459,49 @@ std::string designLoadComponents(const std::vector<ComponentFile>& files, int ac
         pushUndo();
         gState = std::move(loaded);
         out = combined(gState);
+        return {};
+    } catch (const Standard_Failure& e) {
+        return std::string("Open CASCADE error: ") + e.GetMessageString();
+    }
+}
+
+std::string designMoveComponent(int id, double dx, double dy, double dz, int axis, double angleDeg, bool commit,
+                                Model& out) {
+    try {
+        State current;
+        {
+            std::lock_guard lock(gMutex);
+            current = gState;
+        }
+        Component* c = find(current, id);
+        if (!c) return "That component doesn't exist.";
+
+        // Rotate about an axis through the component's centre, then move.
+        gp_Pnt pivot(0, 0, 0);
+        if (!c->shape.IsNull()) {
+            Bnd_Box box;
+            BRepBndLib::Add(placed(*c), box);
+            if (!box.IsVoid()) {
+                double x0, y0, z0, x1, y1, z1;
+                box.Get(x0, y0, z0, x1, y1, z1);
+                pivot = gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+            }
+        }
+        gp_Trsf rotation;
+        if (std::abs(angleDeg) > 1e-12) {
+            const gp_Dir dir = axis == 0 ? gp_Dir(1, 0, 0) : axis == 1 ? gp_Dir(0, 1, 0) : gp_Dir(0, 0, 1);
+            rotation.SetRotation(gp_Ax1(pivot, dir), angleDeg * M_PI / 180.0);
+        }
+        gp_Trsf move;
+        move.SetTranslation(gp_Vec(dx, dy, dz));
+        c->placement = move * rotation * c->placement;
+        refreshShown(*c);
+        out = combined(current);
+        if (commit) {
+            std::lock_guard lock(gMutex);
+            pushUndo();
+            gState = current;
+        }
         return {};
     } catch (const Standard_Failure& e) {
         return std::string("Open CASCADE error: ") + e.GetMessageString();

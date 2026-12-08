@@ -89,9 +89,9 @@ fun SketchOverlay(
                 drawSketch(active, cam, color, showPoints = true)
             }
             if (active != null && draft != null) {
-                drawDraft(active.plane, draft, cam, colors.line)
+                drawDraft(active, draft, cam, colors.line)
                 // Live readout next to the pen.
-                val end = cam.project(active.plane.toWorld(draft.endX, draft.endY))
+                val end = cam.project(active.toWorld(draft.endX, draft.endY))
                 if (end != null) {
                     val dx = draft.endX - draft.startX
                     val dy = draft.endY - draft.startY
@@ -122,7 +122,7 @@ fun SketchOverlay(
 
         if (active != null && draft == null) {
             for (target in controller.dimensionTargets()) {
-                val anchor = labelAnchor(active.plane, target, cam) ?: continue
+                val anchor = labelAnchor(active, target, cam) ?: continue
                 DimensionBox(controller, target, anchor, colors)
             }
         }
@@ -130,7 +130,7 @@ fun SketchOverlay(
 }
 
 private fun DrawScope.drawSketch(s: Sketch, cam: CameraState, color: Color, showPoints: Boolean) {
-    fun scr(x: Double, y: Double) = cam.project(s.plane.toWorld(x, y))?.let { Offset(it[0], it[1]) }
+    fun scr(x: Double, y: Double) = cam.project(s.toWorld(x, y))?.let { Offset(it[0], it[1]) }
     for (e in s.entities) {
         when (e) {
             is SketchEntity.Line -> {
@@ -150,8 +150,8 @@ private fun DrawScope.drawSketch(s: Sketch, cam: CameraState, color: Color, show
     }
 }
 
-private fun DrawScope.drawDraft(plane: SketchPlane, d: Draft, cam: CameraState, color: Color) {
-    fun scr(x: Double, y: Double) = cam.project(plane.toWorld(x, y))?.let { Offset(it[0], it[1]) }
+private fun DrawScope.drawDraft(s: Sketch, d: Draft, cam: CameraState, color: Color) {
+    fun scr(x: Double, y: Double) = cam.project(s.toWorld(x, y))?.let { Offset(it[0], it[1]) }
     val dash = PathEffect.dashPathEffect(floatArrayOf(14f, 8f))
     when (d.tool) {
         SketchTool.Line -> {
@@ -187,8 +187,8 @@ private fun DrawScope.drawPolyline(pts: List<Offset>, color: Color, closed: Bool
 }
 
 /** Screen point where a dimension box sits, beside what it measures. */
-private fun labelAnchor(plane: SketchPlane, t: DimTarget, cam: CameraState): Offset? {
-    fun scr(x: Double, y: Double) = cam.project(plane.toWorld(x, y))?.let { Offset(it[0], it[1]) }
+private fun labelAnchor(s: Sketch, t: DimTarget, cam: CameraState): Offset? {
+    fun scr(x: Double, y: Double) = cam.project(s.toWorld(x, y))?.let { Offset(it[0], it[1]) }
     return when (val e = t.entity) {
         is SketchEntity.Line -> {
             val a = scr(e.start.x, e.start.y) ?: return null

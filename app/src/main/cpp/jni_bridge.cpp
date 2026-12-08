@@ -2,6 +2,7 @@
 // Keep it thin - convert types, call the core, return.
 #include <jni.h>
 
+#include <cstdio>
 #include <mutex>
 #include <vector>
 #include <string>
@@ -231,15 +232,31 @@ Java_app_styluscad_NativeCore_designIsMeshOnly(JNIEnv* /*env*/, jobject /*thiz*/
 
 // ---- Components ----
 
-// One line per component: id, name, bodies, visible (0/1), active (0/1), tab separated.
+// One line per component, tab separated: id, name, bodies, visible (0/1),
+// active (0/1), then the 12 numbers of its placement (3x4 row-major).
 JNIEXPORT jstring JNICALL
 Java_app_styluscad_NativeCore_components(JNIEnv* env, jobject /*thiz*/) {
     std::string out;
+    char number[40];
     for (const auto& c : scad::designComponents()) {
         out += std::to_string(c.id) + "\t" + c.name + "\t" + std::to_string(c.bodies) + "\t" +
-               (c.visible ? "1" : "0") + "\t" + (c.active ? "1" : "0") + "\n";
+               (c.visible ? "1" : "0") + "\t" + (c.active ? "1" : "0");
+        for (double v : c.placement) {
+            std::snprintf(number, sizeof number, "\t%.17g", v);
+            out += number;
+        }
+        out += "\n";
     }
     return toJava(env, out);
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_moveComponent(JNIEnv* env, jobject /*thiz*/, jint id, jdouble dx, jdouble dy,
+                                            jdouble dz, jint axis, jdouble angle, jboolean commit) {
+    scad::Model model;
+    const std::string error = scad::designMoveComponent(id, dx, dy, dz, axis, angle, commit, model);
+    if (error.empty()) show(std::move(model));
+    return toJava(env, error);
 }
 
 JNIEXPORT jint JNICALL
@@ -284,15 +301,20 @@ Java_app_styluscad_NativeCore_saveComponentBrep(JNIEnv* env, jobject /*thiz*/, j
 
 JNIEXPORT jstring JNICALL
 Java_app_styluscad_NativeCore_loadComponents(JNIEnv* env, jobject /*thiz*/, jobjectArray names,
-                                             jobjectArray paths, jbooleanArray visible, jint activeIndex) {
+                                             jobjectArray paths, jbooleanArray visible, jdoubleArray placements,
+                                             jint activeIndex) {
     const jsize n = env->GetArrayLength(names);
+    std::vector<double> place(static_cast<std::size_t>(n) * 12);
+    if (env->GetArrayLength(placements) >= n * 12) env->GetDoubleArrayRegion(placements, 0, n * 12, place.data());
     std::vector<jboolean> vis(static_cast<std::size_t>(n));
     env->GetBooleanArrayRegion(visible, 0, n, vis.data());
     std::vector<scad::ComponentFile> files;
     for (jsize i = 0; i < n; ++i) {
         auto name = static_cast<jstring>(env->GetObjectArrayElement(names, i));
         auto path = static_cast<jstring>(env->GetObjectArrayElement(paths, i));
-        files.push_back({fromJava(env, name), fromJava(env, path), vis[std::size_t(i)] != JNI_FALSE});
+        scad::ComponentFile file{fromJava(env, name), fromJava(env, path), vis[std::size_t(i)] != JNI_FALSE};
+        for (int k = 0; k < 12; ++k) file.placement[k] = place[std::size_t(i) * 12 + std::size_t(k)];
+        files.push_back(file);
         env->DeleteLocalRef(name);
         env->DeleteLocalRef(path);
     }

@@ -68,8 +68,9 @@ class SketchController {
     val canUndo get() = undoStack.isNotEmpty()
     val canRedo get() = redoStack.isNotEmpty()
 
-    fun start(plane: SketchPlane) {
-        sketch = Sketch(plane).also { it.solve() }
+    /** Starts a sketch on a plane of a component placed at [placement]. */
+    fun start(plane: SketchPlane, placement: DoubleArray = app.styluscad.NativeCore.IDENTITY) {
+        sketch = Sketch(plane).also { it.placement = placement; it.solve() }
         tool = SketchTool.Line
         undoStack.clear(); redoStack.clear(); pending.clear()
         message = null
@@ -152,7 +153,7 @@ class SketchController {
 
     private fun commit(s: Sketch, d: Draft, cam: CameraState) {
         val size = hypot(d.endX - d.startX, d.endY - d.startY)
-        val minSize = cam.mmPerPixelAt(s.plane.toWorld(d.startX, d.startY)) * 6
+        val minSize = cam.mmPerPixelAt(s.toWorld(d.startX, d.startY)) * 6
         if (size < minSize) return // a tap, not a shape
 
         val before = s.copy()
@@ -299,20 +300,23 @@ class SketchController {
         var best: SketchPoint? = null
         var bestDist = 18f
         for (p in s.points) {
-            val scr = cam.project(s.plane.toWorld(p.x, p.y)) ?: continue
+            val scr = cam.project(s.toWorld(p.x, p.y)) ?: continue
             val dist = hypot(scr[0] - sx, scr[1] - sy)
             if (dist < bestDist) { bestDist = dist; best = p }
         }
         best?.let { return Hit(it.x, it.y, it) }
 
-        val (origin, dir) = cam.ray(sx, sy)
+        // The pen's ray, in the component's own coordinates.
+        val (worldOrigin, worldDir) = cam.ray(sx, sy)
+        val origin = unapplyPlacement(s.placement, worldOrigin)
+        val dir = unrotate(s.placement, worldDir)
         val k = s.plane.normalAxis
         if (abs(dir[k]) < 1e-6) return null // looking along the plane
         val t = -origin[k] / dir[k]
         if (t <= 0) return null
-        val world = doubleArrayOf(origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t)
-        val uv = s.plane.fromWorld(world)
-        val step = niceStep(cam.mmPerPixelAt(world) * 8)
+        val local = doubleArrayOf(origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t)
+        val uv = s.plane.fromWorld(local)
+        val step = niceStep(cam.mmPerPixelAt(applyPlacement(s.placement, local)) * 8)
         return Hit(roundTo(uv[0], step), roundTo(uv[1], step), null)
     }
 

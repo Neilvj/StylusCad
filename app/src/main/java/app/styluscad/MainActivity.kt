@@ -65,6 +65,8 @@ import app.styluscad.feature.ExportFormat
 import app.styluscad.feature.allowedOperations
 import app.styluscad.feature.ExtrudeOp
 import app.styluscad.feature.ExtrudePanel
+import app.styluscad.feature.MovePanel
+import app.styluscad.feature.MoveSettings
 import app.styluscad.feature.ProjectData
 import app.styluscad.feature.ProjectFile
 import app.styluscad.feature.Exporter
@@ -123,7 +125,7 @@ private val Light = Palette(
 )
 
 private val SketchTools = listOf("Line", "Arc", "Circle", "Rectangle", "Dimension", "Constraint", "Trim", "Offset")
-private val SolidTools = listOf("Extrude", "Revolve", "Fillet", "Chamfer", "Shell", "Hole", "Pattern", "Combine")
+private val SolidTools = listOf("Extrude", "Move", "Revolve", "Fillet", "Chamfer", "Shell", "Hole", "Pattern", "Combine")
 
 @Composable
 private fun CadScreen(loadError: String?) {
@@ -161,6 +163,10 @@ private fun CadScreen(loadError: String?) {
         val list = withContext(Dispatchers.Default) { NativeCore.componentList() }
         components = list
         bodyCount = list.firstOrNull { it.active }?.bodies ?: 0
+        // Sketches move with their component.
+        for (s in sketcher.finished) {
+            list.firstOrNull { it.id == sketchOwner[s] }?.let { s.placement = it.placement }
+        }
     }
     /** Sketches drawn and usable: their component is visible and they aren't used up. */
     fun sketchVisible(s: Sketch): Boolean =
@@ -334,7 +340,7 @@ private fun CadScreen(loadError: String?) {
 
     fun startSketch(plane: SketchPlane) {
         planeMenuOpen = false
-        sketcher.start(plane)
+        sketcher.start(plane, activeComponent?.placement ?: NativeCore.IDENTITY)
         viewer?.showView(plane.view)
         leftOpen = true
     }
@@ -432,6 +438,63 @@ private fun CadScreen(loadError: String?) {
         }
     }
 
+    // ---- Move panel ----
+    var moveOpen by remember { mutableStateOf(false) }
+    var moveSettings by remember { mutableStateOf(MoveSettings()) }
+    var moveError by remember { mutableStateOf<String?>(null) }
+    var moveJob by remember { mutableStateOf<Job?>(null) }
+
+    fun previewMove(settings: MoveSettings) {
+        val id = activeComponent?.id ?: return
+        moveJob?.cancel()
+        moveJob = scope.launch {
+            delay(150)
+            if (!settings.valid) return@launch
+            val result = withContext(Dispatchers.Default) {
+                val error = NativeCore.moveComponent(id, settings.dx, settings.dy, settings.dz, settings.axis, settings.angle, false)
+                error to (if (error.isEmpty()) NativeCore.currentModel() else null)
+            }
+            moveError = result.first.ifEmpty { null }
+            result.second?.let { viewer?.setModel(it, fit = false) }
+        }
+    }
+
+    fun cancelMove() {
+        moveJob?.cancel()
+        moveOpen = false
+        scope.launch {
+            val model = withContext(Dispatchers.Default) { NativeCore.showCommittedDesign(); NativeCore.currentModel() }
+            viewer?.setModel(model, fit = false)
+        }
+    }
+
+    fun commitMove() {
+        val id = activeComponent?.id ?: return
+        val settings = moveSettings
+        if (!settings.valid) { moveError = "One of the values isn't a number."; return }
+        moveJob?.cancel()
+        scope.launch {
+            val result = withContext(Dispatchers.Default) {
+                val error = NativeCore.moveComponent(id, settings.dx, settings.dy, settings.dz, settings.axis, settings.angle, true)
+                error to (if (error.isEmpty()) NativeCore.currentModel() else null)
+            }
+            val model = result.second
+            if (model == null) { moveError = result.first; return@launch }
+            rememberDesign()
+            refreshComponents()
+            viewer?.setModel(model, fit = false)
+            timelineSteps = timelineSteps + "Move ${activeComponent?.name ?: ""}".trim()
+            moveOpen = false
+        }
+    }
+
+    fun startMove() {
+        rightOpen = false
+        moveSettings = MoveSettings()
+        moveError = null
+        moveOpen = true
+    }
+
     val sketchColors = SketchColors(
         line = p.accent,
         constrained = Color(0xFF3FB950),
@@ -490,7 +553,7 @@ private fun CadScreen(loadError: String?) {
                 onSaveAs = { saveProject(askWhere = true) },
                 onNewDesign = { menuOpen = false; newDesignOpen = true },
                 sketching = sketcher.active,
-                canUndo = if (sketcher.active) sketcher.canUndo else designHistory.isNotEmpty() && extrudeSketch == null,
+                canUndo = if (sketcher.active) sketcher.canUndo else designHistory.isNotEmpty() && extrudeSketch == null && !moveOpen,
                 canRedo = sketcher.active && sketcher.canRedo,
                 onUndo = {
                     if (sketcher.active) sketcher.undo()
@@ -610,12 +673,16 @@ private fun CadScreen(loadError: String?) {
                 AnimatedVisibility(rightOpen, enter = slideInHorizontally { it }, exit = slideOutHorizontally { it }) {
                     val canExtrude = !sketcher.active &&
                         sketcher.finished.any { sketchVisible(it) && sketchOwner[it] == activeComponent?.id }
+                    val canMove = !sketcher.active && extrudeSketch == null && activeComponent != null
                     ToolDrawer(
                         p, "SOLID", SolidTools,
-                        enabled = if (canExtrude) setOf("Extrude") else emptySet(),
-                        selected = if (extrudeSketch != null) "Extrude" else null,
+                        enabled = buildSet {
+                            if (canExtrude && !moveOpen) add("Extrude")
+                            if (canMove && !moveOpen) add("Move")
+                        },
+                        selected = when { extrudeSketch != null -> "Extrude"; moveOpen -> "Move"; else -> null },
                         note = if (canExtrude) "More features coming" else "Finish a sketch first",
-                        onSelect = { if (it == "Extrude") startExtrude() },
+                        onSelect = { if (it == "Extrude") startExtrude() else if (it == "Move") startMove() },
                     ) { rightOpen = false }
                 }
             }
@@ -665,6 +732,24 @@ private fun CadScreen(loadError: String?) {
                 color = p.muted, fontSize = 12.sp,
                 modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
             )
+
+            if (moveOpen) {
+                MovePanel(
+                    title = "Move · ${activeComponent?.name ?: ""}",
+                    settings = moveSettings,
+                    error = moveError,
+                    colors = sketchColors,
+                    onChange = { moveSettings = it; previewMove(it) },
+                    onKey = { key ->
+                        val next = moveSettings.withKey(key, ::padInput)
+                        moveSettings = next
+                        previewMove(next)
+                    },
+                    onCancel = { cancelMove() },
+                    onOk = { commitMove() },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 16.dp),
+                )
+            }
 
             extrudeSketch?.let { sk ->
                 val number = sketcher.finished.indexOf(sk) + 1

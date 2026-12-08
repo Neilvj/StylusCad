@@ -72,6 +72,15 @@ data class SolveOutcome(val ok: Boolean, val degreesOfFreedom: Int, val conflict
  * construction, so no extra constraint is needed for joined lines.
  */
 class Sketch(val plane: SketchPlane) {
+    /**
+     * Where the sketch's component sits: component -> world, 3x4 row-major.
+     * Sketch geometry is in component coordinates and moves with it.
+     */
+    var placement: DoubleArray = NativeCore.IDENTITY
+
+    /** Sketch (u, v) to world mm, through the plane and the placement. */
+    fun toWorld(u: Double, v: Double): DoubleArray = applyPlacement(placement, plane.toWorld(u, v))
+
     val origin = SketchPoint(0.0, 0.0, fixed = true)
     val points = mutableListOf(origin)
     val entities = mutableListOf<SketchEntity>()
@@ -139,6 +148,7 @@ class Sketch(val plane: SketchPlane) {
     /** Deep copy, for undo. */
     fun copy(): Sketch {
         val s = Sketch(plane)
+        s.placement = placement
         val map = HashMap<SketchPoint, SketchPoint>()
         map[origin] = s.origin
         for (p in points) if (p !== origin) map[p] = s.addPoint(p.x, p.y)
@@ -162,3 +172,23 @@ class Sketch(val plane: SketchPlane) {
         return s
     }
 }
+
+/** Applies a 3x4 row-major placement to a point. */
+fun applyPlacement(m: DoubleArray, p: DoubleArray) = doubleArrayOf(
+    m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3],
+    m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7],
+    m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11],
+)
+
+/** World point to component coordinates (placements are rigid: inverse = transpose). */
+fun unapplyPlacement(m: DoubleArray, p: DoubleArray): DoubleArray {
+    val x = p[0] - m[3]; val y = p[1] - m[7]; val z = p[2] - m[11]
+    return doubleArrayOf(m[0] * x + m[4] * y + m[8] * z, m[1] * x + m[5] * y + m[9] * z, m[2] * x + m[6] * y + m[10] * z)
+}
+
+/** Direction from world to component coordinates (rotation only). */
+fun unrotate(m: DoubleArray, d: DoubleArray) = doubleArrayOf(
+    m[0] * d[0] + m[4] * d[1] + m[8] * d[2],
+    m[1] * d[0] + m[5] * d[1] + m[9] * d[2],
+    m[2] * d[0] + m[6] * d[1] + m[10] * d[2],
+)

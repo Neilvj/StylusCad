@@ -120,15 +120,13 @@ fun ExtrudePanel(
                 text = settings.distanceText,
                 selected = settings.field == ExtrudeField.Distance,
                 colors = colors,
-                onClick = { onChange(settings.copy(field = ExtrudeField.Distance, fresh = true)) },
-            )
+            ) { onChange(settings.copy(field = ExtrudeField.Distance, fresh = true)) }
             ValueBox(
                 label = "Start offset",
                 text = settings.offsetText,
                 selected = settings.field == ExtrudeField.Offset,
                 colors = colors,
-                onClick = { onChange(settings.copy(field = ExtrudeField.Offset, fresh = true)) },
-            )
+            ) { onChange(settings.copy(field = ExtrudeField.Offset, fresh = true)) }
         }
         if (error != null) Text(error, color = Color(0xFFFF9F43), fontSize = 13.sp)
         Keypad(
@@ -139,7 +137,14 @@ fun ExtrudePanel(
 }
 
 @Composable
-private fun RowScope.ValueBox(label: String, text: String, selected: Boolean, colors: SketchColors, onClick: () -> Unit) {
+internal fun RowScope.ValueBox(
+    label: String,
+    text: String,
+    selected: Boolean,
+    colors: SketchColors,
+    unit: String = "mm",
+    onClick: () -> Unit,
+) {
     val shape = RoundedCornerShape(8.dp)
     Column(
         Modifier
@@ -150,17 +155,17 @@ private fun RowScope.ValueBox(label: String, text: String, selected: Boolean, co
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         Text(label.uppercase(), color = colors.muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-        Text("${text.ifEmpty { "0" }} mm", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Text("${text.ifEmpty { "0" }} $unit".trimEnd(), color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
-private fun Label(text: String, colors: SketchColors) {
+internal fun Label(text: String, colors: SketchColors) {
     Text(text.uppercase(), color = colors.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
 }
 
 @Composable
-private fun Segmented(options: List<String>, selected: String, colors: SketchColors, onSelect: (String) -> Unit) {
+internal fun Segmented(options: List<String>, selected: String, colors: SketchColors, onSelect: (String) -> Unit) {
     Row(
         Modifier.fillMaxWidth().background(colors.border.copy(alpha = 0.35f), RoundedCornerShape(10.dp)).padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),

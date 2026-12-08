@@ -106,6 +106,20 @@ int main() {
              scad::designUndo(shown) && scad::designComponents().size() == 2;
         std::printf("[%s] Delete + undo component\n", ok ? "PASS" : "FAIL");
         if (!ok) ++failures;
+
+        // Move: lift the lid component 10 mm and turn it 90 degrees about Z;
+        // a further extrude on it follows the new placement.
+        scad::designSetComponentVisible(second, true, shown);
+        scad::designSetActiveComponent(second);
+        err = scad::designMoveComponent(second, 0, 0, 10, 2, 90, true, shown);
+        auto info = scad::designComponents()[1];
+        ok = err.empty() && std::abs(shown.mesh.max[2] - 53) < 1e-3 && std::abs(info.placement[11] - 10) < 1e-9;
+        std::printf("[%s] Move component: z max %.2f\n", ok ? "PASS" : "FAIL", shown.mesh.max[2]);
+        if (!ok) ++failures;
+        err = scad::designExtrude(0, lid, 2, 43, false, false, scad::ExtrudeOperation::Join, true, shown);
+        ok = err.empty() && std::abs(shown.mesh.max[2] - 55) < 1e-3;
+        std::printf("[%s] Extrude on moved component: z max %.2f %s\n", ok ? "PASS" : "FAIL", shown.mesh.max[2], err.c_str());
+        if (!ok) ++failures;
     }
     return failures == 0 ? 0 : 1;
 }
