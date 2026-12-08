@@ -93,12 +93,21 @@ fun SketchOverlay(
                 val mark = Color(0xFFFF9F43)
                 // Offset: the whole connected shape lights up, as that's what gets copied.
                 val offsetShape = controller.offsetTarget?.let { active.chainEntities(it) }.orEmpty()
-                val marked = listOfNotNull(controller.selected) + offsetShape + controller.picks.mapNotNull { it.entity }
+                val marked = controller.selection.toList() + offsetShape + controller.picks.mapNotNull { it.entity }
                 for (e in marked) drawEntity(active, e, cam, mark, 6f)
                 for (pk in controller.picks) pk.point?.let { p ->
                     cam.project(active.toWorld(p.x, p.y))?.let { drawCircle(mark, radius = 9f, center = Offset(it[0], it[1])) }
                 }
                 drawConstraintMarks(active, cam, colors.muted, measurer)
+                // Selection box: solid = fully inside (left to right), dashed = touching (right to left).
+                controller.selectBox?.let { b ->
+                    val tl = Offset(minOf(b[0], b[2]), minOf(b[1], b[3]))
+                    val size = androidx.compose.ui.geometry.Size(kotlin.math.abs(b[2] - b[0]), kotlin.math.abs(b[3] - b[1]))
+                    val window = b[2] >= b[0]
+                    drawRect(colors.line.copy(alpha = 0.10f), tl, size)
+                    drawRect(colors.line, tl, size, style = Stroke(2f,
+                        pathEffect = if (window) null else PathEffect.dashPathEffect(floatArrayOf(12f, 8f))))
+                }
             }
             if (active != null && draft != null) {
                 drawDraft(active, draft, cam, colors.line)

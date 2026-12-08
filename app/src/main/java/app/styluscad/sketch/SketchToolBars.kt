@@ -35,25 +35,33 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
     @Suppress("UNUSED_VARIABLE") val version = controller.version
     val shape = RoundedCornerShape(14.dp)
     val panel = Modifier.background(colors.panel, shape).border(1.dp, colors.border, shape).padding(8.dp)
-    // Something tapped (with any tool): what can be done with it.
-    val sel = controller.selected
-    if (sel != null) {
+    // Something selected (with any tool): what can be done with it.
+    val chosen = controller.selection.toList()
+    if (chosen.isNotEmpty()) {
+        val sel = chosen.last()
         Column(modifier.then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val what = when (sel) {
+            val what = if (chosen.size > 1) "${chosen.size} pieces" else when (sel) {
                 is SketchEntity.Line -> "Line"; is SketchEntity.Circle -> "Circle"; is SketchEntity.Arc -> "Arc"
             }
-            Text("$what selected · tap it again to let go", color = colors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
+            Text("$what selected · tap to add or drop pieces, tap empty space to clear", color = colors.muted, fontSize = 12.sp,
+                modifier = Modifier.padding(start = 4.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Chip("Dimension", false, colors) { controller.showDimensions(sel); controller.selected = null }
-                if (sel is SketchEntity.Line) {
+                Chip("Select shape", false, colors) { controller.selectShapes() }
+                Chip("Select all", false, colors) { controller.selectAll() }
+                if (chosen.size == 1) Chip("Dimension", false, colors) { controller.showDimensions(sel); controller.selected = null }
+                if (chosen.any { it is SketchEntity.Line }) {
                     Chip("Horizontal", false, colors) { controller.constrainSelected(ConstraintTool.Horizontal) }
                     Chip("Vertical", false, colors) { controller.constrainSelected(ConstraintTool.Vertical) }
+                }
+                if (chosen.size == 1 && sel is SketchEntity.Line) {
                     Chip("Parallel…", false, colors) { controller.constrainSelected(ConstraintTool.Parallel) }
                     Chip("Perpendicular…", false, colors) { controller.constrainSelected(ConstraintTool.Perpendicular) }
                 }
-                Chip("Equal…", false, colors) { controller.constrainSelected(ConstraintTool.Equal) }
-                Chip("Tangent…", false, colors) { controller.constrainSelected(ConstraintTool.Tangent) }
-                if (sel !is SketchEntity.Line) Chip("Concentric…", false, colors) { controller.constrainSelected(ConstraintTool.Concentric) }
+                Chip(if (chosen.size > 1) "Equal" else "Equal…", false, colors) { controller.constrainSelected(ConstraintTool.Equal) }
+                if (chosen.size == 1) {
+                    Chip("Tangent…", false, colors) { controller.constrainSelected(ConstraintTool.Tangent) }
+                    if (sel !is SketchEntity.Line) Chip("Concentric…", false, colors) { controller.constrainSelected(ConstraintTool.Concentric) }
+                }
                 Chip("Delete", false, colors) { controller.deleteSelected() }
                 Chip("Remove constraints", false, colors) { controller.clearSelectedConstraints() }
             }
@@ -73,7 +81,11 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
             Text(controller.constraintTool.hint + if (controller.picks.isNotEmpty()) " · ${controller.picks.size} tapped" else "",
                 color = colors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
         }
-        SketchTool.Select -> Hint("Tap a line, circle or arc to dimension, constrain or delete it. A short tap works with the drawing tools too.", colors, modifier.then(panel))
+        SketchTool.Select -> Row(modifier.then(panel), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Tap pieces, or drag a box: left to right takes what's fully inside, right to left what it touches.",
+                color = colors.muted, fontSize = 12.sp, modifier = Modifier.weight(1f, fill = false).padding(horizontal = 4.dp))
+            Chip("Select all", false, colors) { controller.selectAll() }
+        }
         SketchTool.Trim -> Hint("Tap the piece of a line, circle or arc to cut away, up to where it crosses something.", colors, modifier.then(panel))
         SketchTool.Dimension -> Hint("Tap a line, circle or arc to add its dimension.", colors, modifier.then(panel))
         SketchTool.Arc -> Hint("Draw the arc as one stroke: start, bend, end.", colors, modifier.then(panel))

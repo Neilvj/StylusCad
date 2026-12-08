@@ -84,8 +84,15 @@ class SketchController {
     /** Boxes for the shape just drawn, until a value is typed or the next shape. */
     val pending = mutableStateListOf<DimTarget>()
 
-    /** Select tool: the tapped entity. */
-    var selected by mutableStateOf<SketchEntity?>(null)
+    /** Selected pieces: taps add or drop one, a box in the Select tool takes many. */
+    val selection = mutableStateListOf<SketchEntity>()
+    /** The last selected piece; setting it replaces the selection (null clears). */
+    var selected: SketchEntity?
+        get() = selection.lastOrNull()
+        set(v) { selection.clear(); if (v != null) selection += v }
+    /** Select tool: the box being dragged (screen x0, y0, x1, y1), or null. */
+    var selectBox by mutableStateOf<FloatArray?>(null)
+        private set
     /** Constraint tool: which constraint, and what has been tapped so far. */
     var constraintTool by mutableStateOf(ConstraintTool.Horizontal)
     val picks = mutableStateListOf<Pick>()
@@ -175,8 +182,17 @@ class SketchController {
         val s = sketch ?: return
         if (!tool.draws) {
             when (action) {
-                MotionEvent.ACTION_DOWN -> { downX = sx; downY = sy; editing = null }
-                MotionEvent.ACTION_UP -> if (hypot(sx - downX, sy - downY) < 16f) onTap(s, sx, sy, cam)
+                MotionEvent.ACTION_DOWN -> { downX = sx; downY = sy; editing = null; selectBox = null }
+                MotionEvent.ACTION_MOVE -> if (tool == SketchTool.Select && hypot(sx - downX, sy - downY) >= 16f) {
+                    selectBox = floatArrayOf(downX, downY, sx, sy)
+                }
+                MotionEvent.ACTION_UP -> {
+                    val box = selectBox
+                    selectBox = null
+                    if (box != null) boxSelect(s, box, cam)
+                    else if (hypot(sx - downX, sy - downY) < 16f) onTap(s, sx, sy, cam)
+                }
+                MotionEvent.ACTION_CANCEL -> selectBox = null
             }
             return
         }
@@ -230,7 +246,7 @@ class SketchController {
             // A tap, not a shape: select what's under the pen, whatever the tool.
             val tol = cam.mmPerPixelAt(s.toWorld(d.startX, d.startY)) * 20
             val e = s.entities.minByOrNull { distanceTo(it, d.startX, d.startY) }
-            selected = if (e != null && distanceTo(e, d.startX, d.startY) < tol && e !== selected) e else null
+            toggleSelect(if (e != null && distanceTo(e, d.startX, d.startY) < tol) e else null)
             changed()
             return
         }
@@ -428,8 +444,7 @@ class SketchController {
         when (tool) {
             SketchTool.Select -> {
                 val hit = pickAt(s, sx, sy, cam, wantPoints = false)
-                selected = if (hit?.entity === selected) null else hit?.entity
-                changed()
+                toggleSelect(hit?.entity)
             }
             SketchTool.Dimension -> {
                 val e = pickAt(s, sx, sy, cam, wantPoints = false)?.entity ?: run { message = "Tap a line, circle or arc."; return }
@@ -545,6 +560,56 @@ class SketchController {
         changed()
     }
 
+    /** Adds a tapped piece to the selection, or drops it if already in; nothing tapped clears it. */
+    fun toggleSelect(e: SketchEntity?) {
+        when {
+            e == null -> selection.clear()
+            e in selection -> selection.remove(e)
+            else -> selection += e
+        }
+        changed()
+    }
+
+    fun selectAll() {
+        val s = sketch ?: return
+        selection.clear(); selection += s.entities
+        changed()
+    }
+
+    /** Grows the selection to the whole connected shapes of what's selected. */
+    fun selectShapes() {
+        val s = sketch ?: return
+        val all = LinkedHashSet<SketchEntity>()
+        for (e in selection) all += s.chainEntities(e)
+        selection.clear(); selection += all
+        changed()
+    }
+
+    /**
+     * Box selection: dragged left to right, pieces fully inside are taken;
+     * right to left, anything the box touches.
+     */
+    private fun boxSelect(s: Sketch, box: FloatArray, cam: CameraState) {
+        val x0 = minOf(box[0], box[2]); val x1 = maxOf(box[0], box[2])
+        val y0 = minOf(box[1], box[3]); val y1 = maxOf(box[1], box[3])
+        val window = box[2] >= box[0]
+        fun inside(p: DoubleArray): Boolean {
+            val q = cam.project(s.toWorld(p[0], p[1])) ?: return false
+            return q[0] in x0..x1 && q[1] in y0..y1
+        }
+        val hits = s.entities.filter { e ->
+            val samples = when (e) {
+                is SketchEntity.Line -> (0..8).map { pointOf(e, it / 8.0) }
+                is SketchEntity.Circle -> (0 until 24).map { pointOf(e, it * 2 * Math.PI / 24) }
+                is SketchEntity.Arc -> (0..12).map { e.pointAt(it / 12.0) }
+            }
+            if (window) samples.all(::inside) else samples.any(::inside)
+        }
+        for (e in hits) if (e !in selection) selection += e
+        if (hits.isEmpty()) message = if (window) "Nothing fully inside the box. Drag right to left to take what it touches." else "The box didn't touch anything."
+        changed()
+    }
+
     /** Shows the dimension boxes of an entity, ready to type into. */
     fun showDimensions(e: SketchEntity) {
         pending.removeAll { it.entity === e }
@@ -563,6 +628,30 @@ class SketchController {
      */
     fun constrainSelected(c: ConstraintTool) {
         val s = sketch ?: return
+        // Several pieces: horizontal/vertical go on every line, equal ties them all to the first.
+        if (selection.size > 1) {
+            val before = s.copy()
+            val lines = selection.filterIsInstance<SketchEntity.Line>()
+            val rounds = selection.filter { it is SketchEntity.Circle || it is SketchEntity.Arc }
+            when (c) {
+                ConstraintTool.Horizontal, ConstraintTool.Vertical -> lines.forEach { l ->
+                    s.constraints += Constraint(if (c == ConstraintTool.Horizontal) ConstraintType.Horizontal else ConstraintType.Vertical,
+                        l.start, l.end, owner = l)
+                }
+                ConstraintTool.Equal -> {
+                    lines.drop(1).forEach { l ->
+                        s.constraints += Constraint(ConstraintType.EqualLength, lines[0].start, lines[0].end, c = l.start, d = l.end)
+                    }
+                    rounds.drop(1).forEach { o ->
+                        s.constraints += Constraint(ConstraintType.EqualRadius, rounds[0].allPoints[0], circle = rounds[0], circle2 = o)
+                    }
+                }
+                else -> { message = "Select one piece for ${c.label}, then tap the second."; return }
+            }
+            selection.clear()
+            settle(s, before, null)
+            return
+        }
         val e = selected ?: return
         tool = SketchTool.Constraint
         constraintTool = c
@@ -577,24 +666,26 @@ class SketchController {
     /** Deletes the selected entity (and constraints that only it used). */
     fun deleteSelected() {
         val s = sketch ?: return
-        val e = selected ?: return
+        val gone = selection.toList()
+        if (gone.isEmpty()) return
         val before = s.copy()
-        s.remove(listOf(e))
-        pending.removeAll { it.entity === e }
-        selected = null
+        s.remove(gone)
+        pending.removeAll { it.entity in gone }
+        selection.clear()
         settle(s, before, null)
     }
 
     /** Removes every constraint and dimension on the selected entity. */
     fun clearSelectedConstraints() {
         val s = sketch ?: return
-        val e = selected ?: return
+        val chosen = selection.toList()
+        if (chosen.isEmpty()) return
         val before = s.copy()
-        val mine = e.allPoints.toSet()
-        s.constraints.removeAll { c -> !c.internal && (c.owner === e || c.circle === e || c.circle2 === e ||
+        val mine = chosen.flatMap { it.allPoints }.toSet()
+        s.constraints.removeAll { c -> !c.internal && (c.owner in chosen || c.circle in chosen || c.circle2 in chosen ||
             (c.points.isNotEmpty() && c.points.all { it in mine })) }
         settle(s, before, null)
-        message = "Constraints removed from that piece."
+        message = "Constraints removed from the selection."
     }
 
     /** Offsets the shape of [offsetTarget] by [distance] mm. */
