@@ -188,6 +188,7 @@ private fun DrawScope.drawConstraintMarks(s: Sketch, cam: CameraState, color: Co
 }
 
 private fun DrawScope.drawSketch(s: Sketch, cam: CameraState, color: Color, showPoints: Boolean) {
+    fun scr(x: Double, y: Double) = cam.project(s.toWorld(x, y))?.let { Offset(it[0], it[1]) }
     for (e in s.entities) drawEntity(s, e, cam, color)
     if (showPoints) {
         for (p in s.points) {
