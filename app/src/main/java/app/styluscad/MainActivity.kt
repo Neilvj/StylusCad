@@ -941,9 +941,10 @@ private fun CadScreen(loadError: String?) {
             changeTool(t.copy(revolve = t.revolve.copy(operation = if (ExtrudeOp.Join in ops) ExtrudeOp.Join else ops.first())))
             return
         }
-        val t = ToolState.start(tool, 0)
-        toolState = t
+        // Shell works on the active component straight away (no taps = closed hollow).
+        val t = ToolState.start(tool, if (tool == SolidTool.Shell) id else 0)
         highlight = emptyList(); measureLine = null
+        if (tool == SolidTool.Shell) changeTool(t) else toolState = t
     }
 
     fun closeTool() {
