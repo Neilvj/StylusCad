@@ -301,6 +301,37 @@ std::string designHole(int componentId, const double point[3], const double norm
 std::string designPattern(int componentId, const Ref& body, int kind, int axis, int count, double spacing,
                           bool join, bool commit, Model& out);
 
+// ---- More features ----
+
+// Lines/arcs/circles of an edge, a face's edges or a corner, flattened onto a
+// sketch plane (frame in the sketch component's coordinates). Appends items:
+//   0 line: u0, v0, u1, v1   1 circle: cu, cv, r   2 arc: u0, v0, um, vm, u1, v1
+//   3 point: u, v
+std::string designProject(int sketchComponentId, const SketchFrame& frame, const Ref& ref, std::vector<double>& out);
+
+// Joins (0), cuts (1) or intersects (2) the body at targetPoint (target
+// component coordinates) with the tapped tool bodies (any components).
+// Tools are used up unless keepTools.
+std::string designCombine(int targetId, const double targetPoint[3], const std::vector<Ref>& tools, int operation,
+                          bool keepTools, bool commit, Model& out);
+
+// Tilts faces by angleDeg for moulding/printing; pull direction = component axis (0 X, 1 Y, 2 Z),
+// hinged at the body's lowest point along it.
+std::string designDraft(int componentId, const std::vector<Ref>& faces, int axis, double angleDeg, bool commit, Model& out);
+
+// Pushes (negative) or pulls (positive) a flat face along its normal.
+std::string designPressPull(int componentId, const Ref& face, double distanceMm, bool commit, Model& out);
+
+// Splits the body at `body` in two with a plane (component coordinates).
+std::string designSplit(int componentId, const Ref& body, const SketchFrame& plane, bool commit, Model& out);
+
+// Section view (display only): keeps the side below `offset` along the
+// world axis (above when flip). Off shows everything.
+void designSetSection(bool on, int axis, double offset, bool flip, Model& out);
+
+// The design meshed coarsely, for fast orbiting of big models.
+void designCurrentCoarse(Model& out);
+
 // Volume of a component's bodies, mm^3.
 double designComponentVolume(int componentId);
 

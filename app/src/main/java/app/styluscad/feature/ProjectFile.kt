@@ -91,6 +91,12 @@ object ProjectFile {
                 .put("extrudeCount", data.extrudeCount)
                 .put("activeComponent", activeIndex)
                 .put("components", list)
+                .put("unit", app.styluscad.model.Design.unit.label)
+                .put("gridSnap", app.styluscad.model.Design.gridSnap)
+                .put("gridStep", app.styluscad.model.Design.gridStep)
+                .put("parameters", JSONArray(app.styluscad.model.Design.parameters.map {
+                    JSONObject().put("name", it.name).put("value", it.text).put("length", it.length).put("comment", it.comment)
+                }))
                 .put("sketchList", JSONArray(data.sketches.map { sk ->
                     sketchToJson(sk, sk in data.hidden).put("owner", data.owners[sk] ?: 1)
                 }))
@@ -190,6 +196,19 @@ object ProjectFile {
                     if (obj.optBoolean("hidden")) hidden += sketch
                 }
             }
+            // Units, grid and parameters first: the timeline's values use them.
+            app.styluscad.model.Design.unit = if (project.optString("unit") == "in") app.styluscad.model.LengthUnit.IN else app.styluscad.model.LengthUnit.MM
+            app.styluscad.model.Design.gridSnap = project.optBoolean("gridSnap", true)
+            app.styluscad.model.Design.gridStep = project.optDouble("gridStep", 0.0)
+            app.styluscad.model.Design.parameters.clear()
+            project.optJSONArray("parameters")?.let { list ->
+                for (k in 0 until list.length()) {
+                    val o = list.getJSONObject(k)
+                    app.styluscad.model.Design.parameters += app.styluscad.model.Parameter(o.getString("name"), o.optString("value"),
+                        o.optBoolean("length", true), o.optString("comment"))
+                }
+            }
+
             // Version 2: sketches with their owners' ids, and the timeline.
             var features = emptyList<Feature>()
             var rebuildFailed = false
@@ -338,6 +357,7 @@ object ProjectFile {
                     .put("owner", ei(c.owner))
                     .put("internal", c.internal)
                     .put("labelU", c.labelU).put("labelV", c.labelV)
+                    .put("expr", c.expr ?: JSONObject.NULL).put("exprHalf", c.exprHalf)
             }))
     }
 
@@ -351,7 +371,9 @@ object ProjectFile {
         val pts = obj.getJSONArray("points")
         for (i in 1 until pts.length()) { // 0 is the origin, made by Sketch itself
             val p = pts.getJSONArray(i)
-            s.addPoint(p.getDouble(0), p.getDouble(1))
+            // Fixed points (projected from the model) stay fixed.
+            if (p.length() > 2 && p.optBoolean(2)) s.points += app.styluscad.sketch.SketchPoint(p.getDouble(0), p.getDouble(1), fixed = true)
+            else s.addPoint(p.getDouble(0), p.getDouble(1))
         }
         val ents = obj.getJSONArray("entities")
         for (i in 0 until ents.length()) {
@@ -378,7 +400,11 @@ object ProjectFile {
                 d = pt(c.optInt("d", -1)),
                 circle2 = en(c.optInt("circle2", -1)),
                 internal = c.optBoolean("internal", false),
-            ).also { k -> k.labelU = c.optDouble("labelU", 0.0); k.labelV = c.optDouble("labelV", 0.0) }
+            ).also { k ->
+                k.labelU = c.optDouble("labelU", 0.0); k.labelV = c.optDouble("labelV", 0.0)
+                k.expr = if (c.isNull("expr")) null else c.optString("expr").ifEmpty { null }
+                k.exprHalf = c.optBoolean("exprHalf", false)
+            }
         }
         s.solve() // works out degrees of freedom again
         return s
@@ -409,14 +435,14 @@ object ProjectFile {
                 .put("number", f.number).put("operation", f.settings.operation.name).put("axis", f.settings.axis)
                 .put("line", f.settings.line?.let { JSONArray(it.toList()) } ?: JSONObject.NULL).put("angle", f.settings.angleText)
             is EdgeFeature -> JSONObject().put("type", if (f.chamfer) "chamfer" else "fillet").put("component", f.componentId)
-                .put("edges", refsJson(f.edges)).put("size", f.size).put("number", f.number)
+                .put("edges", refsJson(f.edges)).put("size", f.sizeText).put("number", f.number)
             is ShellFeature -> JSONObject().put("type", "shell").put("component", f.componentId)
-                .put("faces", refsJson(f.faces)).put("thickness", f.thickness).put("number", f.number)
+                .put("faces", refsJson(f.faces)).put("thickness", f.thicknessText).put("number", f.number)
             is HoleFeature -> JSONObject().put("type", "hole").put("component", f.componentId).put("frame", JSONArray(f.frame.toList()))
-                .put("diameter", f.diameter).put("depth", f.depth).put("cbDiameter", f.counterboreDiameter)
-                .put("cbDepth", f.counterboreDepth).put("number", f.number)
+                .put("diameter", f.diameterText).put("depth", f.depthText).put("cbDiameter", f.counterboreDiameterText)
+                .put("cbDepth", f.counterboreDepthText).put("number", f.number)
             is PatternFeature -> JSONObject().put("type", "pattern").put("component", f.componentId).put("body", refsJson(listOf(f.body)))
-                .put("round", f.round).put("axis", f.axis).put("count", f.count).put("spacing", f.spacing)
+                .put("round", f.round).put("axis", f.axis).put("count", f.countText).put("spacing", f.spacingText)
                 .put("join", f.join).put("number", f.number)
             is MoveFeature -> JSONObject().put("type", "move").put("component", f.componentId).put("name", f.name)
                 .put("x", f.settings.xText).put("y", f.settings.yText).put("z", f.settings.zText)
@@ -449,12 +475,12 @@ object ProjectFile {
                     line = o.optJSONArray("line")?.let { a -> doublesOf(a) }, angleText = o.optString("angle", "360"))
                     .let { st -> RevolveFeature(it, id, st, n) }
             }
-            "fillet", "chamfer" -> EdgeFeature(o.optString("type") == "chamfer", id, refsFrom(o.optJSONArray("edges")), o.optDouble("size", 1.0), n)
-            "shell" -> ShellFeature(id, refsFrom(o.optJSONArray("faces")), o.optDouble("thickness", 2.0), n)
-            "hole" -> HoleFeature(id, doublesOf(o.optJSONArray("frame")), o.optDouble("diameter", 5.0), o.optDouble("depth", 0.0),
-                o.optDouble("cbDiameter", 0.0), o.optDouble("cbDepth", 0.0), n)
+            "fillet", "chamfer" -> EdgeFeature(o.optString("type") == "chamfer", id, refsFrom(o.optJSONArray("edges")), o.optString("size", "1 [mm]"), n)
+            "shell" -> ShellFeature(id, refsFrom(o.optJSONArray("faces")), o.optString("thickness", "2 [mm]"), n)
+            "hole" -> HoleFeature(id, doublesOf(o.optJSONArray("frame")), o.optString("diameter", "5 [mm]"), o.optString("depth", ""),
+                o.optString("cbDiameter", ""), o.optString("cbDepth", ""), n)
             "pattern" -> refsFrom(o.optJSONArray("body")).firstOrNull()?.let {
-                PatternFeature(id, it, o.optBoolean("round"), o.optInt("axis"), o.optInt("count", 2), o.optDouble("spacing", 10.0), o.optBoolean("join"), n)
+                PatternFeature(id, it, o.optBoolean("round"), o.optInt("axis"), o.optString("count", "2"), o.optString("spacing", "10 [mm]"), o.optBoolean("join"), n)
             }
             "move" -> MoveFeature(id, o.optString("name"), MoveSettings(xText = o.optString("x", "0"), yText = o.optString("y", "0"),
                 zText = o.optString("z", "0"), angleText = o.optString("angle", "0"), axis = o.optInt("axis", 2)))

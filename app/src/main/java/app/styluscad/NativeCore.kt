@@ -159,6 +159,23 @@ object NativeCore {
     external fun pattern(id: Int, body: DoubleArray, kind: Int, axis: Int, count: Int, spacing: Double, join: Boolean, commit: Boolean): String
     external fun componentVolume(id: Int): Double
 
+    /**
+     * A part's edge, face or corner flattened onto a sketch plane. Items:
+     * 0 line u0 v0 u1 v1 · 1 circle cu cv r · 2 arc u0 v0 um vm u1 v1 · 3 point u v.
+     */
+    external fun project(sketchComponent: Int, frame: DoubleArray, ref: DoubleArray): DoubleArray
+    /** operation 0 join, 1 cut, 2 intersect. */
+    external fun combine(targetId: Int, targetPoint: DoubleArray, tools: DoubleArray, operation: Int, keepTools: Boolean, commit: Boolean): String
+    external fun draft(id: Int, faces: DoubleArray, axis: Int, angle: Double, commit: Boolean): String
+    external fun pressPull(id: Int, face: DoubleArray, distance: Double, commit: Boolean): String
+    /** plane: origin, u, v (component coordinates). */
+    external fun split(id: Int, body: DoubleArray, plane: DoubleArray, commit: Boolean): String
+    /** Section view (display only); then read currentModel(). */
+    external fun setSection(on: Boolean, axis: Int, offset: Double, flip: Boolean)
+    external fun computeCoarse()
+    external fun coarseVertices(): FloatArray
+    external fun coarseIndices(): IntArray
+
     external fun checkpoint(): Int
     external fun restoreCheckpoint(id: Int): Boolean
     external fun forgetCheckpoints()

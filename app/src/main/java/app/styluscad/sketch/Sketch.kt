@@ -99,6 +99,10 @@ class Constraint(
     /** Where the user dragged this dimension's box: offset in sketch mm from its usual spot. */
     var labelU = 0.0
     var labelV = 0.0
+    /** The typed text when it uses parameters (kept so the value follows them); null for plain numbers. */
+    var expr: String? = null
+    /** The text gave a diameter; the constraint keeps the radius. */
+    var exprHalf = false
 
     val isDimension get() = type == ConstraintType.Distance || type == ConstraintType.Angle || type == ConstraintType.Radius
 
@@ -107,7 +111,7 @@ class Constraint(
     /** Same constraint on other points/entities (for copies and merges). */
     fun mapped(p: (SketchPoint) -> SketchPoint, e: (SketchEntity) -> SketchEntity) = Constraint(
         type, p(a), b?.let(p), circle?.let(e), value, owner?.let(e), c?.let(p), d?.let(p), circle2?.let(e), internal,
-    ).also { it.labelU = labelU; it.labelV = labelV }
+    ).also { it.labelU = labelU; it.labelV = labelV; it.expr = expr; it.exprHalf = exprHalf }
 }
 
 /** Outcome of a solve: degrees of freedom left, or why it failed. */
@@ -227,6 +231,21 @@ class Sketch(val frame: DoubleArray, val label: String) {
         for (c in rounds) setRadius(c, out[solved + radiusIndex.getValue(c)])
         degreesOfFreedom = dof
         return SolveOutcome(true, dof, false)
+    }
+
+    /**
+     * Works out dimensions that use parameters again. Returns false when a
+     * value no longer works out or the sketch can't be solved with it.
+     */
+    fun reevaluate(): Boolean {
+        var any = false
+        for (c in constraints) {
+            val text = c.expr ?: continue
+            val v = (if (c.type == ConstraintType.Angle) app.styluscad.model.Values.number(text) else app.styluscad.model.Values.length(text)) ?: return false
+            c.value = if (c.exprHalf) v / 2 else v
+            any = true
+        }
+        return !any || solve().ok
     }
 
     /** Removes entities and whatever only they used (points, constraints). */

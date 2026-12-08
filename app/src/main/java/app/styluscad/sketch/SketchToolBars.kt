@@ -96,19 +96,19 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
                 var text by remember(controller.offsetTarget) { mutableStateOf("2") }
                 var fresh by remember(controller.offsetTarget) { mutableStateOf(true) }
                 // Live preview of the copy for the typed distance.
-                androidx.compose.runtime.LaunchedEffect(controller.offsetTarget, text) { controller.previewOffset(text.toDoubleOrNull()) }
+                androidx.compose.runtime.LaunchedEffect(controller.offsetTarget, text) { controller.previewOffset(app.styluscad.model.Values.length(text)) }
                 Column(modifier.width(260.dp).then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Offset distance", color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Text("Positive: outwards (closed shapes) or to the left of the drawing direction. Negative: the other way.",
                         color = colors.muted, fontSize = 11.sp)
                     Box(Modifier.fillMaxWidth().background(colors.border.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp)) {
-                        Text("${text.ifEmpty { "0" }} mm", color = colors.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${text.ifEmpty { "0" }} ${app.styluscad.model.Design.unit.label}", color = colors.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Keypad(true, colors, onKey = { text = padInput(text, fresh, it); fresh = false },
                         onCancel = { controller.cancelPicks() },
                         onDone = {
-                            val d = text.toDoubleOrNull()
+                            val d = app.styluscad.model.Values.length(text)
                             if (d == null) controller.message = "Type a number, like 2 or -1.5." else controller.applyOffset(d)
                         }, doneLabel = "OK")
                 }

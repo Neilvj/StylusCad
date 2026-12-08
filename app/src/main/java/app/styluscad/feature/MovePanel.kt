@@ -30,11 +30,20 @@ data class MoveSettings(
     val field: MoveField = MoveField.X,
     val fresh: Boolean = true,
 ) {
-    val dx get() = xText.toDoubleOrNull() ?: 0.0
-    val dy get() = yText.toDoubleOrNull() ?: 0.0
-    val dz get() = zText.toDoubleOrNull() ?: 0.0
-    val angle get() = angleText.toDoubleOrNull() ?: 0.0
-    val valid get() = listOf(xText, yText, zText, angleText).all { it.isEmpty() || it == "-" || it.toDoubleOrNull() != null }
+    private fun len(t: String) = if (t.isEmpty() || t == "-") 0.0 else app.styluscad.model.Values.length(t)
+    val dx get() = len(xText) ?: 0.0
+    val dy get() = len(yText) ?: 0.0
+    val dz get() = len(zText) ?: 0.0
+    val angle get() = (if (angleText.isEmpty() || angleText == "-") 0.0 else app.styluscad.model.Values.number(angleText)) ?: 0.0
+    val valid get() = listOf(xText, yText, zText).all { len(it) != null } &&
+        (angleText.isEmpty() || angleText == "-" || app.styluscad.model.Values.number(angleText) != null)
+
+    /** For keeping in the timeline: lengths tagged with the unit they were typed in. */
+    fun stored() = copy(xText = app.styluscad.model.Values.storeLength(xText.ifEmpty { "0" }),
+        yText = app.styluscad.model.Values.storeLength(yText.ifEmpty { "0" }), zText = app.styluscad.model.Values.storeLength(zText.ifEmpty { "0" }))
+    /** Back in the current unit, for editing. */
+    fun shown() = copy(xText = app.styluscad.model.Values.showLength(xText), yText = app.styluscad.model.Values.showLength(yText),
+        zText = app.styluscad.model.Values.showLength(zText))
 
     fun withKey(key: String, input: (String, Boolean, String) -> String): MoveSettings = when (field) {
         MoveField.X -> copy(xText = input(xText, fresh, key), fresh = false)

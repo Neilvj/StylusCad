@@ -12,6 +12,11 @@
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <TopoDS_Solid.hxx>
 #include <GC_MakeArcOfCircle.hxx>
 #include <gp_Ax1.hxx>
 #include <map>
@@ -22,6 +27,8 @@
 #include <cmath>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS_Iterator.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
+#include <TopoDS_Vertex.hxx>
 #include <algorithm>
 #include <string>
 #include <BRep_Builder.hxx>
@@ -120,10 +127,52 @@ void append(Model& dst, const Model& src) {
     dst.edges.insert(dst.edges.end(), src.edges.begin(), src.edges.end());
 }
 
+// Section view: display only; the design itself isn't changed.
+struct Section {
+    bool on = false;
+    int axis = 0;        // 0 X, 1 Y, 2 Z
+    double offset = 0;   // mm
+    bool flip = false;   // keep the + side instead of the - side
+};
+Section gSection;
+
+TopoDS_Shape placed(const Component& c);
+
+// The part of a shape on the kept side of the section plane (null if none).
+TopoDS_Shape sectioned(const TopoDS_Shape& shape) {
+    Bnd_Box box;
+    BRepBndLib::Add(shape, box);
+    if (box.IsVoid()) return {};
+    double lo[3], hi[3];
+    box.Get(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
+    for (int k = 0; k < 3; ++k) { lo[k] -= 1; hi[k] += 1; }
+    const int a = gSection.axis;
+    if (gSection.flip) lo[a] = std::max(lo[a], gSection.offset);
+    else hi[a] = std::min(hi[a], gSection.offset);
+    if (hi[a] - lo[a] < 1e-6) return {};
+    const TopoDS_Shape keep = BRepPrimAPI_MakeBox(gp_Pnt(lo[0], lo[1], lo[2]), gp_Pnt(hi[0], hi[1], hi[2])).Shape();
+    BRepAlgoAPI_Common common(shape, keep);
+    return common.IsDone() ? common.Shape() : TopoDS_Shape();
+}
+
+Model tessellatedSection(const TopoDS_Shape& shape) {
+    Model m;
+    try {
+        const TopoDS_Shape cut = sectioned(shape);
+        if (!cut.IsNull()) detail::tessellateShape(cut, detail::defaultChordTolerance(shape), m);
+    } catch (const Standard_Failure&) {
+    }
+    return m;
+}
+
 Model combined(const State& s) {
     if (s.meshOnly) return s.meshShown;
     Model out;
-    for (const auto& c : s.components) if (c.visible) append(out, c.shown);
+    for (const auto& c : s.components) {
+        if (!c.visible) continue;
+        if (gSection.on && !c.shape.IsNull()) append(out, tessellatedSection(placed(c)));
+        else append(out, c.shown);
+    }
     return out;
 }
 
@@ -772,6 +821,147 @@ std::string designInsertBrepComponent(const std::string& name, const std::vector
 void designLastCutTool(Model& out) {
     std::lock_guard lock(gMutex);
     out = gCutTool;
+}
+
+void designSetSection(bool on, int axis, double offset, bool flip, Model& out) {
+    std::lock_guard lock(gMutex);
+    gSection = Section{on, std::clamp(axis, 0, 2), offset, flip};
+    out = combined(gState);
+}
+
+void designCurrentCoarse(Model& out) {
+    std::lock_guard lock(gMutex);
+    if (gState.meshOnly || gSection.on) { out = combined(gState); return; }
+    for (const auto& c : gState.components) {
+        if (!c.visible || c.shape.IsNull()) continue;
+        const TopoDS_Shape shape = placed(c);
+        Model m;
+        try {
+            // A fresh, coarser mesh: copy so the fine triangulation on the shape stays.
+            BRepBuilderAPI_Copy copy(shape, Standard_True, Standard_False);
+            detail::tessellateShape(copy.Shape(), detail::defaultChordTolerance(shape) * 6, m);
+        } catch (const Standard_Failure&) {
+            m = c.shown;
+        }
+        append(out, m);
+    }
+}
+
+namespace {
+std::vector<TopoDS_Shape> solidList(const TopoDS_Shape& shape) {
+    std::vector<TopoDS_Shape> out;
+    if (shape.IsNull()) return out;
+    for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) out.push_back(it.Current());
+    return out;
+}
+
+int nearestSolid(const std::vector<TopoDS_Shape>& solids, const double p[3]) {
+    const TopoDS_Vertex probe = BRepBuilderAPI_MakeVertex(gp_Pnt(p[0], p[1], p[2])).Vertex();
+    int best = -1;
+    double bestDist = 1e300;
+    for (std::size_t i = 0; i < solids.size(); ++i) {
+        BRepExtrema_DistShapeShape d(probe, solids[i]);
+        if (d.IsDone() && d.Value() < bestDist) { bestDist = d.Value(); best = int(i); }
+    }
+    return best;
+}
+
+TopoDS_Shape compoundOf(const std::vector<TopoDS_Shape>& solids) {
+    if (solids.empty()) return {};
+    if (solids.size() == 1) return solids.front();
+    BRep_Builder b;
+    TopoDS_Compound c;
+    b.MakeCompound(c);
+    for (const auto& s : solids) b.Add(c, s);
+    return c;
+}
+}  // namespace
+
+std::string designCombine(int targetId, const double targetPoint[3], const std::vector<Ref>& tools, int operation,
+                          bool keepTools, bool commit, Model& out) {
+    try {
+        State current;
+        {
+            std::lock_guard lock(gMutex);
+            current = gState;
+            gCutTool = Model();
+        }
+        Component* target = find(current, targetId);
+        if (!target || target->shape.IsNull()) return "Tap the body to keep (the target).";
+        std::vector<TopoDS_Shape> targetSolids = solidList(target->shape);
+        const int ti = nearestSolid(targetSolids, targetPoint);
+        if (ti < 0) return "Tap the body to keep (the target).";
+        if (tools.empty()) return "Tap the bodies to combine with it.";
+        TopoDS_Shape result = targetSolids[std::size_t(ti)];
+        const gp_Trsf toTarget = target->placement.Inverted();
+
+        // Which solids get used up, per component.
+        std::map<int, std::vector<TopoDS_Shape>> used;
+        for (const Ref& r : tools) {
+            Component* c = find(current, r.componentId);
+            if (!c || c->shape.IsNull()) continue;
+            std::vector<TopoDS_Shape> solids = solidList(c->shape);
+            const int i = nearestSolid(solids, r.point);
+            if (i < 0) continue;
+            const TopoDS_Shape& solid = solids[std::size_t(i)];
+            if (c->id == targetId && solid.IsSame(targetSolids[std::size_t(ti)])) continue;
+            bool dup = false;
+            for (const auto& u : used[c->id]) if (u.IsSame(solid)) dup = true;
+            if (dup) continue;
+            used[c->id].push_back(solid);
+            const TopoDS_Shape tool = solid.Moved(TopLoc_Location(toTarget * c->placement));
+            if (operation == 0) {
+                BRepAlgoAPI_Fuse op(result, tool);
+                if (!op.IsDone()) return "Join failed for these bodies.";
+                result = op.Shape();
+            } else if (operation == 1) {
+                BRepAlgoAPI_Cut op(result, tool);
+                if (!op.IsDone()) return "Cut failed for these bodies.";
+                result = op.Shape();
+            } else {
+                BRepAlgoAPI_Common op(result, tool);
+                if (!op.IsDone()) return "Intersect failed for these bodies.";
+                result = op.Shape();
+            }
+        }
+        if (used.empty()) return "Tap the bodies to combine with it.";
+
+        // Put the result in place of the target body; drop used tools unless kept.
+        std::vector<TopoDS_Shape> keep;
+        for (std::size_t i = 0; i < targetSolids.size(); ++i) {
+            if (int(i) == ti) continue;
+            bool gone = false;
+            if (!keepTools) for (const auto& u : used[targetId]) if (u.IsSame(targetSolids[i])) gone = true;
+            if (!gone) keep.push_back(targetSolids[i]);
+        }
+        const std::vector<TopoDS_Shape> made = solidList(result);
+        keep.insert(keep.end(), made.begin(), made.end());
+        target->shape = compoundOf(keep);
+        refreshShown(*target);
+        if (!keepTools) {
+            for (auto& [id, list] : used) {
+                if (id == targetId) continue;
+                Component* c = find(current, id);
+                std::vector<TopoDS_Shape> rest;
+                for (const auto& s : solidList(c->shape)) {
+                    bool gone = false;
+                    for (const auto& u : list) if (u.IsSame(s)) gone = true;
+                    if (!gone) rest.push_back(s);
+                }
+                c->shape = compoundOf(rest);
+                refreshShown(*c);
+            }
+        }
+        out = combined(current);
+        if (commit) {
+            std::lock_guard lock(gMutex);
+            pushUndo();
+            gState = current;
+        }
+        return {};
+    } catch (const Standard_Failure& e) {
+        return std::string("Open CASCADE error: ") + e.GetMessageString();
+    }
 }
 
 bool designUndo(Model& out) {

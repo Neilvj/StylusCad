@@ -553,4 +553,78 @@ Java_app_styluscad_NativeCore_beginBatch(JNIEnv*, jobject) { scad::designBeginBa
 JNIEXPORT void JNICALL
 Java_app_styluscad_NativeCore_endBatch(JNIEnv*, jobject) { scad::designEndBatch(); }
 
+// ---- Project, combine, draft, press/pull, split, section, coarse mesh ----
+
+JNIEXPORT jdoubleArray JNICALL
+Java_app_styluscad_NativeCore_project(JNIEnv* env, jobject, jint sketchComponent, jdoubleArray frame, jdoubleArray ref) {
+    const auto refs = refsOf(doubles(env, ref));
+    std::vector<double> out;
+    if (refs.empty()) return toJavaD(env, out);
+    const std::string error = scad::designProject(sketchComponent, frameOf(doubles(env, frame)), refs[0], out);
+    if (!error.empty()) out.clear();
+    return toJavaD(env, out);
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_combine(JNIEnv* env, jobject, jint targetId, jdoubleArray targetPoint, jdoubleArray tools,
+                                      jint operation, jboolean keepTools, jboolean commit) {
+    const std::vector<double> p = doubles(env, targetPoint);
+    if (p.size() < 3) return toJava(env, "Tap the body to keep (the target).");
+    scad::Model model;
+    return finish(env, scad::designCombine(targetId, p.data(), refsOf(doubles(env, tools)), operation, keepTools, commit, model), model);
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_draft(JNIEnv* env, jobject, jint id, jdoubleArray faces, jint axis, jdouble angle, jboolean commit) {
+    scad::Model model;
+    return finish(env, scad::designDraft(id, refsOf(doubles(env, faces)), axis, angle, commit, model), model);
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_pressPull(JNIEnv* env, jobject, jint id, jdoubleArray face, jdouble distance, jboolean commit) {
+    const auto refs = refsOf(doubles(env, face));
+    if (refs.empty()) return toJava(env, "Tap a flat face.");
+    scad::Model model;
+    return finish(env, scad::designPressPull(id, refs[0], distance, commit, model), model);
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_split(JNIEnv* env, jobject, jint id, jdoubleArray body, jdoubleArray plane, jboolean commit) {
+    const auto refs = refsOf(doubles(env, body));
+    if (refs.empty()) return toJava(env, "Tap the body to split.");
+    scad::Model model;
+    return finish(env, scad::designSplit(id, refs[0], frameOf(doubles(env, plane)), commit, model), model);
+}
+
+JNIEXPORT void JNICALL
+Java_app_styluscad_NativeCore_setSection(JNIEnv*, jobject, jboolean on, jint axis, jdouble offset, jboolean flip) {
+    scad::Model model;
+    scad::designSetSection(on, axis, offset, flip, model);
+    show(std::move(model));
+}
+
+static scad::Model gCoarse;
+
+JNIEXPORT void JNICALL
+Java_app_styluscad_NativeCore_computeCoarse(JNIEnv*, jobject) {
+    scad::Model model;
+    scad::designCurrentCoarse(model);
+    std::lock_guard lock(gModelMutex);
+    gCoarse = std::move(model);
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_app_styluscad_NativeCore_coarseVertices(JNIEnv* env, jobject) {
+    std::lock_guard lock(gModelMutex);
+    return toJava(env, gCoarse.mesh.vertices);
+}
+
+JNIEXPORT jintArray JNICALL
+Java_app_styluscad_NativeCore_coarseIndices(JNIEnv* env, jobject) {
+    std::lock_guard lock(gModelMutex);
+    jintArray out = env->NewIntArray(jsize(gCoarse.mesh.indices.size()));
+    env->SetIntArrayRegion(out, 0, jsize(gCoarse.mesh.indices.size()), reinterpret_cast<const jint*>(gCoarse.mesh.indices.data()));
+    return out;
+}
+
 }  // extern "C"

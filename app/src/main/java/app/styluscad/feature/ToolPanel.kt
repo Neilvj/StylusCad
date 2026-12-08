@@ -50,7 +50,12 @@ data class ToolState(
     val editing: Int = -1,
     val measureText: String? = null,
 ) {
-    fun value(i: Int): Double? = fields.getOrNull(i)?.text?.toDoubleOrNull()
+    /** A field's value: mm for lengths (unit "mm"), plain otherwise. */
+    fun value(i: Int): Double? = fields.getOrNull(i)?.let {
+        if (it.unit == "mm") app.styluscad.model.Values.length(it.text) else app.styluscad.model.Values.number(it.text)
+    }
+    /** A field's text as kept in the timeline. */
+    fun stored(i: Int): String = fields[i].let { if (it.unit == "mm") app.styluscad.model.Values.storeLength(it.text) else it.text }
     fun option(key: String) = options[key] ?: ""
 
     fun withKey(key: String, input: (String, Boolean, String) -> String): ToolState {

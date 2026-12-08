@@ -1,6 +1,7 @@
 package app.styluscad.feature
 
 import app.styluscad.NativeCore
+import app.styluscad.model.Values
 import app.styluscad.sketch.Sketch
 import app.styluscad.sketch.profileData
 
@@ -123,7 +124,7 @@ data class RevolveSettings(
     val angleText: String = "360",
     val fresh: Boolean = true,
 ) {
-    val angle get() = angleText.toDoubleOrNull()
+    val angle get() = app.styluscad.model.Values.number(angleText)
     val axisData: DoubleArray? get() = when (axis) {
         0 -> doubleArrayOf(0.0, 0.0, 1.0, 0.0)
         1 -> doubleArrayOf(0.0, 0.0, 0.0, 1.0)
@@ -149,45 +150,60 @@ data class RevolveFeature(
 
 /** Fillet (round) or chamfer (bevel) of edges. */
 data class EdgeFeature(
-    val chamfer: Boolean, val componentId: Int, val edges: List<Ref>, val size: Double, val number: Int,
+    val chamfer: Boolean, val componentId: Int, val edges: List<Ref>, val sizeText: String, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
     override val label get() = "${if (chamfer) "Chamfer" else "Fillet"} $number"
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
-    override fun apply(commit: Boolean) =
-        if (chamfer) NativeCore.chamfer(componentId, edges.encode(), size, commit)
+    override fun apply(commit: Boolean): String {
+        val size = Values.length(sizeText) ?: return "The size \"$sizeText\" isn't a value."
+        return if (chamfer) NativeCore.chamfer(componentId, edges.encode(), size, commit)
         else NativeCore.fillet(componentId, edges.encode(), size, commit)
+    }
 }
 
 data class ShellFeature(
-    val componentId: Int, val faces: List<Ref>, val thickness: Double, val number: Int,
+    val componentId: Int, val faces: List<Ref>, val thicknessText: String, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
     override val label get() = "Shell $number"
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
-    override fun apply(commit: Boolean) = NativeCore.shell(componentId, faces.encode(), thickness, commit)
+    override fun apply(commit: Boolean): String {
+        val t = Values.length(thicknessText) ?: return "The wall \"$thicknessText\" isn't a value."
+        return NativeCore.shell(componentId, faces.encode(), t, commit)
+    }
 }
 
 data class HoleFeature(
-    val componentId: Int, val frame: DoubleArray, val diameter: Double, val depth: Double,
-    val counterboreDiameter: Double, val counterboreDepth: Double, val number: Int,
+    /** Depth "" = through all; counterbore "" = none. */
+    val componentId: Int, val frame: DoubleArray, val diameterText: String, val depthText: String,
+    val counterboreDiameterText: String, val counterboreDepthText: String, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
     override val label get() = "Hole $number"
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
-    override fun apply(commit: Boolean) =
-        NativeCore.hole(componentId, frame, diameter, depth, counterboreDiameter, counterboreDepth, commit)
+    override fun apply(commit: Boolean): String {
+        fun v(t: String) = if (t.isBlank()) 0.0 else Values.length(t)
+        val d = v(diameterText) ?: return "The diameter isn't a value."
+        val depth = v(depthText) ?: return "The depth isn't a value."
+        val cbd = v(counterboreDiameterText) ?: return "The counterbore diameter isn't a value."
+        val cbh = v(counterboreDepthText) ?: return "The counterbore depth isn't a value."
+        return NativeCore.hole(componentId, frame, d, depth, cbd, cbh, commit)
+    }
 }
 
 data class PatternFeature(
-    val componentId: Int, val body: Ref, val round: Boolean, val axis: Int, val count: Int, val spacing: Double,
+    val componentId: Int, val body: Ref, val round: Boolean, val axis: Int, val countText: String, val spacingText: String,
     val join: Boolean, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
     override val label get() = "Pattern $number"
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
-    override fun apply(commit: Boolean) =
-        NativeCore.pattern(componentId, body.encode(), if (round) 1 else 0, axis, count, spacing, join, commit)
+    override fun apply(commit: Boolean): String {
+        val count = Values.number(countText)?.toInt() ?: return "The count isn't a value."
+        val spacing = (if (round) Values.number(spacingText) else Values.length(spacingText)) ?: return "The spacing isn't a value."
+        return NativeCore.pattern(componentId, body.encode(), if (round) 1 else 0, axis, count, spacing, join, commit)
+    }
 }
 
 data class MoveFeature(

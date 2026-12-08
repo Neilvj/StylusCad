@@ -20,6 +20,11 @@
 #include <BRepGProp.hxx>
 #include <BRepOffsetAPI_MakeOffsetShape.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepOffsetAPI_DraftAngle.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRepTools.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
@@ -553,6 +558,154 @@ std::string designPattern(int componentId, const Ref& body, int kind, int axis, 
             } else {
                 result.insert(result.end(), copies.begin(), copies.end());
             }
+            shape = assemble(result);
+            return {};
+        });
+    }, commit, out);
+}
+
+std::string designProject(int sketchComponentId, const SketchFrame& frame, const Ref& ref, std::vector<double>& out) {
+    return guarded([&]() -> std::string {
+        TopoDS_Shape local, dummy;
+        gp_Trsf refPlace, sketchPlace;
+        if (!detail::designComponentShape(ref.componentId, local, refPlace)) return "That part isn't there.";
+        if (!detail::designComponentShape(sketchComponentId, dummy, sketchPlace)) sketchPlace = gp_Trsf();
+        const TopoDS_Shape s = resolve(local, ref);
+        if (s.IsNull()) return "Tap an edge, face or corner of a part.";
+        const gp_Trsf toSketch = sketchPlace.Inverted() * refPlace;
+        const gp_Pnt o(frame.o[0], frame.o[1], frame.o[2]);
+        const gp_Vec u(frame.u[0], frame.u[1], frame.u[2]), v(frame.v[0], frame.v[1], frame.v[2]);
+        const gp_Vec n = u.Crossed(v).Normalized();
+        auto uv = [&](const gp_Pnt& p) {
+            const gp_Vec d(o, p.Transformed(toSketch));
+            return std::pair<double, double>(d.Dot(u), d.Dot(v));
+        };
+        auto put2 = [&](const gp_Pnt& p) { auto [a, b] = uv(p); out.push_back(a); out.push_back(b); };
+
+        if (s.ShapeType() == TopAbs_VERTEX) {
+            out.push_back(3);
+            put2(BRep_Tool::Pnt(TopoDS::Vertex(s)));
+            return {};
+        }
+        auto addEdge = [&](const TopoDS_Edge& e) {
+            BRepAdaptor_Curve c(e);
+            const double f = c.FirstParameter(), l = c.LastParameter();
+            if (c.GetType() == GeomAbs_Line) {
+                out.push_back(0); put2(c.Value(f)); put2(c.Value(l));
+                return;
+            }
+            if (c.GetType() == GeomAbs_Circle) {
+                const gp_Circ circ = c.Circle();
+                const gp_Dir axis = circ.Axis().Direction().Transformed(toSketch);
+                if (std::abs(gp_Vec(axis).Dot(n)) > 0.9999) {
+                    if (BRep_Tool::IsClosed(e) || std::abs(l - f - 2 * M_PI) < 1e-9) {
+                        out.push_back(1); put2(circ.Location()); out.push_back(circ.Radius());
+                    } else {
+                        out.push_back(2); put2(c.Value(f)); put2(c.Value((f + l) / 2)); put2(c.Value(l));
+                    }
+                    return;
+                }
+            }
+            // Anything else: short straight pieces.
+            const int n0 = 24;
+            for (int i = 0; i < n0; ++i) {
+                out.push_back(0);
+                put2(c.Value(f + (l - f) * i / n0));
+                put2(c.Value(f + (l - f) * (i + 1) / n0));
+            }
+        };
+        if (s.ShapeType() == TopAbs_EDGE) addEdge(TopoDS::Edge(s));
+        else for (TopExp_Explorer it(s, TopAbs_EDGE); it.More(); it.Next()) addEdge(TopoDS::Edge(it.Current()));
+        return {};
+    });
+}
+
+std::string designDraft(int componentId, const std::vector<Ref>& faces, int axis, double angleDeg, bool commit, Model& out) {
+    if (faces.empty()) return "Tap the faces to tilt.";
+    if (std::abs(angleDeg) < 1e-6 || std::abs(angleDeg) >= 89) return "Use an angle between 0 and 89 degrees.";
+    return detail::designModifyComponent(componentId, [&](TopoDS_Shape& shape) {
+        return guarded([&]() -> std::string {
+            std::vector<TopoDS_Shape> found;
+            if (std::string e = resolveAll(shape, faces, found, "faces"); !e.empty()) return e;
+            const gp_Dir dir = axis == 0 ? gp_Dir(1, 0, 0) : axis == 1 ? gp_Dir(0, 1, 0) : gp_Dir(0, 0, 1);
+            return perSolid(shape, found, [&](const TopoDS_Solid& solid, const std::vector<TopoDS_Shape>& mine,
+                                              TopoDS_Shape& result) -> std::string {
+                Bnd_Box box;
+                BRepBndLib::Add(solid, box);
+                double x0, y0, z0, x1, y1, z1;
+                box.Get(x0, y0, z0, x1, y1, z1);
+                const gp_Pnt base(axis == 0 ? x0 : 0, axis == 1 ? y0 : 0, axis == 2 ? z0 : 0);
+                const gp_Pln neutral(base, dir);
+                BRepOffsetAPI_DraftAngle mk(solid);
+                for (const auto& f : mine) {
+                    mk.Add(TopoDS::Face(f), dir, angleDeg * M_PI / 180.0, neutral);
+                    if (!mk.AddDone()) return "One of the faces can't be tilted that way (it must run along the pull direction).";
+                }
+                mk.Build();
+                if (!mk.IsDone()) return "The draft couldn't be made.";
+                result = mk.Shape();
+                return {};
+            });
+        });
+    }, commit, out);
+}
+
+std::string designPressPull(int componentId, const Ref& face, double distanceMm, bool commit, Model& out) {
+    if (std::abs(distanceMm) < 1e-9) return "Use a distance other than zero.";
+    return detail::designModifyComponent(componentId, [&](TopoDS_Shape& shape) {
+        return guarded([&]() -> std::string {
+            const TopoDS_Shape s = resolve(shape, face);
+            if (s.IsNull() || s.ShapeType() != TopAbs_FACE) return "Tap a flat face.";
+            const TopoDS_Face f = TopoDS::Face(s);
+            BRepAdaptor_Surface surface(f);
+            if (surface.GetType() != GeomAbs_Plane) return "Press/pull works on flat faces.";
+            const gp_Dir n = faceNormal(f, gp_Pnt(face.point[0], face.point[1], face.point[2]));
+            BRepPrimAPI_MakePrism prism(f, gp_Vec(n) * distanceMm);
+            if (!prism.IsDone()) return "The face couldn't be moved.";
+            if (distanceMm > 0) {
+                BRepAlgoAPI_Fuse op(shape, prism.Shape());
+                if (!op.IsDone()) return "The face couldn't be pulled.";
+                shape = op.Shape();
+            } else {
+                BRepAlgoAPI_Cut op(shape, prism.Shape());
+                if (!op.IsDone()) return "The face couldn't be pushed.";
+                shape = op.Shape();
+            }
+            return {};
+        });
+    }, commit, out);
+}
+
+std::string designSplit(int componentId, const Ref& body, const SketchFrame& plane, bool commit, Model& out) {
+    return detail::designModifyComponent(componentId, [&](TopoDS_Shape& shape) {
+        return guarded([&]() -> std::string {
+            std::vector<TopoDS_Solid> solids = solidsOf(shape);
+            const TopoDS_Vertex probe = BRepBuilderAPI_MakeVertex(gp_Pnt(body.point[0], body.point[1], body.point[2])).Vertex();
+            int pick = -1;
+            double best = 1e300;
+            for (std::size_t i = 0; i < solids.size(); ++i) {
+                BRepExtrema_DistShapeShape d(probe, solids[i]);
+                if (d.IsDone() && d.Value() < best) { best = d.Value(); pick = int(i); }
+            }
+            if (pick < 0) return "Tap the body to split.";
+            const TopoDS_Solid& solid = solids[std::size_t(pick)];
+            const gp_Vec u(plane.u[0], plane.u[1], plane.u[2]), v(plane.v[0], plane.v[1], plane.v[2]);
+            if (u.Crossed(v).Magnitude() < 1e-12) return "Pick a plane to split with.";
+            const gp_Dir du(u), dn(u.Crossed(v));
+            const gp_Dir dv(gp_Vec(dn).Crossed(gp_Vec(du)));
+            const double D = diagonal(shape) * 2 + 10;
+            const gp_Pnt o(plane.o[0], plane.o[1], plane.o[2]);
+            const gp_Pnt corner = o.Translated(gp_Vec(du) * -D + gp_Vec(dv) * -D);
+            const TopoDS_Shape above = BRepPrimAPI_MakeBox(gp_Ax2(corner, dn, du), 2 * D, 2 * D, D).Shape();
+            BRepAlgoAPI_Common a(solid, above);
+            BRepAlgoAPI_Cut b(solid, above);
+            if (!a.IsDone() || !b.IsDone()) return "The body couldn't be split.";
+            const auto partsA = solidsOf(a.Shape()), partsB = solidsOf(b.Shape());
+            if (partsA.empty() || partsB.empty()) return "The plane doesn't go through that body.";
+            std::vector<TopoDS_Shape> result;
+            for (std::size_t i = 0; i < solids.size(); ++i) if (int(i) != pick) result.push_back(solids[i]);
+            result.insert(result.end(), partsA.begin(), partsA.end());
+            result.insert(result.end(), partsB.begin(), partsB.end());
             shape = assemble(result);
             return {};
         });

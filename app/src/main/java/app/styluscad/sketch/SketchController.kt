@@ -364,6 +364,9 @@ class SketchController {
 
     fun isSet(t: DimTarget): Boolean = findDimension(t) != null
 
+    /** The parameter text a dimension follows, if any. */
+    fun dimensionExpr(t: DimTarget): String? = findDimension(t)?.expr
+
     // Box positions of dimensions not typed yet (they move into the constraint once set).
     private val pendingOffsets = HashMap<String, DoubleArray>()
 
@@ -389,7 +392,7 @@ class SketchController {
     }
 
     /** Applies a typed value. Returns false (and explains) when it can't. */
-    fun setDimension(t: DimTarget, value: Double): Boolean {
+    fun setDimension(t: DimTarget, value: Double, expr: String? = null): Boolean {
         val s = sketch ?: return false
         if (t.kind != DimKind.Angle && value <= 0) {
             message = if (t.kind == DimKind.Diameter) "A diameter has to be above zero."
@@ -413,6 +416,7 @@ class SketchController {
                     value = if (t.kind == DimKind.Diameter) value / 2 else value, owner = e)
             }
         }
+        findDimension(t)?.let { it.expr = expr; it.exprHalf = expr != null && t.kind == DimKind.Diameter }
         // A box dragged before the value was typed stays where it was put.
         pendingOffsets.remove(t.key)?.let { off -> findDimension(t)?.let { it.labelU = off[0]; it.labelV = off[1] } }
         val outcome = s.solve()
@@ -759,7 +763,11 @@ class SketchController {
         best?.let { return Hit(it.x, it.y, it) }
 
         val uv = planePoint(s, sx, sy, cam) ?: return null
-        val step = niceStep(cam.mmPerPixelAt(s.toWorld(uv[0], uv[1])) * 8)
+        if (!app.styluscad.model.Design.gridSnap) return Hit(uv[0], uv[1], null)
+        // A fixed grid, or one that suits the zoom (about every 8 px) in the current unit.
+        val unit = app.styluscad.model.Design.unit.mm
+        val step = app.styluscad.model.Design.gridStep.takeIf { it > 0 }
+            ?: (niceStep(cam.mmPerPixelAt(s.toWorld(uv[0], uv[1])) * 8 / unit) * unit)
         return Hit(roundTo(uv[0], step), roundTo(uv[1], step), null)
     }
 

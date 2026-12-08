@@ -340,5 +340,64 @@ int main() {
         std::printf("[%s] Arc points on circle: end y %.3f, radius %.3f\n", ok ? "PASS" : "FAIL", params[5], params[6]);
         if (!ok) ++failures;
     }
+
+    // ---- Project, combine, draft, press/pull, split, section ----
+    {
+        scad::Model shown;
+        auto report = [&](bool ok, const char* name, double value, const std::string& err) {
+            std::printf("[%s] %s: %.2f %s\n", ok ? "PASS" : "FAIL", name, value, err.c_str());
+            if (!ok) ++failures;
+        };
+        auto near = [](double a, double b, double tol = 0.05) { return std::abs(a - b) < tol; };
+        scad::designClear(shown);
+        int id = scad::designComponents()[0].id;
+        const std::vector<double> base = {1, 1, 0, 4, 0, 0, 40, 0, 40, 40, 0, 40};
+        scad::designExtrude(0, base, 10, 0, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+        const double down[3] = {0, 0, -1}, above[3] = {20, 20, 100};
+        scad::SelectResult top = scad::designSelect(above, down, 0.5, 1);
+
+        // Project the top face onto XY: 4 lines.
+        std::vector<double> proj;
+        std::string err = scad::designProject(id, scad::standardSketchFrame(0), top.ref, proj);
+        int lines = 0;
+        for (std::size_t i = 0; i < proj.size();) { if (proj[i] == 0) { ++lines; i += 5; } else break; }
+        report(err.empty() && lines == 4, "Project face: lines", lines, err);
+
+        // Press/pull the top face up 5: volume 16000 + 8000.
+        err = scad::designPressPull(id, top.ref, 5, true, shown);
+        double vol = scad::designComponentVolume(id);
+        report(err.empty() && near(vol, 24000, 0.5), "Press/pull volume", vol, err);
+
+        // Split at z = 7.5 (XY plane moved up): 2 bodies.
+        scad::SketchFrame mid = scad::standardSketchFrame(0);
+        mid.o[2] = 7.5;
+        scad::Ref body; body.componentId = id; body.point[0] = 20; body.point[1] = 20; body.point[2] = 5;
+        err = scad::designSplit(id, body, mid, true, shown);
+        report(err.empty() && scad::designComponents()[0].bodies == 2, "Split bodies", scad::designComponents()[0].bodies, err);
+
+        // Combine: join them back into one.
+        scad::Ref upper = body; upper.point[2] = 14;
+        const double lowerPoint[3] = {20, 20, 1};
+        err = scad::designCombine(id, lowerPoint, {upper}, 0, false, true, shown);
+        vol = scad::designComponentVolume(id);
+        report(err.empty() && scad::designComponents()[0].bodies == 1 && near(vol, 24000, 0.5), "Combine join volume", vol, err);
+
+        // Draft the 4 side walls 5 degrees about Z.
+        scad::designClear(shown);
+        id = scad::designComponents()[0].id;
+        scad::designExtrude(0, base, 10, 0, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+        std::vector<scad::Ref> walls;
+        const double sides[4][3] = {{20, 0, 5}, {40, 20, 5}, {20, 40, 5}, {0, 20, 5}};
+        for (auto& sp : sides) { scad::Ref r; r.componentId = id; r.kind = scad::RefKind::Face; for (int k = 0; k < 3; ++k) r.point[k] = sp[k]; walls.push_back(r); }
+        err = scad::designDraft(id, walls, 2, 5, true, shown);
+        vol = scad::designComponentVolume(id);
+        report(err.empty() && std::abs(vol - 16000) > 10, "Draft changed volume", vol, err);
+
+        // Section at z = 4: shown top at 4.
+        scad::designSetSection(true, 2, 4, false, shown);
+        report(near(shown.mesh.max[2], 4, 1e-3), "Section top z", shown.mesh.max[2], "");
+        scad::designSetSection(false, 2, 4, false, shown);
+        report(near(shown.mesh.max[2], 10, 1e-3), "Section off top z", shown.mesh.max[2], "");
+    }
     return failures == 0 ? 0 : 1;
 }

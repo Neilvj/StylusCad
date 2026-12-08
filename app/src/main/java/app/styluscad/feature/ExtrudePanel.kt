@@ -56,12 +56,20 @@ data class ExtrudeSettings(
     val field: ExtrudeField = ExtrudeField.Distance,
     val fresh: Boolean = true, // first key replaces the value of the selected field
 ) {
-    val distance get() = distanceText.toDoubleOrNull()
+    val distance get() = app.styluscad.model.Values.length(distanceText)
 
     /** A negative distance extrudes the other way, as if Flipped were toggled. */
     val effectiveFlip get() = flip xor ((distance ?: 0.0) < 0)
     val absoluteDistance get() = kotlin.math.abs(distance ?: 0.0)
-    val offset get() = offsetText.toDoubleOrNull() ?: 0.0
+    val offset get() = app.styluscad.model.Values.length(offsetText) ?: 0.0
+    val offsetValid get() = offsetText.isEmpty() || offsetText == "-" || app.styluscad.model.Values.length(offsetText) != null
+
+    /** For keeping in the timeline: tagged with the unit they were typed in. */
+    fun stored() = copy(distanceText = app.styluscad.model.Values.storeLength(distanceText),
+        offsetText = app.styluscad.model.Values.storeLength(offsetText.ifEmpty { "0" }))
+    /** Back in the current unit, for editing. */
+    fun shown() = copy(distanceText = app.styluscad.model.Values.showLength(distanceText),
+        offsetText = app.styluscad.model.Values.showLength(offsetText))
 
     /** Applies a keypad key to whichever field is selected. */
     fun withKey(key: String, input: (String, Boolean, String) -> String): ExtrudeSettings = when (field) {
@@ -146,6 +154,7 @@ internal fun RowScope.ValueBox(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(8.dp)
+    val shownUnit = if (unit == "mm") app.styluscad.model.Design.unit.label else unit
     Column(
         Modifier
             .weight(1f)
@@ -155,7 +164,7 @@ internal fun RowScope.ValueBox(
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         Text(label.uppercase(), color = colors.muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-        Text("${text.ifEmpty { "0" }} $unit".trimEnd(), color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Text("${text.ifEmpty { "0" }} $shownUnit".trimEnd(), color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

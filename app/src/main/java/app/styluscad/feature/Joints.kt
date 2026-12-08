@@ -71,7 +71,8 @@ data class JointSettings(
     val fresh: Boolean = true,
     val editing: Int = -1, // index of the joint being edited, -1 = new
 ) {
-    val value get() = valueText.toDoubleOrNull()
+    /** mm for offsets and distances, degrees for hinges. */
+    val value get() = if (kind.unit == "mm") app.styluscad.model.Values.length(valueText) else app.styluscad.model.Values.number(valueText)
 }
 
 @Composable

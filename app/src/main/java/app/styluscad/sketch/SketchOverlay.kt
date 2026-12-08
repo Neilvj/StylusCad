@@ -135,17 +135,17 @@ fun SketchOverlay(
                     val dy = draft.endY - draft.startY
                     val text = when (draft.tool) {
                         SketchTool.Line -> buildString {
-                            append(formatValue(hypot(dx, dy))).append(" mm")
+                            append(app.styluscad.model.Values.lengthLabel(hypot(dx, dy)))
                             when {
                                 draft.horizontal -> append("  ·  horizontal")
                                 draft.vertical -> append("  ·  vertical")
                                 else -> append("  ·  ").append(formatValue(Math.toDegrees(kotlin.math.atan2(dy, dx)))).append("°")
                             }
                         }
-                        SketchTool.Rectangle -> "${formatValue(kotlin.math.abs(dx))} × ${formatValue(kotlin.math.abs(dy))} mm"
-                        SketchTool.Circle -> "⌀ ${formatValue(hypot(dx, dy) * 2)} mm"
+                        SketchTool.Rectangle -> "${app.styluscad.model.Values.fmtLength(kotlin.math.abs(dx))} × ${app.styluscad.model.Values.lengthLabel(kotlin.math.abs(dy))}"
+                        SketchTool.Circle -> "⌀ ${app.styluscad.model.Values.lengthLabel(hypot(dx, dy) * 2)}"
                         SketchTool.Arc -> circleThrough(draft.startX, draft.startY, draft.midX, draft.midY, draft.endX, draft.endY)
-                            ?.let { "R ${formatValue(it[2])} mm" } ?: "bend the stroke"
+                            ?.let { "R ${app.styluscad.model.Values.lengthLabel(it[2])}" } ?: "bend the stroke"
                         else -> ""
                     }
                     val layout = measurer.measure(text, TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.text))
@@ -379,7 +379,9 @@ private fun DimensionBox(
 ) {
     val editing = controller.editing?.key == target.key
     val isSet = controller.isSet(target)
-    val shown = formatValue(controller.measured(target))
+    val angle = target.kind == DimKind.Angle
+    val shown = if (angle) formatValue(controller.measured(target)) else app.styluscad.model.Values.fmtLength(controller.measured(target))
+    val expr = controller.dimensionExpr(target)
     val unit = when (target.kind) { DimKind.Angle -> "°"; else -> "" }
     val prefix = when (target.kind) { DimKind.Diameter -> "⌀ "; DimKind.Radius -> "R "; else -> "" }
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -402,22 +404,25 @@ private fun DimensionBox(
                 .clickable(onClickLabel = "Edit dimension") { controller.editing = target }
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
-            Text("$prefix$shown$unit", color = if (isSet) colors.text else colors.muted, fontSize = 14.sp,
+            Text("$prefix$shown$unit" + (expr?.let { "  ƒ" } ?: ""), color = if (isSet) colors.text else colors.muted, fontSize = 14.sp,
                 fontWeight = if (isSet) FontWeight.SemiBold else FontWeight.Normal)
         }
     } else {
         // Our own number pad: opens on every tap, pen or finger, and keeps
         // the drawing visible (the system keyboard stays hidden for the pen).
-        var text by remember(target.key) { mutableStateOf(shown) }
+        var text by remember(target.key) {
+            mutableStateOf(expr?.let { if (angle) it else app.styluscad.model.Values.showLength(it) } ?: shown)
+        }
         var fresh by remember(target.key) { mutableStateOf(true) } // first key replaces the value
         fun press(key: String) {
             text = padInput(text, fresh, key)
             fresh = false
         }
         fun apply() {
-            val number = text.toDoubleOrNull()
-            if (number == null) { controller.message = "Type a number, like 25 or 12.5."; return }
-            if (controller.setDimension(target, number)) controller.editing = null
+            val number = if (angle) app.styluscad.model.Values.number(text) else app.styluscad.model.Values.length(text)
+            if (number == null) { controller.message = "Type a number like 25, or a sum or parameter like wall*2."; return }
+            val keep = if (app.styluscad.model.Values.isExpression(text)) (if (angle) text else app.styluscad.model.Values.storeLength(text)) else null
+            if (controller.setDimension(target, number, keep)) controller.editing = null
         }
         NumberPad(
             anchor = anchor,
@@ -428,7 +433,7 @@ private fun DimensionBox(
                 DimKind.Radius -> "Radius"
             },
             text = text,
-            unit = if (target.kind == DimKind.Angle) "°" else "mm",
+            unit = if (target.kind == DimKind.Angle) "°" else app.styluscad.model.Design.unit.label,
             allowNegative = true,
             colors = colors,
             onKey = ::press,
@@ -493,9 +498,34 @@ fun Keypad(
     doneLabel: String = "Done",
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Sums and parameters: + - × ÷ ( ) and ƒx (pick a parameter by name).
+        var paramsOpen by remember { mutableStateOf(false) }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (key in listOf("+", "-", "×", "÷", "(", ")")) PadKey(key, colors, small = true) { onKey(key) }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.weight(1.3f).height(40.dp)
+                    .background(colors.line.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                    .clickable { paramsOpen = true },
+            ) {
+                Text("ƒx", color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                androidx.compose.material3.DropdownMenu(expanded = paramsOpen, onDismissRequest = { paramsOpen = false }) {
+                    val params = app.styluscad.model.Design.parameters
+                    if (params.isEmpty()) {
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("No parameters yet (top bar › Parameters)") }, onClick = { paramsOpen = false })
+                    }
+                    params.forEach { p ->
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("${p.name}  = ${p.text.substringBefore(" [")}") },
+                            onClick = { paramsOpen = false; onKey(p.name) },
+                        )
+                    }
+                }
+            }
+        }
         val rows = listOf(
             listOf("7", "8", "9", "⌫"),
-            listOf("4", "5", "6", "−"),
+            listOf("4", "5", "6", "±"),
             listOf("1", "2", "3", "."),
         )
         for (row in rows) {
@@ -511,10 +541,15 @@ fun Keypad(
     }
 }
 
-/** What a key does to the typed text. The first key after opening replaces it. */
+/**
+ * What a key does to the typed text. The first key after opening replaces
+ * it, apart from operators, which carry on from the value shown.
+ */
 fun padInput(text: String, fresh: Boolean, key: String): String = when (key) {
     "⌫" -> if (fresh) "" else text.dropLast(1)
-    "−" -> if (text.startsWith("-")) text.drop(1) else "-$text"
+    "−", "±" -> if (text.startsWith("-")) text.drop(1) else "-$text"
+    "+", "-", "×", "÷", ")" -> text + key
+    "(" -> if (fresh || text == "0") "(" else text + key
     "." -> if ("." in text && !fresh) text else (if (fresh) "0." else "$text.")
     else -> if (fresh || text == "0") key else text + key
 }
@@ -526,6 +561,7 @@ private fun RowScope.PadKey(
     enabled: Boolean = true,
     weight: Float = 1f,
     primary: Boolean = false,
+    small: Boolean = false,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(8.dp)
@@ -533,7 +569,7 @@ private fun RowScope.PadKey(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .weight(weight)
-            .height(48.dp)
+            .height(if (small) 40.dp else 48.dp)
             .background(
                 when {
                     primary -> colors.line

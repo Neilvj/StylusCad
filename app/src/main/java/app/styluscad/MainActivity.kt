@@ -82,6 +82,10 @@ import app.styluscad.feature.ToolField
 import app.styluscad.feature.ToolPanel
 import app.styluscad.feature.ToolState
 import app.styluscad.feature.encode
+import app.styluscad.feature.ParametersDialog
+import app.styluscad.feature.SettingsDialog
+import app.styluscad.model.Design
+import app.styluscad.model.Values
 import app.styluscad.sketch.SketchToolOptions
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -187,6 +191,8 @@ private fun CadScreen(loadError: String?) {
     var designKind by remember { mutableStateOf(DesignKind.Part) }
     var bodyCount by remember { mutableStateOf(0) } // bodies in the active component
     var newDesignOpen by remember { mutableStateOf(false) }
+    var parametersOpen by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
 
     // Components (from the C++ core) and which component each sketch belongs to.
     var components by remember { mutableStateOf(listOf(NativeCore.ComponentInfo(1, "Component 1", 0, true, true))) }
@@ -662,7 +668,7 @@ private fun CadScreen(loadError: String?) {
         val sketch = extrudeSketch ?: return
         val settings = extrudeSettings
         if (settings.distance == null || settings.absoluteDistance == 0.0) { extrudeError = "Type a distance other than zero."; return }
-        if (settings.offsetText.isNotEmpty() && settings.offsetText != "-" && settings.offsetText.toDoubleOrNull() == null) {
+        if (!settings.offsetValid) {
             extrudeError = "The start offset isn't a number."; return
         }
         previewJob?.cancel()
@@ -670,10 +676,10 @@ private fun CadScreen(loadError: String?) {
         scope.launch {
             if (editing >= 0) {
                 val old = features[editing] as ExtrudeFeature
-                rebuild(features.toMutableList().also { it[editing] = old.copy(settings = settings) }, editing, old.checkpoint, backToEnd = true)
+                rebuild(features.toMutableList().also { it[editing] = old.copy(settings = settings.stored()) }, editing, old.checkpoint, backToEnd = true)
             } else {
                 val owner = sketchOwner[sketch] ?: activeComponent?.id ?: 1
-                val error = addStep(ExtrudeFeature(sketch, owner, settings, extrudeCount + 1))
+                val error = addStep(ExtrudeFeature(sketch, owner, settings.stored(), extrudeCount + 1))
                 if (error.isNotEmpty()) { extrudeError = error; return@launch }
                 extrudeCount += 1
                 sketcher.hidden += sketch
@@ -725,9 +731,9 @@ private fun CadScreen(loadError: String?) {
         scope.launch {
             if (editing >= 0) {
                 val old = features[editing] as MoveFeature
-                rebuild(features.toMutableList().also { it[editing] = old.copy(settings = settings) }, editing, old.checkpoint, backToEnd = true)
+                rebuild(features.toMutableList().also { it[editing] = old.copy(settings = settings.stored()) }, editing, old.checkpoint, backToEnd = true)
             } else {
-                val error = addStep(MoveFeature(id, componentName(id), settings))
+                val error = addStep(MoveFeature(id, componentName(id), settings.stored()))
                 if (error.isNotEmpty()) { moveError = error; return@launch }
             }
             moveEditing = -1
@@ -801,7 +807,8 @@ private fun CadScreen(loadError: String?) {
                 step = 3,
                 moving = PickHit(j.movingId, 0, applyPlacementFrame(j.movingId, j.movingFrame), j.movingFrame),
                 fixed = PickHit(j.fixedId, 0, applyPlacementFrame(j.fixedId, j.fixedFrame), j.fixedFrame),
-                kind = j.kind, flip = j.flip, valueText = app.styluscad.sketch.formatValue(j.value), editing = featureIndex,
+                kind = j.kind, flip = j.flip, editing = featureIndex,
+                valueText = if (j.kind.unit == "mm") Values.fmtLength(j.value) else app.styluscad.sketch.formatValue(j.value),
             )
             jointSettings = settings
             previewJoint(settings)
@@ -866,23 +873,26 @@ private fun CadScreen(loadError: String?) {
             }
             SolidTool.Fillet, SolidTool.Chamfer -> {
                 if (t.refs.isEmpty()) return null
-                EdgeFeature(t.tool == SolidTool.Chamfer, t.componentId, t.refs, t.value(0) ?: return null, number(EdgeFeature::class.java))
+                t.value(0) ?: return null
+                EdgeFeature(t.tool == SolidTool.Chamfer, t.componentId, t.refs, t.stored(0), number(EdgeFeature::class.java))
             }
             SolidTool.Shell -> {
                 if (t.componentId == 0) return null
-                ShellFeature(t.componentId, t.refs, t.value(0) ?: return null, number(ShellFeature::class.java))
+                t.value(0) ?: return null
+                ShellFeature(t.componentId, t.refs, t.stored(0), number(ShellFeature::class.java))
             }
             SolidTool.Hole -> {
                 val frame = t.holeFrame ?: return null
                 val through = t.option("Depth") == "Through all"
                 val bore = t.option("Type") == "Counterbore"
-                HoleFeature(t.componentId, frame, t.value(0) ?: return null, if (through) 0.0 else (t.value(1) ?: return null),
-                    if (bore) t.value(2) ?: return null else 0.0, if (bore) t.value(3) ?: return null else 0.0, number(HoleFeature::class.java))
+                for (i in listOfNotNull(0, if (through) null else 1, if (bore) 2 else null, if (bore) 3 else null)) t.value(i) ?: return null
+                HoleFeature(t.componentId, frame, t.stored(0), if (through) "" else t.stored(1),
+                    if (bore) t.stored(2) else "", if (bore) t.stored(3) else "", number(HoleFeature::class.java))
             }
             SolidTool.Pattern -> {
                 val body = t.refs.firstOrNull() ?: return null
                 PatternFeature(t.componentId, body, t.option("Type") == "Round", listOf("X", "Y", "Z").indexOf(t.option("Axis")).coerceAtLeast(0),
-                    t.value(0)?.toInt() ?: return null, t.value(1) ?: return null, t.option("Result") == "Join", number(PatternFeature::class.java))
+                    t.also { it.value(0) ?: return null; it.value(1) ?: return null }.stored(0), t.stored(1), t.option("Result") == "Join", number(PatternFeature::class.java))
             }
             SolidTool.Measure -> null
         }
@@ -898,7 +908,7 @@ private fun CadScreen(loadError: String?) {
                 val data = refs.encode()
                 val (text, line) = withContext(Dispatchers.Default) { NativeCore.measureText(data) to NativeCore.measureLine(data) }
                 measureLine = if (line[0] != 0.0) line.copyOfRange(1, 7) else null
-                toolState = toolState?.copy(measureText = text)
+                toolState = toolState?.copy(measureText = Values.convertText(text))
             } else {
                 measureLine = null
             }
@@ -1042,6 +1052,16 @@ private fun CadScreen(loadError: String?) {
         }
     }
 
+    // Parameters changed: sketches and steps that use them are worked out again.
+    var seenParams by remember { mutableStateOf(Design.version) }
+    LaunchedEffect(Design.version) {
+        if (Design.version == seenParams) return@LaunchedEffect
+        seenParams = Design.version
+        val broken = (sketcher.finished + listOfNotNull(sketcher.sketch)).count { !it.reevaluate() }
+        if (features.isNotEmpty()) rebuild(features, 0, features[0].checkpoint, backToEnd = false)
+        if (broken > 0) sketcher.message = "$broken sketch(es) couldn't follow the new values."
+    }
+
     // ---- Timeline step menu: change, open sketch, delete ----
     var stepMenu by remember { mutableStateOf(-1) }
 
@@ -1064,7 +1084,7 @@ private fun CadScreen(loadError: String?) {
                     is ExtrudeFeature -> {
                         extrudeEditing = index
                         extrudeSketch = f.sketch
-                        extrudeSettings = f.settings.copy(fresh = true)
+                        extrudeSettings = f.settings.shown().copy(fresh = true)
                         extrudeError = null
                         previewExtrude(extrudeSettings)
                     }
@@ -1075,30 +1095,29 @@ private fun CadScreen(loadError: String?) {
                     }
                     is EdgeFeature -> {
                         val t = ToolState.start(if (f.chamfer) SolidTool.Chamfer else SolidTool.Fillet, f.componentId)
-                        changeTool(t.copy(fields = listOf(t.fields[0].copy(text = app.styluscad.sketch.formatValue(f.size))), refs = f.edges, editing = index))
+                        changeTool(t.copy(fields = listOf(t.fields[0].copy(text = Values.showLength(f.sizeText))), refs = f.edges, editing = index))
                     }
                     is ShellFeature -> {
                         val t = ToolState.start(SolidTool.Shell, f.componentId)
-                        changeTool(t.copy(fields = listOf(t.fields[0].copy(text = app.styluscad.sketch.formatValue(f.thickness))), refs = f.faces, editing = index))
+                        changeTool(t.copy(fields = listOf(t.fields[0].copy(text = Values.showLength(f.thicknessText))), refs = f.faces, editing = index))
                     }
                     is HoleFeature -> {
                         val t = ToolState.start(SolidTool.Hole, f.componentId)
-                        val fmt = { v: Double -> app.styluscad.sketch.formatValue(v) }
+                        fun shown(text: String, default: String) = if (text.isBlank()) default else Values.showLength(text)
                         val fields = listOf(
-                            t.fields[0].copy(text = fmt(f.diameter)), t.fields[1].copy(text = fmt(if (f.depth > 0) f.depth else 10.0)),
-                            t.fields[2].copy(text = fmt(if (f.counterboreDiameter > 0) f.counterboreDiameter else 9.0)),
-                            t.fields[3].copy(text = fmt(if (f.counterboreDepth > 0) f.counterboreDepth else 3.0)),
+                            t.fields[0].copy(text = shown(f.diameterText, "5")), t.fields[1].copy(text = shown(f.depthText, "10")),
+                            t.fields[2].copy(text = shown(f.counterboreDiameterText, "9")), t.fields[3].copy(text = shown(f.counterboreDepthText, "3")),
                         )
                         changeTool(t.copy(fields = fields, holeFrame = f.frame, editing = index, options = mapOf(
-                            "Depth" to (if (f.depth > 0) "Distance" else "Through all"),
-                            "Type" to (if (f.counterboreDiameter > f.diameter) "Counterbore" else "Plain"))))
+                            "Depth" to (if (f.depthText.isNotBlank()) "Distance" else "Through all"),
+                            "Type" to (if (f.counterboreDiameterText.isNotBlank()) "Counterbore" else "Plain"))))
                     }
                     is PatternFeature -> {
                         val t = ToolState.start(SolidTool.Pattern, f.componentId)
                         val fields = listOf(
-                            t.fields[0].copy(text = f.count.toString()),
-                            if (f.round) ToolField("Total angle", app.styluscad.sketch.formatValue(f.spacing), "°")
-                            else t.fields[1].copy(text = app.styluscad.sketch.formatValue(f.spacing)),
+                            t.fields[0].copy(text = f.countText),
+                            if (f.round) ToolField("Total angle", f.spacingText, "°")
+                            else t.fields[1].copy(text = Values.showLength(f.spacingText)),
                         )
                         changeTool(t.copy(fields = fields, refs = listOf(f.body), editing = index, options = mapOf(
                             "Type" to (if (f.round) "Round" else "Row"), "Axis" to listOf("X", "Y", "Z")[f.axis],
@@ -1106,7 +1125,7 @@ private fun CadScreen(loadError: String?) {
                     }
                     is MoveFeature -> {
                         moveEditing = index
-                        moveSettings = f.settings.copy(fresh = true)
+                        moveSettings = f.settings.shown().copy(fresh = true)
                         moveError = null
                         moveOpen = true
                         previewMove(moveSettings)
@@ -1144,7 +1163,7 @@ private fun CadScreen(loadError: String?) {
             val raw = withContext(Dispatchers.Default) { NativeCore.checkFit() }
             val lines = raw.lines().filter { it.isNotBlank() }.map { line ->
                 val f = line.split('\t')
-                "${f[0]} and ${f[1]} overlap by ${app.styluscad.sketch.formatValue(f[2].toDouble())} mm³"
+                Values.convertText("${f[0]} and ${f[1]} overlap by ${app.styluscad.sketch.formatValue(f[2].toDouble())} mm³")
             }
             fitResult = if (lines.isEmpty()) "No components overlap." else lines.joinToString("\n")
         }
@@ -1310,6 +1329,8 @@ private fun CadScreen(loadError: String?) {
                 onFinishSketch = { finishSketch() },
                 onFingerDraw = { fingerDraw = !fingerDraw },
                 onTheme = { dark = !dark },
+                onParameters = { parametersOpen = true },
+                onSettings = { menuOpen = false; settingsOpen = true },
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
             )
 
@@ -1586,6 +1607,12 @@ private fun CadScreen(loadError: String?) {
         }
 
         if (showChecks) EngineChecksDialog(loadError) { showChecks = false }
+        if (parametersOpen) ParametersDialog(sketchColors, onDismiss = { parametersOpen = false }) { list ->
+            parametersOpen = false
+            Design.parameters.clear(); Design.parameters.addAll(list)
+            Design.version++
+        }
+        if (settingsOpen) SettingsDialog(sketchColors, dark, onTheme = { dark = it }) { settingsOpen = false }
         fitResult?.let { text ->
             AlertDialog(
                 onDismissRequest = { fitResult = null },
@@ -1619,6 +1646,7 @@ private fun CadScreen(loadError: String?) {
                                         projectUri = null
                                         modelName = "Untitled"
                                         features = emptyList()
+                                        Design.reset()
                                         sketchCount = 0
                                         extrudeCount = 0
                                     }
@@ -1675,6 +1703,8 @@ private fun TopBar(
     onFinishSketch: () -> Unit,
     onFingerDraw: () -> Unit,
     onTheme: () -> Unit,
+    onParameters: () -> Unit,
+    onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -1695,6 +1725,7 @@ private fun TopBar(
                     ExportFormat.entries.forEach { format ->
                         DropdownMenuItem(text = { Text("Export ${format.label}…") }, onClick = { onExport(format) })
                     }
+                    DropdownMenuItem(text = { Text("Settings… (units, grid)") }, onClick = onSettings)
                     DropdownMenuItem(text = { Text("Show test bracket") }, onClick = onTestPart)
                     DropdownMenuItem(text = { Text("Engine check") }, onClick = onEngineCheck)
                 }
@@ -1719,7 +1750,7 @@ private fun TopBar(
             }
             BarButton(p, "Finger draw", enabled = true, highlighted = fingerDraw, onClick = onFingerDraw)
             BarButton(p, if (dark) "Light" else "Dark", enabled = true, onClick = onTheme)
-            BarButton(p, "Parameters", enabled = false) {}
+            BarButton(p, "Parameters", enabled = true, onClick = onParameters)
         }
     }
 }
