@@ -226,7 +226,14 @@ class SketchController {
     private fun commit(s: Sketch, d: Draft, cam: CameraState) {
         val size = hypot(d.endX - d.startX, d.endY - d.startY)
         val minSize = cam.mmPerPixelAt(s.toWorld(d.startX, d.startY)) * 6
-        if (size < minSize) return // a tap, not a shape
+        if (size < minSize) {
+            // A tap, not a shape: select what's under the pen, whatever the tool.
+            val tol = cam.mmPerPixelAt(s.toWorld(d.startX, d.startY)) * 20
+            val e = s.entities.minByOrNull { distanceTo(it, d.startX, d.startY) }
+            selected = if (e != null && distanceTo(e, d.startX, d.startY) < tol && e !== selected) e else null
+            changed()
+            return
+        }
 
         val before = s.copy()
         fun pointAt(snapped: SketchPoint?, x: Double, y: Double) = snapped ?: s.addPoint(x, y)
@@ -410,14 +417,7 @@ class SketchController {
             }
             SketchTool.Dimension -> {
                 val e = pickAt(s, sx, sy, cam, wantPoints = false)?.entity ?: run { message = "Tap a line, circle or arc."; return }
-                pending.removeAll { it.entity === e }
-                when (e) {
-                    is SketchEntity.Line -> { pending += DimTarget(DimKind.Length, e); pending += DimTarget(DimKind.Angle, e) }
-                    is SketchEntity.Circle -> pending += DimTarget(DimKind.Diameter, e)
-                    is SketchEntity.Arc -> pending += DimTarget(DimKind.Radius, e)
-                }
-                message = "Tap the box to type the value."
-                changed()
+                showDimensions(e)
             }
             SketchTool.Trim -> {
                 val hit = pickAt(s, sx, sy, cam, wantPoints = false) ?: run { message = "Tap the piece to cut away."; return }
@@ -526,6 +526,35 @@ class SketchController {
             redoStack.clear()
             message = null
         }
+        changed()
+    }
+
+    /** Shows the dimension boxes of an entity, ready to type into. */
+    fun showDimensions(e: SketchEntity) {
+        pending.removeAll { it.entity === e }
+        when (e) {
+            is SketchEntity.Line -> { pending += DimTarget(DimKind.Length, e); pending += DimTarget(DimKind.Angle, e) }
+            is SketchEntity.Circle -> pending += DimTarget(DimKind.Diameter, e)
+            is SketchEntity.Arc -> pending += DimTarget(DimKind.Radius, e)
+        }
+        message = "Tap the box to type the value."
+        changed()
+    }
+
+    /**
+     * A constraint for the selected piece. One-piece ones (horizontal,
+     * vertical) apply at once; the rest wait for the second piece to be tapped.
+     */
+    fun constrainSelected(c: ConstraintTool) {
+        val s = sketch ?: return
+        val e = selected ?: return
+        tool = SketchTool.Constraint
+        constraintTool = c
+        picks.clear()
+        picks += Pick(null, e, 0.0, 0.0)
+        selected = null
+        tryConstraint(s)
+        if (picks.isNotEmpty()) message = "Now tap the second piece."
         changed()
     }
 

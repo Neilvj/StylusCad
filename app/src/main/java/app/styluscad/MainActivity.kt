@@ -84,6 +84,7 @@ import app.styluscad.feature.ToolState
 import app.styluscad.feature.encode
 import app.styluscad.sketch.SketchToolOptions
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import app.styluscad.feature.DesignKind
 import app.styluscad.feature.ExportFormat
@@ -1767,7 +1768,8 @@ private fun ToolDrawer(
         border = BorderStroke(1.dp, p.border),
         modifier = Modifier.padding(horizontal = 12.dp).width(112.dp),
     ) {
-        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        // Scrolls when the list is taller than the screen.
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = p.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f).padding(start = 4.dp))
