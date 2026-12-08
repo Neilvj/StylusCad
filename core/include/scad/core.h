@@ -3,7 +3,9 @@
 // builds for Android (via app/src/main/cpp) and for desktop tests.
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace scad {
 
@@ -26,5 +28,19 @@ CheckResult checkMeshing();
 // Solves a tiny sketch with PlaneGCS: point A fixed at the origin,
 // point B horizontal from A at 50 mm. Expects B = (50, 0).
 CheckResult checkSketchSolver();
+
+// Triangle mesh ready for the GPU. Each vertex is 7 floats:
+// position x, y, z (mm) then the surface orientation as a unit
+// quaternion qx, qy, qz, qw (the form Filament's lit materials need).
+struct Mesh {
+    static constexpr int kFloatsPerVertex = 7;
+    std::vector<float> vertices;
+    std::vector<std::uint32_t> indices;
+    float min[3] = {0, 0, 0};  // bounding box, mm
+    float max[3] = {0, 0, 0};
+};
+
+// Meshes the test part (block with hole) for the viewport.
+Mesh tessellateTestPart(double chordToleranceMm = 0.05);
 
 }  // namespace scad

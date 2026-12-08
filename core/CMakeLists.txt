@@ -34,6 +34,7 @@ endforeach()
 add_library(scad_core STATIC
   src/core.cpp
   src/sketch_solver.cpp
+  src/tessellate.cpp
 )
 set_target_properties(scad_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(scad_core

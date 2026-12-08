@@ -1,9 +1,14 @@
 # Stylus CAD – Phase 1
 
-A stylus-first parametric CAD app for Android. This is **Phase 1** of the
-development plan: the build environment and native C++ pipeline. The app
-is a self-test screen that proves every native library loads and works on
-a real tablet.
+A stylus-first parametric CAD app for Android.
+
+**Current build:** Phase 1 (native pipeline) plus a first look at Phases 2–3:
+the app opens on the dark/light CAD interface with a test bracket in 3D.
+Orbit with one finger, pan and zoom with two, double-tap to fit. The menu
+button (≡) runs the engine check. Tool drawers and timeline are visual only.
+
+Filament materials live in `app/src/main/materials/` and are compiled to
+`app/src/main/assets/materials/` with `scripts/compile_materials.sh`.
 
 ## What's in the project
 

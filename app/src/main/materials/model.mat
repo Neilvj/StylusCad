@@ -1,0 +1,19 @@
+// Solid model surface: plain lit material with one colour.
+// Compile with scripts/compile_materials.sh (output goes to assets/).
+material {
+    name : model,
+    shadingModel : lit,
+    parameters : [
+        { type : float3, name : baseColor },
+        { type : float,  name : roughness }
+    ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor.rgb = materialParams.baseColor;
+        material.metallic = 0.0;
+        material.roughness = materialParams.roughness;
+    }
+}

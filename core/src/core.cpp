@@ -20,10 +20,11 @@
 #include <gp_Ax2.hxx>
 #include <gp_Pnt.hxx>
 
-namespace scad {
-namespace {
+#include "test_part.h"
 
-// The test part shared by the solid and mesh checks.
+namespace scad {
+namespace detail {
+
 TopoDS_Shape makeTestPart() {
     const TopoDS_Shape block = BRepPrimAPI_MakeBox(30.0, 20.0, 10.0).Shape();
     const gp_Ax2 axis(gp_Pnt(15.0, 10.0, -1.0), gp::DZ());
@@ -36,7 +37,9 @@ TopoDS_Shape makeTestPart() {
     return cut.Shape();
 }
 
-}  // namespace
+}  // namespace detail
+
+using detail::makeTestPart;
 
 std::string occtVersion() {
     return OCC_VERSION_COMPLETE;

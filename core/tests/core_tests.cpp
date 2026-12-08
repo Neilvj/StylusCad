@@ -23,5 +23,10 @@ int main() {
         std::printf("[%s] %s: %s\n", r.ok ? "PASS" : "FAIL", c.name, r.message.c_str());
         if (!r.ok) ++failures;
     }
+    const scad::Mesh mesh = scad::tessellateTestPart();
+    const bool meshOk = !mesh.indices.empty() && mesh.max[0] - mesh.min[0] > 29.99;
+    std::printf("[%s] Viewport mesh: %zu vertices, %zu triangles\n", meshOk ? "PASS" : "FAIL",
+                mesh.vertices.size() / scad::Mesh::kFloatsPerVertex, mesh.indices.size() / 3);
+    if (!meshOk) ++failures;
     return failures == 0 ? 0 : 1;
 }

@@ -18,6 +18,12 @@ object NativeCore {
     external fun checkMeshing(): String
     external fun checkSketchSolver(): String
 
+    /** 7 floats per vertex: x, y, z (mm), then orientation quaternion. */
+    external fun testPartVertices(): FloatArray
+    external fun testPartIndices(): IntArray
+    /** min x, y, z, max x, y, z in mm. */
+    external fun testPartBounds(): FloatArray
+
     /** Runs every core check. Call from a background thread. */
     fun runChecks(): List<Check> = listOf(
         parse("Solid modelling (OCCT)", checkSolidModelling()),
