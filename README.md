@@ -27,7 +27,12 @@ Assembly (components positioned together; being built step by step).
 
 Projects (.stcad): Save project / Save project as… / Open…. A zip with
 project.json (design type, components, sketches, timeline) and one exact
-.brep geometry file per component (currently one root component).
+.brep geometry file per component.
+
+Components: the browser (top left) lists components with their bodies and
+sketches. Tap one to make it active - new sketches and extrudes go into
+it. Hide/show, rename, delete. Assemblies add components with
+"+ New component"; a part has one. Undo covers add/delete.
 
 Filament materials live in `app/src/main/materials/` and are compiled to
 `app/src/main/assets/materials/` with `scripts/compile_materials.sh`.

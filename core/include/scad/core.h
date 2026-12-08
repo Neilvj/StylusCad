@@ -118,11 +118,42 @@ bool designHasShape();
 // True when the design is an STL mesh, which projects can't store yet.
 bool designIsMeshOnly();
 
-// Writes the committed solid as an OCCT .brep file (exact geometry).
-std::string designSaveBrep(const std::string& path);
+// Writes one component's bodies as an OCCT .brep file (exact geometry).
+// Returns "empty" when the component has no bodies (nothing written).
+std::string designSaveComponentBrep(int id, const std::string& path);
 
-// Replaces the design with a .brep file's solid (undoable).
-std::string designLoadBrep(const std::string& path, Model& out);
+struct ComponentFile {
+    std::string name;
+    std::string brepPath;  // empty = no bodies
+    bool visible = true;
+};
+
+// Replaces the design with these components (undoable).
+std::string designLoadComponents(const std::vector<ComponentFile>& files, int activeIndex, Model& out);
+
+// ---- Components ----
+// A design is a list of components; one is active and receives new
+// extrudes. Part designs use one component, assemblies several.
+
+struct ComponentInfo {
+    int id;
+    std::string name;
+    int bodies;
+    bool visible;
+    bool active;
+};
+
+std::vector<ComponentInfo> designComponents();
+
+// Adds an empty component and makes it active (undoable). Returns its id.
+int designAddComponent(const std::string& name, Model& out);
+
+// Removes a component (undoable); the last one can't be removed.
+bool designDeleteComponent(int id, Model& out);
+
+void designSetActiveComponent(int id);
+void designSetComponentVisible(int id, bool visible, Model& out);
+void designRenameComponent(int id, const std::string& name);
 
 // Steps back one committed change. False when there's nothing to undo.
 bool designUndo(Model& out);

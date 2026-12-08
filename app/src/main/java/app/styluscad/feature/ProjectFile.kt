@@ -15,24 +15,27 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
-/** Everything a project file holds, apart from the solid (kept in the C++ core). */
+/**
+ * Everything a project file holds, apart from the solids (kept in the C++
+ * core). [owners] maps each sketch to its component id.
+ */
 data class ProjectData(
     val name: String,
     val kind: DesignKind,
     val timeline: List<String>,
     val sketches: List<Sketch>,
     val hidden: Set<Sketch>,
+    val owners: Map<Sketch, Int>,
     val sketchCount: Int,
     val extrudeCount: Int,
 )
 
 /**
  * Project files (.stcad): a zip with project.json and one .brep file of
- * exact geometry per component. Version 1 has a single root component;
- * the component list is there so assemblies fit the same format.
+ * exact geometry per component.
  *
  *   project.json
- *   components/root.brep   (missing when the design has no solid yet)
+ *   components/c1.brep, c2.brep, ...   (missing for components without bodies)
  *
  * Call from a worker thread. Save/load return "" or an error message.
  */
@@ -40,19 +43,39 @@ object ProjectFile {
     const val EXTENSION = "stcad"
     private const val FORMAT = "stylus-cad-project"
     private const val VERSION = 1
-    private const val ROOT = "root"
     private val IDENTITY = listOf(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
 
     fun save(context: Context, uri: Uri, data: ProjectData): String {
         if (NativeCore.designIsMeshOnly()) {
             return "Designs made from an STL mesh can't be saved as projects yet. Export the design instead."
         }
-        val brep = File(context.cacheDir, "$ROOT.brep")
+        val temp = ArrayList<File>()
         try {
-            val hasShape = NativeCore.designHasShape()
-            if (hasShape) {
-                val error = NativeCore.saveBrep(brep.absolutePath)
-                if (error.isNotEmpty()) return error
+            val components = NativeCore.componentList()
+            val geometry = LinkedHashMap<String, File>() // zip entry -> file
+            val list = JSONArray()
+            var activeIndex = 0
+            components.forEachIndexed { index, c ->
+                if (c.active) activeIndex = index
+                val entry = "components/c${index + 1}.brep"
+                val file = File(context.cacheDir, "save_c${index + 1}.brep").also { temp += it }
+                val error = NativeCore.saveComponentBrep(c.id, file.absolutePath)
+                val hasGeometry = when (error) {
+                    "" -> { geometry[entry] = file; true }
+                    "empty" -> false
+                    else -> return error
+                }
+                list.put(
+                    JSONObject()
+                        .put("id", "c${index + 1}")
+                        .put("name", c.name)
+                        .put("parent", JSONObject.NULL)
+                        .put("transform", JSONArray(IDENTITY))
+                        .put("visible", c.visible)
+                        .put("geometry", if (hasGeometry) entry else JSONObject.NULL)
+                        .put("sketches", JSONArray(data.sketches.filter { data.owners[it] == c.id }
+                            .map { sketchToJson(it, it in data.hidden) }))
+                )
             }
             val json = JSONObject()
                 .put("format", FORMAT)
@@ -62,25 +85,16 @@ object ProjectFile {
                 .put("timeline", JSONArray(data.timeline))
                 .put("sketchCount", data.sketchCount)
                 .put("extrudeCount", data.extrudeCount)
-                .put("activeComponent", ROOT)
-                .put("components", JSONArray().put(
-                    JSONObject()
-                        .put("id", ROOT)
-                        .put("name", data.name)
-                        .put("parent", JSONObject.NULL)
-                        .put("transform", JSONArray(IDENTITY))
-                        .put("visible", true)
-                        .put("geometry", if (hasShape) "components/$ROOT.brep" else JSONObject.NULL)
-                        .put("sketches", JSONArray(data.sketches.map { sketchToJson(it, it in data.hidden) }))
-                ))
+                .put("activeComponent", activeIndex)
+                .put("components", list)
             val out = context.contentResolver.openOutputStream(uri, "wt") ?: return "The file couldn't be opened for writing."
             ZipOutputStream(out).use { zip ->
                 zip.putNextEntry(ZipEntry("project.json"))
                 zip.write(json.toString(2).toByteArray())
                 zip.closeEntry()
-                if (hasShape) {
-                    zip.putNextEntry(ZipEntry("components/$ROOT.brep"))
-                    brep.inputStream().use { it.copyTo(zip) }
+                for ((entry, file) in geometry) {
+                    zip.putNextEntry(ZipEntry(entry))
+                    file.inputStream().use { it.copyTo(zip) }
                     zip.closeEntry()
                 }
             }
@@ -88,23 +102,27 @@ object ProjectFile {
         } catch (e: Exception) {
             return e.message ?: "The project couldn't be saved."
         } finally {
-            brep.delete()
+            temp.forEach { it.delete() }
         }
     }
 
-    /** Reads a project; on success the core holds its solid and the data is returned. */
+    /** Reads a project; on success the core holds its components and the data is returned. */
     fun load(context: Context, uri: Uri): Pair<String, ProjectData?> {
-        val brep = File(context.cacheDir, "open.brep")
+        val temp = ArrayList<File>()
         try {
             var json: JSONObject? = null
-            var hasBrep = false
+            val files = HashMap<String, File>() // zip entry -> extracted file
             val input = context.contentResolver.openInputStream(uri) ?: return "The file couldn't be opened." to null
             ZipInputStream(input).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
-                    when (entry.name) {
-                        "project.json" -> json = JSONObject(zip.readBytes().decodeToString())
-                        "components/$ROOT.brep" -> { brep.outputStream().use { zip.copyTo(it) }; hasBrep = true }
+                    when {
+                        entry.name == "project.json" -> json = JSONObject(zip.readBytes().decodeToString())
+                        entry.name.startsWith("components/") && entry.name.endsWith(".brep") -> {
+                            val file = File(context.cacheDir, "open_${files.size}.brep").also { temp += it }
+                            file.outputStream().use { zip.copyTo(it) }
+                            files[entry.name] = file
+                        }
                     }
                 }
             }
@@ -112,18 +130,31 @@ object ProjectFile {
             if (project.optString("format") != FORMAT) return "This isn't a Stylus CAD project." to null
             if (project.optInt("version") > VERSION) return "This project was made with a newer version of the app." to null
 
-            val root = project.getJSONArray("components").getJSONObject(0)
+            val comps = project.getJSONArray("components")
+            val names = ArrayList<String>()
+            val paths = ArrayList<String>()
+            val visible = ArrayList<Boolean>()
             val sketches = ArrayList<Sketch>()
             val hidden = HashSet<Sketch>()
-            val list = root.optJSONArray("sketches") ?: JSONArray()
-            for (i in 0 until list.length()) {
-                val obj = list.getJSONObject(i)
-                val sketch = sketchFromJson(obj)
-                sketches += sketch
-                if (obj.optBoolean("hidden")) hidden += sketch
+            val owners = HashMap<Sketch, Int>()
+            for (i in 0 until comps.length()) {
+                val c = comps.getJSONObject(i)
+                names += c.optString("name", "Component ${i + 1}")
+                val geometry = if (c.isNull("geometry")) null else c.optString("geometry")
+                paths += geometry?.let { files[it]?.absolutePath } ?: ""
+                visible += c.optBoolean("visible", true)
+                val list = c.optJSONArray("sketches") ?: JSONArray()
+                for (k in 0 until list.length()) {
+                    val obj = list.getJSONObject(k)
+                    val sketch = sketchFromJson(obj)
+                    sketches += sketch
+                    owners[sketch] = i + 1 // the core numbers loaded components 1, 2, 3...
+                    if (obj.optBoolean("hidden")) hidden += sketch
+                }
             }
-
-            val error = if (hasBrep) NativeCore.loadBrep(brep.absolutePath) else { NativeCore.newDesign(); "" }
+            // Version 1 files from before components stored activeComponent as "root".
+            val active = project.opt("activeComponent").let { if (it is Number) it.toInt() else 0 }
+            val error = NativeCore.loadComponents(names.toTypedArray(), paths.toTypedArray(), visible.toBooleanArray(), active)
             if (error.isNotEmpty()) return error to null
 
             val timeline = project.optJSONArray("timeline")?.let { t -> (0 until t.length()).map { t.getString(it) } } ?: emptyList()
@@ -134,13 +165,14 @@ object ProjectFile {
                 timeline = timeline,
                 sketches = sketches,
                 hidden = hidden,
+                owners = owners,
                 sketchCount = project.optInt("sketchCount", sketches.size),
                 extrudeCount = project.optInt("extrudeCount", 0),
             )
         } catch (e: Exception) {
             return (e.message ?: "The project couldn't be read.") to null
         } finally {
-            brep.delete()
+            temp.forEach { it.delete() }
         }
     }
 

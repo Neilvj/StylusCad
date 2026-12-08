@@ -81,10 +81,27 @@ object NativeCore {
     // ---- Project files ----
     external fun designHasShape(): Boolean
     external fun designIsMeshOnly(): Boolean
-    /** Exact geometry of the design as an OCCT .brep file. "" or an error. */
-    external fun saveBrep(path: String): String
-    /** Replaces the design with a .brep file (undoable). "" or an error. */
-    external fun loadBrep(path: String): String
+    /** One component's bodies as an OCCT .brep file. "", "empty" or an error. */
+    external fun saveComponentBrep(id: Int, path: String): String
+    /** Replaces the design with these components (undoable). "" or an error. Empty path = no bodies. */
+    external fun loadComponents(names: Array<String>, paths: Array<String>, visible: BooleanArray, activeIndex: Int): String
+
+    // ---- Components ----
+    data class ComponentInfo(val id: Int, val name: String, val bodies: Int, val visible: Boolean, val active: Boolean)
+
+    /** Tab-separated lines: id, name, bodies, visible, active. */
+    external fun components(): String
+    /** Adds an empty component and makes it active. Returns its id. */
+    external fun addComponent(name: String): Int
+    external fun deleteComponent(id: Int): Boolean
+    external fun setActiveComponent(id: Int)
+    external fun setComponentVisible(id: Int, visible: Boolean)
+    external fun renameComponent(id: Int, name: String)
+
+    fun componentList(): List<ComponentInfo> = components().lines().filter { it.isNotBlank() }.map { line ->
+        val f = line.split('\t')
+        ComponentInfo(f[0].toInt(), f[1], f[2].toInt(), f[3] == "1", f[4] == "1")
+    }
 
     fun currentModel() = ModelData(modelVertices(), modelIndices(), modelBounds(), modelEdges())
 

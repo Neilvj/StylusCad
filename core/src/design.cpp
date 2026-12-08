@@ -11,6 +11,9 @@
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepTools.hxx>
+#include <TopExp_Explorer.hxx>
+#include <algorithm>
+#include <string>
 #include <BRep_Builder.hxx>
 #include <ShapeFix_Face.hxx>
 #include <Standard_Failure.hxx>
@@ -31,14 +34,32 @@
 namespace scad {
 namespace {
 
+// A component: its own bodies (one shape, a compound when several) and
+// visibility. Positions come in the next step (all at the origin for now).
+struct Component {
+    int id = 0;
+    std::string name;
+    TopoDS_Shape shape;  // null = no bodies yet
+    bool visible = true;
+    Model shown;         // tessellation of shape, cached
+};
+
 struct State {
-    TopoDS_Shape shape;  // null = empty design
-    bool meshOnly = false;
-    Model shown;
+    std::vector<Component> components;
+    int activeId = 0;
+    int nextId = 1;
+    bool meshOnly = false;  // an STL was opened: shown, not editable
+    Model meshShown;
 };
 
 std::mutex gMutex;
-State gState;
+State gState = [] {
+    State s;
+    s.components.push_back(Component{1, "Component 1"});
+    s.activeId = 1;
+    s.nextId = 2;
+    return s;
+}();
 std::vector<State> gUndo;
 Model gCutTool;  // last cut preview's tool body
 
@@ -47,6 +68,51 @@ constexpr std::size_t kMaxUndo = 30;
 void pushUndo() {
     gUndo.push_back(gState);
     if (gUndo.size() > kMaxUndo) gUndo.erase(gUndo.begin());
+}
+
+State freshState(const std::string& firstName = "Component 1") {
+    State s;
+    s.components.push_back(Component{1, firstName});
+    s.activeId = 1;
+    s.nextId = 2;
+    return s;
+}
+
+Component* find(State& s, int id) {
+    for (auto& c : s.components) if (c.id == id) return &c;
+    return nullptr;
+}
+
+Component& active(State& s) {
+    Component* c = find(s, s.activeId);
+    return c ? *c : s.components.front();
+}
+
+// Everything visible, as one model for the viewer.
+void append(Model& dst, const Model& src) {
+    if (src.mesh.indices.empty()) return;
+    const auto base = std::uint32_t(dst.mesh.vertices.size() / Mesh::kFloatsPerVertex);
+    const bool first = dst.mesh.indices.empty();
+    dst.mesh.vertices.insert(dst.mesh.vertices.end(), src.mesh.vertices.begin(), src.mesh.vertices.end());
+    for (std::uint32_t i : src.mesh.indices) dst.mesh.indices.push_back(base + i);
+    for (int k = 0; k < 3; ++k) {
+        dst.mesh.min[k] = first ? src.mesh.min[k] : std::min(dst.mesh.min[k], src.mesh.min[k]);
+        dst.mesh.max[k] = first ? src.mesh.max[k] : std::max(dst.mesh.max[k], src.mesh.max[k]);
+    }
+    dst.edges.insert(dst.edges.end(), src.edges.begin(), src.edges.end());
+}
+
+Model combined(const State& s) {
+    if (s.meshOnly) return s.meshShown;
+    Model out;
+    for (const auto& c : s.components) if (c.visible) append(out, c.shown);
+    return out;
+}
+
+Model tessellated(const TopoDS_Shape& shape) {
+    Model m;
+    if (!shape.IsNull()) detail::tessellateShape(shape, detail::defaultChordTolerance(shape), m);
+    return m;
 }
 
 // The sketch plane: u, v axes in world space and the extrude direction
@@ -120,18 +186,29 @@ namespace detail {
 void designSetShape(const TopoDS_Shape& shape, const Model& shown) {
     std::lock_guard lock(gMutex);
     pushUndo();
-    gState = State{shape, false, shown};
+    gState = freshState("Imported");
+    gState.components.front().shape = shape;
+    gState.components.front().shown = shown;
 }
 
 void designSetMesh(const Model& shown) {
     std::lock_guard lock(gMutex);
     pushUndo();
-    gState = State{TopoDS_Shape(), true, shown};
+    gState = freshState();
+    gState.meshOnly = true;
+    gState.meshShown = shown;
 }
 
 TopoDS_Shape designShape() {
     std::lock_guard lock(gMutex);
-    return gState.shape;
+    BRep_Builder builder;
+    TopoDS_Compound all;
+    builder.MakeCompound(all);
+    bool any = false;
+    for (const auto& c : gState.components) {
+        if (c.visible && !c.shape.IsNull()) { builder.Add(all, c.shape); any = true; }
+    }
+    return any ? TopoDS_Shape(all) : TopoDS_Shape();
 }
 
 }  // namespace detail
@@ -139,8 +216,8 @@ TopoDS_Shape designShape() {
 void designClear(Model& out) {
     std::lock_guard lock(gMutex);
     pushUndo();
-    gState = State{};
-    out = gState.shown;
+    gState = freshState();
+    out = combined(gState);
 }
 
 void designLoadTestPart(Model& out) {
@@ -149,13 +226,15 @@ void designLoadTestPart(Model& out) {
     detail::tessellateShape(shape, 0.05, shown);
     std::lock_guard lock(gMutex);
     pushUndo();
-    gState = State{shape, false, shown};
-    out = shown;
+    gState = freshState("Test bracket");
+    gState.components.front().shape = shape;
+    gState.components.front().shown = shown;
+    out = combined(gState);
 }
 
 void designCurrent(Model& out) {
     std::lock_guard lock(gMutex);
-    out = gState.shown;
+    out = combined(gState);
 }
 
 std::string designExtrude(int plane, const std::vector<double>& profile, double distanceMm, double startOffsetMm,
@@ -170,9 +249,10 @@ std::string designExtrude(int plane, const std::vector<double>& profile, double 
             return "Extrude can't be combined with an STL mesh. Start a new design, or open a STEP file.";
         }
         if (distanceMm <= 0) return "Use a distance above zero.";
-        if (operation != ExtrudeOperation::NewBody && current.shape.IsNull()) {
-            return operation == ExtrudeOperation::Cut ? "There's no body to cut into yet. Use New body first."
-                                                      : "There's no body to join to yet. Use New body first.";
+        Component& target = active(current);
+        if (operation != ExtrudeOperation::NewBody && target.shape.IsNull()) {
+            return operation == ExtrudeOperation::Cut ? "The active component has no body to cut into yet. Use New body first."
+                                                      : "The active component has no body to join to yet. Use New body first.";
         }
 
         const PlaneFrame f = frameFor(plane);
@@ -203,40 +283,39 @@ std::string designExtrude(int plane, const std::vector<double>& profile, double 
         }
 
         TopoDS_Shape result;
-        if (current.shape.IsNull()) {
+        if (target.shape.IsNull()) {
             result = tool;
         } else if (operation == ExtrudeOperation::NewBody) {
             TopoDS_Compound both;
             builder.MakeCompound(both);
-            builder.Add(both, current.shape);
+            builder.Add(both, target.shape);
             builder.Add(both, tool);
             result = both;
         } else if (operation == ExtrudeOperation::Join) {
-            BRepAlgoAPI_Fuse fuse(current.shape, tool);
+            BRepAlgoAPI_Fuse fuse(target.shape, tool);
             if (!fuse.IsDone()) return "Join failed for these shapes.";
             result = fuse.Shape();
         } else {
-            BRepAlgoAPI_Cut cut(current.shape, tool);
+            BRepAlgoAPI_Cut cut(target.shape, tool);
             if (!cut.IsDone()) return "Cut failed for these shapes.";
             result = cut.Shape();
         }
         if (result.IsNull()) return "The result is empty.";
 
-        Model shown;
-        detail::tessellateShape(result, detail::defaultChordTolerance(result), shown);
-        out = shown;
+        target.shape = result;
+        target.shown = tessellated(result);
+        target.visible = true;
+        out = combined(current);
         {
             Model toolShown;
-            if (!commit && operation == ExtrudeOperation::Cut) {
-                detail::tessellateShape(tool, detail::defaultChordTolerance(tool), toolShown);
-            }
+            if (!commit && operation == ExtrudeOperation::Cut) toolShown = tessellated(tool);
             std::lock_guard lock(gMutex);
             gCutTool = std::move(toolShown);
         }
         if (commit) {
             std::lock_guard lock(gMutex);
             pushUndo();
-            gState = State{result, false, shown};
+            gState = current;
         }
         return {};
     } catch (const Standard_Failure& e) {
@@ -248,7 +327,8 @@ std::string designExtrude(int plane, const std::vector<double>& profile, double 
 
 bool designHasShape() {
     std::lock_guard lock(gMutex);
-    return !gState.shape.IsNull();
+    for (const auto& c : gState.components) if (!c.shape.IsNull()) return true;
+    return false;
 }
 
 bool designIsMeshOnly() {
@@ -256,14 +336,67 @@ bool designIsMeshOnly() {
     return gState.meshOnly;
 }
 
-std::string designSaveBrep(const std::string& path) {
+// ---- Components ----
+
+std::vector<ComponentInfo> designComponents() {
+    std::lock_guard lock(gMutex);
+    std::vector<ComponentInfo> out;
+    for (const auto& c : gState.components) {
+        int bodies = 0;
+        if (!c.shape.IsNull()) {
+            for (TopExp_Explorer it(c.shape, TopAbs_SOLID); it.More(); it.Next()) ++bodies;
+        }
+        out.push_back({c.id, c.name, bodies, c.visible, c.id == gState.activeId});
+    }
+    return out;
+}
+
+int designAddComponent(const std::string& name, Model& out) {
+    std::lock_guard lock(gMutex);
+    pushUndo();
+    const int id = gState.nextId++;
+    gState.components.push_back(Component{id, name.empty() ? "Component " + std::to_string(id) : name});
+    gState.activeId = id;
+    out = combined(gState);
+    return id;
+}
+
+bool designDeleteComponent(int id, Model& out) {
+    std::lock_guard lock(gMutex);
+    if (gState.components.size() <= 1 || !find(gState, id)) return false;
+    pushUndo();
+    std::erase_if(gState.components, [id](const Component& c) { return c.id == id; });
+    if (!find(gState, gState.activeId)) gState.activeId = gState.components.front().id;
+    out = combined(gState);
+    return true;
+}
+
+void designSetActiveComponent(int id) {
+    std::lock_guard lock(gMutex);
+    if (find(gState, id)) gState.activeId = id;
+}
+
+void designSetComponentVisible(int id, bool visible, Model& out) {
+    std::lock_guard lock(gMutex);
+    if (Component* c = find(gState, id)) c->visible = visible;
+    out = combined(gState);
+}
+
+void designRenameComponent(int id, const std::string& name) {
+    std::lock_guard lock(gMutex);
+    if (Component* c = find(gState, id); c && !name.empty()) c->name = name;
+}
+
+// ---- Project files ----
+
+std::string designSaveComponentBrep(int id, const std::string& path) {
     try {
         TopoDS_Shape shape;
         {
             std::lock_guard lock(gMutex);
-            shape = gState.shape;
+            if (Component* c = find(gState, id)) shape = c->shape;
         }
-        if (shape.IsNull()) return "There's no solid to save.";
+        if (shape.IsNull()) return "empty";
         if (!BRepTools::Write(shape, path.c_str())) return "The design's geometry couldn't be written.";
         return {};
     } catch (const Standard_Failure& e) {
@@ -271,19 +404,30 @@ std::string designSaveBrep(const std::string& path) {
     }
 }
 
-std::string designLoadBrep(const std::string& path, Model& out) {
+std::string designLoadComponents(const std::vector<ComponentFile>& files, int activeIndex, Model& out) {
     try {
-        TopoDS_Shape shape;
-        BRep_Builder builder;
-        if (!BRepTools::Read(shape, path.c_str(), builder) || shape.IsNull()) {
-            return "The project's geometry couldn't be read.";
+        State loaded;
+        for (const ComponentFile& f : files) {
+            Component c;
+            c.id = loaded.nextId++;
+            c.name = f.name;
+            c.visible = f.visible;
+            if (!f.brepPath.empty()) {
+                BRep_Builder builder;
+                if (!BRepTools::Read(c.shape, f.brepPath.c_str(), builder) || c.shape.IsNull()) {
+                    return "The geometry of \"" + f.name + "\" couldn't be read.";
+                }
+                c.shown = tessellated(c.shape);
+            }
+            loaded.components.push_back(std::move(c));
         }
-        Model shown;
-        detail::tessellateShape(shape, detail::defaultChordTolerance(shape), shown);
+        if (loaded.components.empty()) loaded = freshState();
+        const int index = (activeIndex >= 0 && std::size_t(activeIndex) < loaded.components.size()) ? activeIndex : 0;
+        loaded.activeId = loaded.components[std::size_t(index)].id;
         std::lock_guard lock(gMutex);
         pushUndo();
-        gState = State{shape, false, shown};
-        out = shown;
+        gState = std::move(loaded);
+        out = combined(gState);
         return {};
     } catch (const Standard_Failure& e) {
         return std::string("Open CASCADE error: ") + e.GetMessageString();
@@ -300,7 +444,7 @@ bool designUndo(Model& out) {
     if (gUndo.empty()) return false;
     gState = gUndo.back();
     gUndo.pop_back();
-    out = gState.shown;
+    out = combined(gState);
     return true;
 }
 

@@ -229,15 +229,75 @@ Java_app_styluscad_NativeCore_designIsMeshOnly(JNIEnv* /*env*/, jobject /*thiz*/
     return scad::designIsMeshOnly() ? JNI_TRUE : JNI_FALSE;
 }
 
+// ---- Components ----
+
+// One line per component: id, name, bodies, visible (0/1), active (0/1), tab separated.
 JNIEXPORT jstring JNICALL
-Java_app_styluscad_NativeCore_saveBrep(JNIEnv* env, jobject /*thiz*/, jstring path) {
-    return toJava(env, scad::designSaveBrep(fromJava(env, path)));
+Java_app_styluscad_NativeCore_components(JNIEnv* env, jobject /*thiz*/) {
+    std::string out;
+    for (const auto& c : scad::designComponents()) {
+        out += std::to_string(c.id) + "\t" + c.name + "\t" + std::to_string(c.bodies) + "\t" +
+               (c.visible ? "1" : "0") + "\t" + (c.active ? "1" : "0") + "\n";
+    }
+    return toJava(env, out);
+}
+
+JNIEXPORT jint JNICALL
+Java_app_styluscad_NativeCore_addComponent(JNIEnv* env, jobject /*thiz*/, jstring name) {
+    scad::Model model;
+    const int id = scad::designAddComponent(fromJava(env, name), model);
+    show(std::move(model));
+    return id;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_app_styluscad_NativeCore_deleteComponent(JNIEnv* /*env*/, jobject /*thiz*/, jint id) {
+    scad::Model model;
+    if (!scad::designDeleteComponent(id, model)) return JNI_FALSE;
+    show(std::move(model));
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_app_styluscad_NativeCore_setActiveComponent(JNIEnv* /*env*/, jobject /*thiz*/, jint id) {
+    scad::designSetActiveComponent(id);
+}
+
+JNIEXPORT void JNICALL
+Java_app_styluscad_NativeCore_setComponentVisible(JNIEnv* /*env*/, jobject /*thiz*/, jint id, jboolean visible) {
+    scad::Model model;
+    scad::designSetComponentVisible(id, visible, model);
+    show(std::move(model));
+}
+
+JNIEXPORT void JNICALL
+Java_app_styluscad_NativeCore_renameComponent(JNIEnv* env, jobject /*thiz*/, jint id, jstring name) {
+    scad::designRenameComponent(id, fromJava(env, name));
+}
+
+// ---- Project files ----
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_saveComponentBrep(JNIEnv* env, jobject /*thiz*/, jint id, jstring path) {
+    return toJava(env, scad::designSaveComponentBrep(id, fromJava(env, path)));
 }
 
 JNIEXPORT jstring JNICALL
-Java_app_styluscad_NativeCore_loadBrep(JNIEnv* env, jobject /*thiz*/, jstring path) {
+Java_app_styluscad_NativeCore_loadComponents(JNIEnv* env, jobject /*thiz*/, jobjectArray names,
+                                             jobjectArray paths, jbooleanArray visible, jint activeIndex) {
+    const jsize n = env->GetArrayLength(names);
+    std::vector<jboolean> vis(static_cast<std::size_t>(n));
+    env->GetBooleanArrayRegion(visible, 0, n, vis.data());
+    std::vector<scad::ComponentFile> files;
+    for (jsize i = 0; i < n; ++i) {
+        auto name = static_cast<jstring>(env->GetObjectArrayElement(names, i));
+        auto path = static_cast<jstring>(env->GetObjectArrayElement(paths, i));
+        files.push_back({fromJava(env, name), fromJava(env, path), vis[std::size_t(i)] != JNI_FALSE});
+        env->DeleteLocalRef(name);
+        env->DeleteLocalRef(path);
+    }
     scad::Model model;
-    const std::string error = scad::designLoadBrep(fromJava(env, path), model);
+    const std::string error = scad::designLoadComponents(files, activeIndex, model);
     if (error.empty()) show(std::move(model));
     return toJava(env, error);
 }

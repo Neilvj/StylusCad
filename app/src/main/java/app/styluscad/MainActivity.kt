@@ -45,6 +45,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.styluscad.feature.BrowserPanel
 import app.styluscad.feature.DesignKind
 import app.styluscad.feature.ExportFormat
 import app.styluscad.feature.allowedOperations
@@ -147,8 +149,22 @@ private fun CadScreen(loadError: String?) {
     var sketchCount by remember { mutableStateOf(0) }
     var extrudeCount by remember { mutableStateOf(0) }
     var designKind by remember { mutableStateOf(DesignKind.Part) }
-    var bodyCount by remember { mutableStateOf(0) }
+    var bodyCount by remember { mutableStateOf(0) } // bodies in the active component
     var newDesignOpen by remember { mutableStateOf(false) }
+
+    // Components (from the C++ core) and which component each sketch belongs to.
+    var components by remember { mutableStateOf(listOf(NativeCore.ComponentInfo(1, "Component 1", 0, true, true))) }
+    val sketchOwner = remember { mutableStateMapOf<Sketch, Int>() }
+    var browserOpen by remember { mutableStateOf(true) }
+    val activeComponent = components.firstOrNull { it.active }
+    suspend fun refreshComponents() {
+        val list = withContext(Dispatchers.Default) { NativeCore.componentList() }
+        components = list
+        bodyCount = list.firstOrNull { it.active }?.bodies ?: 0
+    }
+    /** Sketches drawn and usable: their component is visible and they aren't used up. */
+    fun sketchVisible(s: Sketch): Boolean =
+        s !in sketcher.hidden && components.firstOrNull { it.id == sketchOwner[s] }?.visible != false
 
     // Extrude panel state: the sketch being extruded, options, preview error.
     var extrudeSketch by remember { mutableStateOf<Sketch?>(null) }
@@ -161,12 +177,12 @@ private fun CadScreen(loadError: String?) {
     data class DesignSnapshot(
         val name: String, val timeline: List<String>, val finished: List<Sketch>,
         val hidden: List<Sketch>, val sketches: Int, val extrudes: Int,
-        val kind: DesignKind, val bodies: Int,
+        val kind: DesignKind, val owners: Map<Sketch, Int>,
     )
     val designHistory = remember { mutableStateListOf<DesignSnapshot>() }
     fun rememberDesign() {
         designHistory += DesignSnapshot(modelName, timelineSteps, sketcher.finished.toList(),
-            sketcher.hidden.toList(), sketchCount, extrudeCount, designKind, bodyCount)
+            sketcher.hidden.toList(), sketchCount, extrudeCount, designKind, sketchOwner.toMap())
     }
     @Suppress("UNUSED_VARIABLE") val sketchVersion = sketcher.version
     val p = if (dark) Dark else Light
@@ -189,19 +205,19 @@ private fun CadScreen(loadError: String?) {
         scope.launch {
             val (error, data) = withContext(Dispatchers.IO) { ProjectFile.load(context, uri) }
             val model = if (data != null) withContext(Dispatchers.Default) { NativeCore.currentModel() } else null
-            val bodies = withContext(Dispatchers.Default) { NativeCore.bodyCount() }
             busy = null
             if (data == null || model == null) { importError = error; return@launch }
             rememberDesign()
             sketcher.clearAll()
             sketcher.finished.addAll(data.sketches)
             sketcher.hidden.addAll(data.hidden)
+            sketchOwner.clear(); sketchOwner.putAll(data.owners)
             designKind = data.kind
             modelName = name.substringBeforeLast('.')
             timelineSteps = data.timeline
             sketchCount = data.sketchCount
             extrudeCount = data.extrudeCount
-            bodyCount = bodies
+            refreshComponents()
             viewer?.setModel(model)
             projectUri = uri
         }
@@ -211,7 +227,7 @@ private fun CadScreen(loadError: String?) {
         val data = ProjectData(
             name = modelName, kind = designKind, timeline = timelineSteps,
             sketches = sketcher.finished.toList(), hidden = sketcher.hidden.toSet(),
-            sketchCount = sketchCount, extrudeCount = extrudeCount,
+            owners = sketchOwner.toMap(), sketchCount = sketchCount, extrudeCount = extrudeCount,
         )
         busy = "Saving…"
         scope.launch {
@@ -261,12 +277,12 @@ private fun CadScreen(loadError: String?) {
                 copy.delete()
                 if (error.isEmpty()) null to NativeCore.currentModel() else error to null
             }
-            val bodies = withContext(Dispatchers.Default) { NativeCore.bodyCount() }
             busy = null
             val model = result.second
             if (model != null) {
                 rememberDesign()
-                bodyCount = bodies
+                sketcher.clearAll(); sketchOwner.clear()
+                refreshComponents()
                 viewer?.setModel(model)
                 modelName = name
                 timelineSteps = listOf("Imported")
@@ -324,7 +340,9 @@ private fun CadScreen(loadError: String?) {
     }
 
     fun finishSketch() {
-        if (sketcher.finish() != null) {
+        val done = sketcher.finish()
+        if (done != null) {
+            sketchOwner[done] = activeComponent?.id ?: 1
             sketchCount += 1
             timelineSteps = timelineSteps + "Sketch $sketchCount"
         }
@@ -354,7 +372,11 @@ private fun CadScreen(loadError: String?) {
     }
 
     fun startExtrude() {
-        val sketch = sketcher.finished.lastOrNull { it !in sketcher.hidden } ?: return
+        // The newest usable sketch of the active component.
+        val sketch = sketcher.finished.lastOrNull { sketchVisible(it) && sketchOwner[it] == activeComponent?.id } ?: run {
+            sketcher.message = "The active component has no sketch to extrude. Make a sketch, or activate its component."
+            return
+        }
         if (sketch.profileData().second == 0) {
             sketcher.message = "This sketch has no closed shapes to extrude. Close the outline, or draw a rectangle or circle."
             return
@@ -399,7 +421,7 @@ private fun CadScreen(loadError: String?) {
             val model = result.second
             if (model == null) { extrudeError = result.first; return@launch }
             rememberDesign()
-            bodyCount = withContext(Dispatchers.Default) { NativeCore.bodyCount() }
+            refreshComponents()
             viewer?.clearCutTool()
             viewer?.setModel(model, fit = false)
             extrudeCount += 1
@@ -434,7 +456,8 @@ private fun CadScreen(loadError: String?) {
         )
 
         // Sketches are drawn over the 3D view, in the same pixel space.
-        SketchOverlay(sketcher, camera.value, sketchColors)
+        SketchOverlay(sketcher, camera.value, sketchColors,
+            alsoHidden = sketcher.finished.filter { !sketchVisible(it) }.toSet())
 
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             TopBar(
@@ -454,7 +477,8 @@ private fun CadScreen(loadError: String?) {
                             NativeCore.currentModel()
                         }
                         rememberDesign()
-                        bodyCount = 1
+                        sketcher.clearAll(); sketchOwner.clear()
+                        refreshComponents()
                         viewer?.setModel(model)
                         modelName = "Test bracket"
                         timelineSteps = listOf("Box", "Cylinder", "Cut")
@@ -483,8 +507,9 @@ private fun CadScreen(loadError: String?) {
                             sketchCount = snap.sketches
                             extrudeCount = snap.extrudes
                             designKind = snap.kind
-                            bodyCount = snap.bodies
+                            sketchOwner.clear(); sketchOwner.putAll(snap.owners)
                         }
+                        refreshComponents()
                     }
                 },
                 onRedo = { sketcher.redo() },
@@ -507,6 +532,63 @@ private fun CadScreen(loadError: String?) {
                 modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp),
             )
 
+            if (!sketcher.active) {
+                BrowserPanel(
+                    kind = designKind,
+                    components = components,
+                    sketchCounts = sketcher.finished.groupingBy { sketchOwner[it] ?: 0 }.eachCount(),
+                    open = browserOpen,
+                    colors = sketchColors,
+                    onToggleOpen = { browserOpen = !browserOpen },
+                    onActivate = { id ->
+                        scope.launch {
+                            withContext(Dispatchers.Default) { NativeCore.setActiveComponent(id) }
+                            refreshComponents()
+                        }
+                    },
+                    onToggleVisible = { id ->
+                        val show = components.firstOrNull { it.id == id }?.visible == false
+                        scope.launch {
+                            val model = withContext(Dispatchers.Default) {
+                                NativeCore.setComponentVisible(id, show)
+                                NativeCore.currentModel()
+                            }
+                            viewer?.setModel(model, fit = false)
+                            refreshComponents()
+                        }
+                    },
+                    onAdd = {
+                        scope.launch {
+                            rememberDesign()
+                            val model = withContext(Dispatchers.Default) {
+                                NativeCore.addComponent("Component ${components.size + 1}")
+                                NativeCore.currentModel()
+                            }
+                            viewer?.setModel(model, fit = false)
+                            refreshComponents()
+                        }
+                    },
+                    onRename = { id, name ->
+                        scope.launch {
+                            withContext(Dispatchers.Default) { NativeCore.renameComponent(id, name) }
+                            refreshComponents()
+                        }
+                    },
+                    onDelete = { id ->
+                        scope.launch {
+                            rememberDesign()
+                            val model = withContext(Dispatchers.Default) {
+                                if (NativeCore.deleteComponent(id)) NativeCore.currentModel() else null
+                            }
+                            if (model == null) { designHistory.removeLastOrNull(); return@launch }
+                            viewer?.setModel(model, fit = false)
+                            refreshComponents()
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 12.dp),
+                )
+            }
+
             AxisTriad(camYaw, camPitch, Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 44.dp))
 
             // Left: sketch tools
@@ -526,7 +608,8 @@ private fun CadScreen(loadError: String?) {
             Box(Modifier.align(Alignment.CenterEnd)) {
                 if (!rightOpen) EdgeHandle(p, "‹", "Open solid features", leftEdge = false) { rightOpen = true }
                 AnimatedVisibility(rightOpen, enter = slideInHorizontally { it }, exit = slideOutHorizontally { it }) {
-                    val canExtrude = !sketcher.active && sketcher.finished.any { it !in sketcher.hidden }
+                    val canExtrude = !sketcher.active &&
+                        sketcher.finished.any { sketchVisible(it) && sketchOwner[it] == activeComponent?.id }
                     ToolDrawer(
                         p, "SOLID", SolidTools,
                         enabled = if (canExtrude) setOf("Extrude") else emptySet(),
@@ -540,7 +623,8 @@ private fun CadScreen(loadError: String?) {
             // Design kind and body count under the top bar (outside sketches).
             if (sketcher.sketch == null) {
                 Text(
-                    "${designKind.label} · " + when (bodyCount) { 0 -> "no bodies yet"; 1 -> "1 body"; else -> "$bodyCount bodies" },
+                    "${designKind.label} · active: ${activeComponent?.name ?: "-"} · " +
+                        when (bodyCount) { 0 -> "no bodies yet"; 1 -> "1 body"; else -> "$bodyCount bodies" },
                     color = p.muted, fontSize = 12.sp,
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = 80.dp),
                 )
@@ -639,7 +723,8 @@ private fun CadScreen(loadError: String?) {
                                         sketcher.clearAll()
                                         viewer?.clearModel()
                                         designKind = kind
-                                        bodyCount = 0
+                                        sketchOwner.clear()
+                                        refreshComponents()
                                         projectUri = null
                                         modelName = "Untitled"
                                         timelineSteps = emptyList()

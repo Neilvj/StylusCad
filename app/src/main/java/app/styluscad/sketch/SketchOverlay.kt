@@ -66,7 +66,13 @@ fun formatValue(v: Double): String {
  * active one. Takes no touches itself, apart from the boxes.
  */
 @Composable
-fun SketchOverlay(controller: SketchController, cam: CameraState?, colors: SketchColors, modifier: Modifier = Modifier) {
+fun SketchOverlay(
+    controller: SketchController,
+    cam: CameraState?,
+    colors: SketchColors,
+    modifier: Modifier = Modifier,
+    alsoHidden: Set<Sketch> = emptySet(),
+) {
     val measurer = rememberTextMeasurer()
     @Suppress("UNUSED_VARIABLE") val version = controller.version // redraw on every sketch change
     val active = controller.sketch
@@ -75,7 +81,9 @@ fun SketchOverlay(controller: SketchController, cam: CameraState?, colors: Sketc
 
     Box(modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
-            for (s in controller.finished) if (s !in controller.hidden) drawSketch(s, cam, colors.finished, showPoints = false)
+            for (s in controller.finished) {
+                if (s !in controller.hidden && s !in alsoHidden) drawSketch(s, cam, colors.finished, showPoints = false)
+            }
             if (active != null) {
                 val color = if (active.degreesOfFreedom == 0 && active.entities.isNotEmpty()) colors.constrained else colors.line
                 drawSketch(active, cam, color, showPoints = true)

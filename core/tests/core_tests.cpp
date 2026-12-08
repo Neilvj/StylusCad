@@ -80,11 +80,31 @@ int main() {
         if (!ok) ++failures;
 
         // Project geometry round trip: save, clear, load, same size.
-        err = scad::designSaveBrep("/tmp/scad_test.brep");
+        const int firstId = scad::designComponents().front().id;
+        err = scad::designSaveComponentBrep(firstId, "/tmp/scad_test.brep");
         scad::designClear(shown);
-        const std::string loadErr = scad::designLoadBrep("/tmp/scad_test.brep", shown);
+        const std::string loadErr = scad::designLoadComponents({{"Saved", "/tmp/scad_test.brep", true}}, 0, shown);
         ok = err.empty() && loadErr.empty() && std::abs(shown.mesh.max[2] - 25) < 1e-3;
         std::printf("[%s] BREP save/load: %s %s\n", ok ? "PASS" : "FAIL", err.c_str(), loadErr.c_str());
+        if (!ok) ++failures;
+
+        // Components: a second component gets the next extrude; hiding it
+        // removes it from the view; deleting it is undoable.
+        const int second = scad::designAddComponent("Lid", shown);
+        const std::vector<double> lid = {1, 1, 0, 4, 0, 0, 10, 0, 10, 10, 0, 10};
+        err = scad::designExtrude(0, lid, 3, 40, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+        auto comps = scad::designComponents();
+        ok = err.empty() && comps.size() == 2 && comps[1].bodies == 1 && comps[1].active && comps[0].bodies == 1 &&
+             std::abs(shown.mesh.max[2] - 43) < 1e-3;
+        std::printf("[%s] Second component extrude: %s\n", ok ? "PASS" : "FAIL", err.c_str());
+        if (!ok) ++failures;
+        scad::designSetComponentVisible(second, false, shown);
+        ok = std::abs(shown.mesh.max[2] - 25) < 1e-3;
+        std::printf("[%s] Hide component: z max %.2f\n", ok ? "PASS" : "FAIL", shown.mesh.max[2]);
+        if (!ok) ++failures;
+        ok = scad::designDeleteComponent(second, shown) && scad::designComponents().size() == 1 &&
+             scad::designUndo(shown) && scad::designComponents().size() == 2;
+        std::printf("[%s] Delete + undo component\n", ok ? "PASS" : "FAIL");
         if (!ok) ++failures;
     }
     return failures == 0 ? 0 : 1;
