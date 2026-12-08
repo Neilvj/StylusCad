@@ -256,7 +256,7 @@ std::vector<PlacedComponent> designPlacedComponents() {
     std::lock_guard lock(gMutex);
     std::vector<PlacedComponent> out;
     for (const auto& c : gState.components) {
-        if (c.visible && !c.shape.IsNull()) out.push_back({c.id, c.name, placed(c), c.placement});
+        if (c.visible && !c.shape.IsNull()) out.push_back({c.id, c.name, placed(c), c.placement, c.shape});
     }
     return out;
 }

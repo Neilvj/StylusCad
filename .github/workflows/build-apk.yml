@@ -67,3 +67,38 @@ jobs:
           name: StylusCAD-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+  # The C++ core on Linux, with every check in core/tests (geometry, solver,
+  # extrude, components, joints, export round trips).
+  core-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+
+      - name: Restore Open CASCADE (desktop)
+        id: occt-host
+        uses: actions/cache/restore@v4
+        with:
+          path: third_party/install/occt-host
+          key: occt-host-${{ hashFiles('scripts/common.sh', 'scripts/run_core_tests.sh') }}
+
+      - name: Download dependencies
+        run: bash scripts/fetch_deps.sh
+
+      - name: Build Open CASCADE (desktop)
+        if: steps.occt-host.outputs.cache-hit != 'true'
+        run: bash scripts/run_core_tests.sh --occt-only
+
+      - name: Save Open CASCADE (desktop)
+        if: steps.occt-host.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: third_party/install/occt-host
+          key: ${{ steps.occt-host.outputs.cache-primary-key }}
+
+      - name: Core tests
+        run: bash scripts/run_core_tests.sh

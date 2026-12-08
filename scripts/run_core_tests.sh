@@ -17,6 +17,7 @@ if [ ! -f "$PREFIX/include/opencascade/Standard_Version.hxx" ]; then
   cmake --build "$TP/build/occt-host" --parallel
   cmake --install "$TP/build/occt-host"
 fi
+[ "${1:-}" = "--occt-only" ] && exit 0
 
 cmake -S "$ROOT/core" -B "$TP/build/core-host" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DSCAD_BUILD_TESTS=ON -DSCAD_OCCT_DIR="$PREFIX"

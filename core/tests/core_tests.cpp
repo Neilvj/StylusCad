@@ -181,6 +181,16 @@ int main() {
         ok = err.empty() && std::abs(shown.mesh.max[2] - 15) < 1e-3;
         std::printf("[%s] Revolute joint: %s\n", ok ? "PASS" : "FAIL", err.c_str());
         if (!ok) ++failures;
+
+        // STEP export keeps both components; reading it back gives 2 bodies.
+        err = scad::designExportStep("/tmp/scad_assembly.step");
+        scad::Model back;
+        const std::string readErr = scad::loadModelFile("/tmp/scad_assembly.step", back);
+        ok = err.empty() && readErr.empty() && scad::designBodyCount() == 2 &&
+             std::abs(back.mesh.max[2] - 15) < 1e-2;
+        std::printf("[%s] STEP assembly round trip: %d bodies %s %s\n", ok ? "PASS" : "FAIL", scad::designBodyCount(),
+                    err.c_str(), readErr.c_str());
+        if (!ok) ++failures;
     }
     return failures == 0 ? 0 : 1;
 }

@@ -31,6 +31,7 @@ struct PlacedComponent {
     std::string name;
     TopoDS_Shape shape;  // already placed
     gp_Trsf placement;
+    TopoDS_Shape local;  // in component coordinates
 };
 std::vector<PlacedComponent> designPlacedComponents();
 
