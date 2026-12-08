@@ -22,4 +22,4 @@ fi
 cmake -S "$ROOT/core" -B "$TP/build/core-host" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DSCAD_BUILD_TESTS=ON -DSCAD_OCCT_DIR="$PREFIX"
 cmake --build "$TP/build/core-host" --parallel
-"$TP/build/core-host/core_tests"
+LD_LIBRARY_PATH="$PREFIX/lib:${LD_LIBRARY_PATH:-}" "$TP/build/core-host/core_tests"
