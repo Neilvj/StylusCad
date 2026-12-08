@@ -34,6 +34,7 @@ endforeach()
 add_library(scad_core STATIC
   src/core.cpp
   src/sketch_solver.cpp
+  src/sketch_solve.cpp
   src/tessellate.cpp
   src/model_io.cpp
 )

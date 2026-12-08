@@ -107,4 +107,25 @@ Java_app_styluscad_NativeCore_modelEdges(JNIEnv* env, jobject /*thiz*/) {
     return toJava(env, gModel.edges);
 }
 
+// Result layout: [status, degreesOfFreedom, nConflicting, conflicting..., params...]
+JNIEXPORT jdoubleArray JNICALL
+Java_app_styluscad_NativeCore_solveSketch(JNIEnv* env, jobject /*thiz*/, jdoubleArray jparams,
+                                          jintArray jconstraints, jdoubleArray jvalues) {
+    std::vector<double> params(std::size_t(env->GetArrayLength(jparams)));
+    env->GetDoubleArrayRegion(jparams, 0, jsize(params.size()), params.data());
+    std::vector<int> constraints(std::size_t(env->GetArrayLength(jconstraints)));
+    env->GetIntArrayRegion(jconstraints, 0, jsize(constraints.size()), reinterpret_cast<jint*>(constraints.data()));
+    std::vector<double> values(std::size_t(env->GetArrayLength(jvalues)));
+    env->GetDoubleArrayRegion(jvalues, 0, jsize(values.size()), values.data());
+
+    const scad::SketchResult r = scad::solveSketch(params, constraints, values);
+
+    std::vector<double> out{double(r.status), double(r.degreesOfFreedom), double(r.conflicting.size())};
+    for (int c : r.conflicting) out.push_back(double(c));
+    out.insert(out.end(), params.begin(), params.end());
+    jdoubleArray result = env->NewDoubleArray(jsize(out.size()));
+    env->SetDoubleArrayRegion(result, 0, jsize(out.size()), out.data());
+    return result;
+}
+
 }  // extern "C"

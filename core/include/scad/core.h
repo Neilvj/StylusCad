@@ -58,4 +58,32 @@ Model testPartModel();
 // STL is taken as mm.
 std::string loadModelFile(const std::string& path, Model& out);
 
+// ---- Sketch solving ----
+//
+// The sketch itself lives in Kotlin; this just solves it. Geometry is a flat
+// list of numbers (params): a point is two entries (x then y), a circle
+// radius is one. Each constraint is 5 ints: {type, a, b, 0, 0}, where a and b
+// are param indices (of a point's x, or of a radius), plus one value.
+enum class SketchConstraint : int {
+    Coincident = 1,  // points a, b
+    Horizontal = 2,  // points a, b
+    Vertical = 3,    // points a, b
+    Distance = 4,    // points a, b, value mm
+    Angle = 5,       // line a->b against +X, value radians
+    Radius = 6,      // centre point a, radius param b, value mm
+    FixX = 7,        // point a, value mm
+    FixY = 8,        // point a, value mm
+};
+
+struct SketchResult {
+    int status = 0;                // 0 solved, 1 couldn't solve, 2 conflicting
+    int degreesOfFreedom = -1;     // 0 = fully constrained
+    std::vector<int> conflicting;  // constraint numbers (0-based) in conflict
+};
+
+// Solves in place: params are updated only when solving succeeds.
+SketchResult solveSketch(std::vector<double>& params,
+                         const std::vector<int>& constraints,
+                         const std::vector<double>& values);
+
 }  // namespace scad

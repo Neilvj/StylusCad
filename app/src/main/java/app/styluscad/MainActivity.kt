@@ -57,12 +57,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.styluscad.sketch.SketchColors
+import app.styluscad.sketch.SketchController
+import app.styluscad.sketch.SketchOverlay
+import app.styluscad.sketch.SketchPlane
+import app.styluscad.sketch.SketchTool
 import app.styluscad.viewport.AxisTriad
+import app.styluscad.viewport.CameraState
 import app.styluscad.viewport.CubeColors
 import app.styluscad.viewport.ModelViewer
 import app.styluscad.viewport.ViewCube
 import com.google.android.filament.Filament
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlinx.coroutines.withContext
@@ -118,8 +125,13 @@ private fun CadScreen(loadError: String?) {
     var importError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var camYaw by remember { mutableStateOf(-45.0) }
-    var camPitch by remember { mutableStateOf(35.26) }
+    val camera = remember { mutableStateOf<CameraState?>(null) }
+    val camYaw = camera.value?.yawDeg ?: -45.0
+    val camPitch = camera.value?.pitchDeg ?: 35.26
+    val sketcher = remember { SketchController() }
+    var planeMenuOpen by remember { mutableStateOf(false) }
+    var sketchCount by remember { mutableStateOf(0) }
+    @Suppress("UNUSED_VARIABLE") val sketchVersion = sketcher.version
     val p = if (dark) Dark else Light
     val cubeColors = if (dark) {
         CubeColors(Color(0xFF222831), Color(0xFF3A4350), Color(0xFF8FA3B8), Color(0xFFE6EBF1), p.accent)
@@ -167,6 +179,42 @@ private fun CadScreen(loadError: String?) {
         }
     }
     LaunchedEffect(dark, viewer) { viewer?.setDarkTheme(dark) }
+
+    // While a sketch is open, the pen (and one finger, if switched on) draws.
+    LaunchedEffect(sketcher.active, viewer) {
+        viewer?.drawInput = if (sketcher.active) {
+            { action, x, y -> camera.value?.let { sketcher.onDraw(action, x, y, it) } }
+        } else null
+    }
+    LaunchedEffect(fingerDraw, viewer) { viewer?.fingerDraws = fingerDraw }
+    // Messages fade after a few seconds.
+    LaunchedEffect(sketcher.message) {
+        if (sketcher.message != null) { delay(4000); sketcher.message = null }
+    }
+
+    fun startSketch(plane: SketchPlane) {
+        planeMenuOpen = false
+        sketcher.start(plane)
+        viewer?.showView(plane.view)
+        leftOpen = true
+    }
+
+    fun finishSketch() {
+        if (sketcher.finish() != null) {
+            sketchCount += 1
+            timelineSteps = timelineSteps + "Sketch $sketchCount"
+        }
+    }
+
+    val sketchColors = SketchColors(
+        line = p.accent,
+        constrained = Color(0xFF3FB950),
+        finished = p.muted,
+        text = p.text,
+        muted = p.muted,
+        panel = p.panel,
+        border = p.border,
+    )
     DisposableEffect(Unit) { onDispose { viewer?.destroy() } }
 
     Box(Modifier.fillMaxSize().background(p.background)) {
@@ -174,12 +222,15 @@ private fun CadScreen(loadError: String?) {
             factory = { ctx ->
                 SurfaceView(ctx).also { surface ->
                     viewer = ModelViewer(surface).apply {
-                        onCameraChanged = { yaw, pitch -> camYaw = yaw; camPitch = pitch }
+                        onCameraChanged = { camera.value = it }
                     }
                 }
             },
             modifier = Modifier.fillMaxSize(),
         )
+
+        // Sketches are drawn over the 3D view, in the same pixel space.
+        SketchOverlay(sketcher, camera.value, sketchColors)
 
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             TopBar(
@@ -204,6 +255,24 @@ private fun CadScreen(loadError: String?) {
                     }
                 },
                 onEngineCheck = { menuOpen = false; showChecks = true },
+                onNewDesign = {
+                    menuOpen = false
+                    sketcher.clearAll()
+                    viewer?.clearModel()
+                    modelName = "Untitled"
+                    timelineSteps = emptyList()
+                    sketchCount = 0
+                },
+                sketching = sketcher.active,
+                canUndo = sketcher.active && sketcher.canUndo,
+                canRedo = sketcher.active && sketcher.canRedo,
+                onUndo = { sketcher.undo() },
+                onRedo = { sketcher.redo() },
+                planeMenuOpen = planeMenuOpen,
+                onSketch = { planeMenuOpen = true },
+                onPlaneMenuDismiss = { planeMenuOpen = false },
+                onPlane = { startSketch(it) },
+                onFinishSketch = { finishSketch() },
                 onFingerDraw = { fingerDraw = !fingerDraw },
                 onTheme = { dark = !dark },
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
@@ -224,21 +293,55 @@ private fun CadScreen(loadError: String?) {
             Box(Modifier.align(Alignment.CenterStart)) {
                 if (!leftOpen) EdgeHandle(p, "›", "Open sketch tools", leftEdge = true) { leftOpen = true }
                 AnimatedVisibility(leftOpen, enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }) {
-                    ToolDrawer(p, "SKETCH", SketchTools, "Coming in Phase 4") { leftOpen = false }
+                    ToolDrawer(
+                        p, "SKETCH", SketchTools,
+                        enabled = if (sketcher.active) SketchTool.entries.map { it.label }.toSet() else emptySet(),
+                        selected = if (sketcher.active) sketcher.tool.label else null,
+                        note = if (sketcher.active) "More tools coming" else "Start a sketch first",
+                        onSelect = { label -> SketchTool.entries.firstOrNull { it.label == label }?.let { sketcher.tool = it } },
+                    ) { leftOpen = false }
                 }
             }
             // Right: solid features
             Box(Modifier.align(Alignment.CenterEnd)) {
                 if (!rightOpen) EdgeHandle(p, "‹", "Open solid features", leftEdge = false) { rightOpen = true }
                 AnimatedVisibility(rightOpen, enter = slideInHorizontally { it }, exit = slideOutHorizontally { it }) {
-                    ToolDrawer(p, "SOLID", SolidTools, "Coming in Phases 5–6") { rightOpen = false }
+                    ToolDrawer(p, "SOLID", SolidTools, emptySet(), null, "Coming in Phases 5–6", {}) { rightOpen = false }
                 }
             }
 
-            Timeline(p, timelineSteps, timelineOpen, { timelineOpen = !timelineOpen }, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+            // Sketch status under the top bar.
+            sketcher.sketch?.let { sk ->
+                val dof = sk.degreesOfFreedom
+                val done = dof == 0 && sk.entities.isNotEmpty()
+                val status = when {
+                    sk.entities.isEmpty() -> "Sketch on ${sk.plane.label} · draw with the pen"
+                    done -> "Sketch on ${sk.plane.label} · fully constrained"
+                    else -> "Sketch on ${sk.plane.label} · ${sketcher.tool.label} · $dof degrees of freedom left"
+                }
+                Surface(
+                    color = p.panel, shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, if (done) sketchColors.constrained else p.border),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 76.dp),
+                ) {
+                    Text(status, color = if (done) sketchColors.constrained else p.text, fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                }
+            }
+            sketcher.message?.let {
+                Surface(
+                    color = p.panel, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, Color(0xFFFF9F43)),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp),
+                ) {
+                    Text(it, color = p.text, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                }
+            }
+
+            if (timelineSteps.isNotEmpty()) Timeline(p, timelineSteps, timelineOpen, { timelineOpen = !timelineOpen }, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
 
             Text(
-                "1 finger: orbit · 2 fingers: pan and zoom · double-tap: fit",
+                if (sketcher.active) "Pen: draw · tap a dimension box to type a value · 2 fingers: pan and zoom"
+                else "1 finger: orbit · 2 fingers: pan and zoom · double-tap: fit",
                 color = p.muted, fontSize = 12.sp,
                 modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
             )
@@ -283,6 +386,17 @@ private fun TopBar(
     onOpenFile: () -> Unit,
     onTestPart: () -> Unit,
     onEngineCheck: () -> Unit,
+    onNewDesign: () -> Unit,
+    sketching: Boolean,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    planeMenuOpen: Boolean,
+    onSketch: () -> Unit,
+    onPlaneMenuDismiss: () -> Unit,
+    onPlane: (SketchPlane) -> Unit,
+    onFinishSketch: () -> Unit,
     onFingerDraw: () -> Unit,
     onTheme: () -> Unit,
     modifier: Modifier = Modifier,
@@ -297,6 +411,7 @@ private fun TopBar(
             Box {
                 BarButton(p, "≡", enabled = true, onClick = onMenu)
                 DropdownMenu(expanded = menuOpen, onDismissRequest = onMenuDismiss) {
+                    DropdownMenuItem(text = { Text("New design (empty)") }, onClick = onNewDesign)
                     DropdownMenuItem(text = { Text("Open STEP or STL file…") }, onClick = onOpenFile)
                     DropdownMenuItem(text = { Text("Show test bracket") }, onClick = onTestPart)
                     DropdownMenuItem(text = { Text("Engine check") }, onClick = onEngineCheck)
@@ -304,11 +419,22 @@ private fun TopBar(
             }
             Text(title, color = p.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
                 modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 220.dp))
-            BarButton(p, "Undo", enabled = false) {}
-            BarButton(p, "Redo", enabled = false) {}
+            BarButton(p, "Undo", enabled = canUndo, onClick = onUndo)
+            BarButton(p, "Redo", enabled = canRedo, onClick = onRedo)
             Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(28.dp).background(p.border))
-            BarButton(p, if (fingerDraw) "Finger draw: on" else "Finger draw: off", enabled = true,
-                highlighted = fingerDraw, onClick = onFingerDraw)
+            if (sketching) {
+                BarButton(p, "Finish sketch", enabled = true, highlighted = true, onClick = onFinishSketch)
+            } else {
+                Box {
+                    BarButton(p, "Sketch", enabled = true, onClick = onSketch)
+                    DropdownMenu(expanded = planeMenuOpen, onDismissRequest = onPlaneMenuDismiss) {
+                        SketchPlane.entries.forEach { plane ->
+                            DropdownMenuItem(text = { Text("Sketch on ${plane.label}") }, onClick = { onPlane(plane) })
+                        }
+                    }
+                }
+            }
+            BarButton(p, "Finger draw", enabled = true, highlighted = fingerDraw, onClick = onFingerDraw)
             BarButton(p, if (dark) "Light" else "Dark", enabled = true, onClick = onTheme)
             BarButton(p, "Parameters", enabled = false) {}
         }
@@ -349,7 +475,16 @@ private fun EdgeHandle(p: Palette, arrow: String, description: String, leftEdge:
 }
 
 @Composable
-private fun ToolDrawer(p: Palette, title: String, tools: List<String>, note: String, onClose: () -> Unit) {
+private fun ToolDrawer(
+    p: Palette,
+    title: String,
+    tools: List<String>,
+    enabled: Set<String>,
+    selected: String?,
+    note: String,
+    onSelect: (String) -> Unit,
+    onClose: () -> Unit,
+) {
     Surface(
         color = p.panel,
         shape = RoundedCornerShape(14.dp),
@@ -366,10 +501,16 @@ private fun ToolDrawer(p: Palette, title: String, tools: List<String>, note: Str
                 ) { Text("×", color = p.muted, fontSize = 20.sp) }
             }
             tools.forEach { tool ->
+                val on = tool in enabled
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp)),
-                ) { Text(tool, color = p.muted.copy(alpha = 0.6f), fontSize = 13.sp) }
+                    modifier = Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp))
+                        .background(if (tool == selected) p.selectedFill else Color.Transparent)
+                        .clickable(enabled = on) { onSelect(tool) },
+                ) {
+                    Text(tool, color = if (on) p.text else p.muted.copy(alpha = 0.6f), fontSize = 13.sp,
+                        fontWeight = if (tool == selected) FontWeight.SemiBold else FontWeight.Normal)
+                }
             }
             Text(note, color = p.muted, fontSize = 11.sp, modifier = Modifier.padding(4.dp))
         }

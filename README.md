@@ -7,7 +7,14 @@ the app opens on the dark/light CAD interface with a test bracket in 3D.
 Orbit with one finger (no end stops), pan and zoom with two, double-tap to
 fit. View cube with arrows and home, ground grid with X/Y/Z axes. The menu
 (≡) opens STEP/STL files, switches back to the test bracket and runs the
-engine check. Tool drawers and timeline are visual only.
+engine check, and starts a new empty design.
+
+Sketching: **Sketch** in the top bar, pick XY / XZ / YZ. Draw lines,
+rectangles and circles with the pen (or one finger with Finger draw on).
+Points snap to existing points and to a zoom-dependent grid; lines lock
+horizontal/vertical within 3°. Each new shape shows dimension boxes: tap one,
+type a value, Done. PlaneGCS solves the sketch; fully constrained geometry
+turns green. Undo/Redo work inside a sketch.
 
 Filament materials live in `app/src/main/materials/` and are compiled to
 `app/src/main/assets/materials/` with `scripts/compile_materials.sh`.

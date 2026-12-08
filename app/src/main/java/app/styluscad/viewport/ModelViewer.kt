@@ -74,10 +74,18 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     private var gridVertices: VertexBuffer? = null
     private var gridIndices: IndexBuffer? = null
 
-    /** Called on the main thread whenever the view direction changes. */
-    var onCameraChanged: ((yawDeg: Double, pitchDeg: Double) -> Unit)? = null
-    private var reportedYaw = Double.NaN
-    private var reportedPitch = Double.NaN
+    /** Called on the main thread whenever the camera or view size changes. */
+    var onCameraChanged: ((CameraState) -> Unit)? = null
+    private var reportedCamera: CameraState? = null
+
+    /**
+     * Drawing input for the sketcher: (MotionEvent action, x, y) in view
+     * pixels. When set, the pen draws instead of being ignored, and with
+     * [fingerDraws] one finger draws too (two fingers still pan and zoom).
+     */
+    var drawInput: ((action: Int, x: Float, y: Float) -> Unit)? = null
+    var fingerDraws = false
+    private var fingerDrawing = false
     private val sun = EntityManager.get().create()
     private val indirectLight: IndirectLight
     private var renderable = 0
@@ -281,6 +289,14 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         buildGrid(extent, step)
     }
 
+    /** Empty workspace: removes the model, grid back to its default size. */
+    fun clearModel() {
+        clearMesh()
+        bounds = null
+        buildGrid(100f, 10f)
+        orbit.fit(floatArrayOf(-20f, -20f, 0f, 60f, 60f, 20f), aspect())
+    }
+
     fun fitView() {
         bounds?.let { orbit.fit(it, aspect()) }
     }
@@ -354,14 +370,23 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         if (!uiHelper.isReadyToRender) return
         orbit.update(frameTimeNanos)
         scaleAxes()
-        if (orbit.yawDeg != reportedYaw || orbit.pitchDeg != reportedPitch) {
-            reportedYaw = orbit.yawDeg
-            reportedPitch = orbit.pitchDeg
-            onCameraChanged?.invoke(reportedYaw, reportedPitch)
+        val state = CameraState(
+            eye = orbit.eye(),
+            target = doubleArrayOf(orbit.targetX, orbit.targetY, orbit.targetZ),
+            up = orbit.up(),
+            fovDeg = orbit.fovDeg,
+            widthPx = widthPx,
+            heightPx = heightPx,
+            yawDeg = orbit.yawDeg,
+            pitchDeg = orbit.pitchDeg,
+        )
+        if (state != reportedCamera) {
+            reportedCamera = state
+            onCameraChanged?.invoke(state)
         }
         camera.setProjection(orbit.fovDeg, aspect(), 0.5, 20_000.0, Camera.Fov.VERTICAL)
-        val e = orbit.eye()
-        val u = orbit.up()
+        val e = state.eye
+        val u = state.up
         camera.lookAt(e[0], e[1], e[2], orbit.targetX, orbit.targetY, orbit.targetZ, u[0], u[1], u[2])
         if (renderer.beginFrame(chain, frameTimeNanos)) {
             renderer.render(view)
@@ -624,7 +649,29 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     private var lastTapTime = 0L
 
     private fun onTouch(event: MotionEvent) {
-        if ((0 until event.pointerCount).any { event.getToolType(it) == MotionEvent.TOOL_TYPE_STYLUS }) return
+        val stylus = (0 until event.pointerCount).any { event.getToolType(it) == MotionEvent.TOOL_TYPE_STYLUS }
+        val draw = drawInput
+        if (stylus) {
+            // The pen never moves the camera; it draws when a sketch is open.
+            draw?.invoke(event.actionMasked, event.getX(0), event.getY(0))
+            return
+        }
+        if (draw != null && fingerDraws) {
+            val action = event.actionMasked
+            if (action == MotionEvent.ACTION_DOWN) fingerDrawing = true
+            if (fingerDrawing && event.pointerCount > 1) {
+                // A second finger: stop drawing and pan/zoom instead.
+                draw(MotionEvent.ACTION_CANCEL, event.getX(0), event.getY(0))
+                fingerDrawing = false
+                lastPointers = -1
+            }
+            if (fingerDrawing) {
+                draw(action, event.getX(0), event.getY(0))
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) fingerDrawing = false
+                return
+            }
+            if (action == MotionEvent.ACTION_UP) return
+        }
 
         val n = event.pointerCount
         var cx = 0f; var cy = 0f

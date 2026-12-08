@@ -37,6 +37,12 @@ object NativeCore {
     /** Everything the viewer needs, read in one go. */
     class ModelData(val vertices: FloatArray, val indices: IntArray, val bounds: FloatArray, val edges: FloatArray)
 
+    /**
+     * Solves a sketch (see scad::solveSketch in core.h for the layout).
+     * Returns [status, degreesOfFreedom, nConflicting, conflicting..., params...].
+     */
+    external fun solveSketch(params: DoubleArray, constraints: IntArray, values: DoubleArray): DoubleArray
+
     fun currentModel() = ModelData(modelVertices(), modelIndices(), modelBounds(), modelEdges())
 
     /** Runs every core check. Call from a background thread. */
