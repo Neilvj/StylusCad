@@ -264,6 +264,37 @@ private fun CadScreen(loadError: String?) {
         }
     }
 
+    // Insert another project or a STEP file as a new component (assemblies).
+    val insertFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null || loadError != null) return@rememberLauncherForActivityResult
+        val name = displayName(context, uri) ?: "Part"
+        val ext = name.substringAfterLast('.', "").lowercase()
+        val componentName = name.substringBeforeLast('.')
+        busy = "Inserting $componentName…"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val error = when (ext) {
+                    ProjectFile.EXTENSION -> ProjectFile.insertAsComponent(context, uri, componentName)
+                    "step", "stp" -> {
+                        val copy = File(context.cacheDir, "insert.$ext")
+                        context.contentResolver.openInputStream(uri)?.use { input -> copy.outputStream().use { input.copyTo(it) } }
+                        NativeCore.insertStepComponent(copy.absolutePath, componentName).also { copy.delete() }
+                    }
+                    else -> "Only Stylus CAD projects (.${ProjectFile.EXTENSION}) and STEP files can be inserted as components."
+                }
+                error to (if (error.isEmpty()) NativeCore.currentModel() else null)
+            }
+            busy = null
+            val model = result.second
+            if (model == null) { importError = result.first; return@launch }
+            rememberDesign()
+            refreshComponents()
+            viewer?.setModel(model, fit = false)
+            timelineSteps = timelineSteps + "Insert $componentName"
+            browserOpen = true
+        }
+    }
+
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null || loadError != null) return@rememberLauncherForActivityResult
         val name = displayName(context, uri) ?: "model"
@@ -549,6 +580,15 @@ private fun CadScreen(loadError: String?) {
                 },
                 onEngineCheck = { menuOpen = false; showChecks = true },
                 onExport = { startExport(it) },
+                onInsert = {
+                    menuOpen = false
+                    when {
+                        designKind != DesignKind.Assembly ->
+                            sketcher.message = "Inserting components needs an Assembly design: ≡ › New design… › Assembly."
+                        sketcher.active -> sketcher.message = "Finish the sketch first."
+                        else -> insertFile.launch(arrayOf("*/*"))
+                    }
+                },
                 onSave = { saveProject(askWhere = false) },
                 onSaveAs = { saveProject(askWhere = true) },
                 onNewDesign = { menuOpen = false; newDesignOpen = true },
@@ -852,6 +892,7 @@ private fun TopBar(
     onTestPart: () -> Unit,
     onEngineCheck: () -> Unit,
     onExport: (ExportFormat) -> Unit,
+    onInsert: () -> Unit,
     onSave: () -> Unit,
     onSaveAs: () -> Unit,
     onNewDesign: () -> Unit,
@@ -881,6 +922,7 @@ private fun TopBar(
                 DropdownMenu(expanded = menuOpen, onDismissRequest = onMenuDismiss) {
                     DropdownMenuItem(text = { Text("New design…") }, onClick = onNewDesign)
                     DropdownMenuItem(text = { Text("Open… (project, STEP, STL)") }, onClick = onOpenFile)
+                    DropdownMenuItem(text = { Text("Insert component… (project, STEP)") }, onClick = onInsert)
                     DropdownMenuItem(text = { Text("Save project") }, onClick = onSave)
                     DropdownMenuItem(text = { Text("Save project as…") }, onClick = onSaveAs)
                     ExportFormat.entries.forEach { format ->

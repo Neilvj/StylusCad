@@ -109,6 +109,11 @@ object NativeCore {
     external fun setComponentVisible(id: Int, visible: Boolean)
     external fun renameComponent(id: Int, name: String)
 
+    /** Inserts another design (its .brep files and placements) as one new component. "" or an error. */
+    external fun insertBrepComponent(name: String, paths: Array<String>, placements: DoubleArray): String
+    /** Inserts a STEP file as a new component. "" or an error. */
+    external fun insertStepComponent(path: String, name: String): String
+
     fun componentList(): List<ComponentInfo> = components().lines().filter { it.isNotBlank() }.map { line ->
         val f = line.split('\t')
         ComponentInfo(f[0].toInt(), f[1], f[2].toInt(), f[3] == "1", f[4] == "1",

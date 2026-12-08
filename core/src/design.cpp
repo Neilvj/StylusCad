@@ -237,6 +237,21 @@ TopoDS_Shape designShape() {
     return any ? TopoDS_Shape(all) : TopoDS_Shape();
 }
 
+std::string designAddShapeComponent(const std::string& name, const TopoDS_Shape& shape, Model& out) {
+    if (shape.IsNull()) return "There's nothing to insert.";
+    Component c;
+    c.name = name;
+    c.shape = shape;
+    refreshShown(c);  // placement is identity: inserted at the origin
+    std::lock_guard lock(gMutex);
+    if (gState.meshOnly) return "Components can't be added to an STL mesh design.";
+    pushUndo();
+    c.id = gState.nextId++;
+    gState.components.push_back(std::move(c));
+    out = combined(gState);
+    return {};
+}
+
 }  // namespace detail
 
 void designClear(Model& out) {
@@ -503,6 +518,30 @@ std::string designMoveComponent(int id, double dx, double dy, double dz, int axi
             gState = current;
         }
         return {};
+    } catch (const Standard_Failure& e) {
+        return std::string("Open CASCADE error: ") + e.GetMessageString();
+    }
+}
+
+std::string designInsertBrepComponent(const std::string& name, const std::vector<std::string>& paths,
+                                     const std::vector<double>& placements, Model& out) {
+    try {
+        BRep_Builder builder;
+        TopoDS_Compound all;
+        builder.MakeCompound(all);
+        bool any = false;
+        for (std::size_t i = 0; i < paths.size(); ++i) {
+            TopoDS_Shape shape;
+            if (!BRepTools::Read(shape, paths[i].c_str(), builder) || shape.IsNull()) {
+                return "The geometry of \"" + name + "\" couldn't be read.";
+            }
+            gp_Trsf where;
+            if (placements.size() >= (i + 1) * 12) where = fromMatrix(&placements[i * 12]);
+            builder.Add(all, shape.Moved(TopLoc_Location(where)));
+            any = true;
+        }
+        if (!any) return "That design has no bodies to insert.";
+        return detail::designAddShapeComponent(name, all, out);
     } catch (const Standard_Failure& e) {
         return std::string("Open CASCADE error: ") + e.GetMessageString();
     }

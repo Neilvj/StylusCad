@@ -158,6 +158,14 @@ void designSetActiveComponent(int id);
 void designSetComponentVisible(int id, bool visible, Model& out);
 void designRenameComponent(int id, const std::string& name);
 
+// Inserts another design as one new component at the origin: its
+// components' .brep files with their placements (12 numbers each).
+std::string designInsertBrepComponent(const std::string& name, const std::vector<std::string>& paths,
+                                     const std::vector<double>& placements, Model& out);
+
+// Inserts a STEP file as a new component at the origin.
+std::string designInsertStepComponent(const std::string& path, const std::string& name, Model& out);
+
 // Positions a component: rotates it by angleDeg about a world axis
 // (0 = X, 1 = Y, 2 = Z) through its centre, then moves it by dx, dy, dz mm.
 // Its sketches move with it. commit = false previews. "" or an error.

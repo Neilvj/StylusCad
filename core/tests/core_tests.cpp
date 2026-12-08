@@ -120,6 +120,18 @@ int main() {
         ok = err.empty() && std::abs(shown.mesh.max[2] - 55) < 1e-3;
         std::printf("[%s] Extrude on moved component: z max %.2f %s\n", ok ? "PASS" : "FAIL", shown.mesh.max[2], err.c_str());
         if (!ok) ++failures;
+
+        // Insert a saved component (the lid, raised 100 mm) as a new component.
+        const int lidId = scad::designComponents()[1].id;
+        err = scad::designSaveComponentBrep(lidId, "/tmp/scad_lid.brep");
+        const std::vector<double> up = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 100};
+        const std::size_t before = scad::designComponents().size();
+        err += scad::designInsertBrepComponent("Inserted lid", {"/tmp/scad_lid.brep"}, up, shown);
+        comps = scad::designComponents();
+        ok = err.empty() && comps.size() == before + 1 && comps.back().bodies == 1 && !comps.back().active &&
+             std::abs(shown.mesh.max[2] - 145) < 1e-3;
+        std::printf("[%s] Insert design as component: z max %.2f %s\n", ok ? "PASS" : "FAIL", shown.mesh.max[2], err.c_str());
+        if (!ok) ++failures;
     }
     return failures == 0 ? 0 : 1;
 }

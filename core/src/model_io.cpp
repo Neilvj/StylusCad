@@ -26,16 +26,23 @@ std::string lowerExtension(const std::string& path) {
     return ext;
 }
 
-std::string loadStep(const std::string& path, Model& out) {
+// Reads a STEP file's shape (mm). Returns "" or an error.
+std::string readStep(const std::string& path, TopoDS_Shape& shape) {
     STEPControl_Reader reader;
     if (reader.ReadFile(path.c_str()) != IFSelect_RetDone) {
         return "Couldn't read this STEP file.";
     }
     reader.TransferRoots();
-    const TopoDS_Shape shape = reader.OneShape();
+    shape = reader.OneShape();
     if (shape.IsNull()) {
         return "The STEP file has no solids or surfaces in it.";
     }
+    return {};
+}
+
+std::string loadStep(const std::string& path, Model& out) {
+    TopoDS_Shape shape;
+    if (std::string error = readStep(path, shape); !error.empty()) return error;
     detail::tessellateShape(shape, detail::defaultChordTolerance(shape), out);
     if (out.mesh.indices.empty()) {
         return "The STEP file has no surfaces that can be shown.";
@@ -86,6 +93,16 @@ std::string loadStl(const std::string& path, Model& out) {
 }
 
 }  // namespace
+
+std::string designInsertStepComponent(const std::string& path, const std::string& name, Model& out) {
+    try {
+        TopoDS_Shape shape;
+        if (std::string error = readStep(path, shape); !error.empty()) return error;
+        return detail::designAddShapeComponent(name, shape, out);
+    } catch (const Standard_Failure& e) {
+        return std::string("Open CASCADE error: ") + e.GetMessageString();
+    }
+}
 
 std::string loadModelFile(const std::string& path, Model& out) {
     try {

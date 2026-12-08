@@ -181,6 +181,52 @@ object ProjectFile {
         }
     }
 
+    /**
+     * Inserts another project into the current design as one new component
+     * (its bodies, where they were placed; sketches are left behind).
+     * Call from a worker thread. Returns "" or an error message.
+     */
+    fun insertAsComponent(context: Context, uri: Uri, name: String): String {
+        val temp = ArrayList<File>()
+        try {
+            var json: JSONObject? = null
+            val files = HashMap<String, File>()
+            val input = context.contentResolver.openInputStream(uri) ?: return "The file couldn't be opened."
+            ZipInputStream(input).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    when {
+                        entry.name == "project.json" -> json = JSONObject(zip.readBytes().decodeToString())
+                        entry.name.startsWith("components/") && entry.name.endsWith(".brep") -> {
+                            val file = File(context.cacheDir, "insert_${files.size}.brep").also { temp += it }
+                            file.outputStream().use { zip.copyTo(it) }
+                            files[entry.name] = file
+                        }
+                    }
+                }
+            }
+            val project = json ?: return "This isn't a Stylus CAD project."
+            if (project.optString("format") != FORMAT) return "This isn't a Stylus CAD project."
+            val comps = project.getJSONArray("components")
+            val paths = ArrayList<String>()
+            val placements = ArrayList<Double>()
+            for (i in 0 until comps.length()) {
+                val c = comps.getJSONObject(i)
+                if (c.isNull("geometry") || !c.optBoolean("visible", true)) continue
+                val file = files[c.optString("geometry")] ?: continue
+                paths += file.absolutePath
+                val t = c.optJSONArray("transform")
+                for (k in 0 until 12) placements += if (t != null && t.length() >= 12) t.getDouble(k) else NativeCore.IDENTITY[k]
+            }
+            if (paths.isEmpty()) return "That design has no bodies to insert."
+            return NativeCore.insertBrepComponent(name, paths.toTypedArray(), placements.toDoubleArray())
+        } catch (e: Exception) {
+            return e.message ?: "The design couldn't be inserted."
+        } finally {
+            temp.forEach { it.delete() }
+        }
+    }
+
     // ---- Sketches as JSON: points by index (0 is the fixed origin) ----
 
     private fun sketchToJson(s: Sketch, hidden: Boolean): JSONObject {

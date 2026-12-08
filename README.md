@@ -38,6 +38,10 @@ Move (Solid drawer): moves the active component by X/Y/Z mm and rotates it
 about a world axis through its centre, previewed as you type. Its sketches
 and later extrudes follow it. Placements are saved in project files.
 
+Insert component… (Assembly designs): brings another .stcad project (its
+visible bodies, where they were placed) or a STEP file in as one new
+component at the origin. Position it with Move.
+
 Filament materials live in `app/src/main/materials/` and are compiled to
 `app/src/main/assets/materials/` with `scripts/compile_materials.sh`.
 

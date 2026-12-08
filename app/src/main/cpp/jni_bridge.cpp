@@ -324,4 +324,30 @@ Java_app_styluscad_NativeCore_loadComponents(JNIEnv* env, jobject /*thiz*/, jobj
     return toJava(env, error);
 }
 
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_insertBrepComponent(JNIEnv* env, jobject /*thiz*/, jstring name, jobjectArray paths,
+                                                  jdoubleArray placements) {
+    std::vector<std::string> files;
+    const jsize n = env->GetArrayLength(paths);
+    for (jsize i = 0; i < n; ++i) {
+        auto path = static_cast<jstring>(env->GetObjectArrayElement(paths, i));
+        files.push_back(fromJava(env, path));
+        env->DeleteLocalRef(path);
+    }
+    std::vector<double> place(static_cast<std::size_t>(env->GetArrayLength(placements)));
+    env->GetDoubleArrayRegion(placements, 0, jsize(place.size()), place.data());
+    scad::Model model;
+    const std::string error = scad::designInsertBrepComponent(fromJava(env, name), files, place, model);
+    if (error.empty()) show(std::move(model));
+    return toJava(env, error);
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_insertStepComponent(JNIEnv* env, jobject /*thiz*/, jstring path, jstring name) {
+    scad::Model model;
+    const std::string error = scad::designInsertStepComponent(fromJava(env, path), fromJava(env, name), model);
+    if (error.empty()) show(std::move(model));
+    return toJava(env, error);
+}
+
 }  // extern "C"
