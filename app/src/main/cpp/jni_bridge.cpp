@@ -209,4 +209,14 @@ Java_app_styluscad_NativeCore_export3mfModel(JNIEnv* env, jobject /*thiz*/, jstr
     return toJava(env, scad::designExport3mfModel(fromJava(env, path)));
 }
 
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_exportObj(JNIEnv* env, jobject /*thiz*/, jstring path) {
+    return toJava(env, scad::designExportObj(fromJava(env, path)));
+}
+
+JNIEXPORT jint JNICALL
+Java_app_styluscad_NativeCore_bodyCount(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return scad::designBodyCount();
+}
+
 }  // extern "C"

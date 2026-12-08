@@ -26,6 +26,22 @@ import app.styluscad.sketch.SketchColors
 
 enum class ExtrudeOp(val label: String, val code: Int) { NewBody("New body", 0), Join("Join", 1), Cut("Cut", 2) }
 
+/**
+ * Single part: one body; once it exists, extrudes join or cut it.
+ * Multi-part: extrudes can also start new, separate bodies.
+ */
+enum class DesignKind(val label: String, val description: String) {
+    SinglePart("Single part", "One body. Extrudes join it or cut it."),
+    MultiPart("Multi-part", "Several separate bodies, e.g. parts that fit together."),
+}
+
+/** Operations offered for a design of this kind with this many bodies. */
+fun allowedOperations(kind: DesignKind, bodies: Int): List<ExtrudeOp> = when {
+    bodies == 0 -> listOf(ExtrudeOp.NewBody)
+    kind == DesignKind.SinglePart -> listOf(ExtrudeOp.Join, ExtrudeOp.Cut)
+    else -> ExtrudeOp.entries
+}
+
 /** Which value the keypad is typing into. */
 enum class ExtrudeField { Distance, Offset }
 
@@ -56,6 +72,7 @@ data class ExtrudeSettings(
 @Composable
 fun ExtrudePanel(
     title: String,
+    operations: List<ExtrudeOp>,
     settings: ExtrudeSettings,
     error: String?,
     colors: SketchColors,
@@ -77,7 +94,7 @@ fun ExtrudePanel(
         Text(title, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
 
         Label("Operation", colors)
-        Segmented(ExtrudeOp.entries.map { it.label }, settings.operation.label, colors) { label ->
+        Segmented(operations.map { it.label }, settings.operation.label, colors) { label ->
             onChange(settings.copy(operation = ExtrudeOp.entries.first { it.label == label }))
         }
 

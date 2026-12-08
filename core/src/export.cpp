@@ -65,27 +65,34 @@ std::string designExportStl(const std::string& path) {
     });
 }
 
-std::string designExport3mfModel(const std::string& path) {
-    return guarded([&]() -> std::string {
-        const TopoDS_Shape shape = detail::designShape();
-        if (shape.IsNull()) return "There's no solid to export yet.";
-        BRepMesh_IncrementalMesh(shape, exportTolerance(shape), Standard_False, 0.2, Standard_True);
+namespace {
 
-        // One mesh for the whole design, with shared corners welded, so
-        // slicers see a closed (watertight) surface.
-        std::vector<double> xyz;
-        std::vector<std::uint32_t> tris;
+// One welded triangle mesh per body (solid), so slicers see closed surfaces.
+struct Welded {
+    std::vector<double> xyz;
+    std::vector<std::uint32_t> tris;
+};
+
+std::vector<Welded> weldedBodies(const TopoDS_Shape& shape) {
+    BRepMesh_IncrementalMesh(shape, exportTolerance(shape), Standard_False, 0.2, Standard_True);
+    std::vector<TopoDS_Shape> bodies;
+    for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) bodies.push_back(it.Current());
+    if (bodies.empty()) bodies.push_back(shape);  // surfaces only: one mesh
+
+    std::vector<Welded> out;
+    for (const TopoDS_Shape& body : bodies) {
+        Welded w;
         std::map<std::tuple<long long, long long, long long>, std::uint32_t> weld;
         auto vertex = [&](const gp_Pnt& p) {
             const auto key = std::make_tuple(std::llround(p.X() * 1e4), std::llround(p.Y() * 1e4), std::llround(p.Z() * 1e4));
-            auto it = weld.find(key);
-            if (it != weld.end()) return it->second;
-            const auto index = std::uint32_t(xyz.size() / 3);
-            xyz.insert(xyz.end(), {p.X(), p.Y(), p.Z()});
+            auto found = weld.find(key);
+            if (found != weld.end()) return found->second;
+            const auto index = std::uint32_t(w.xyz.size() / 3);
+            w.xyz.insert(w.xyz.end(), {p.X(), p.Y(), p.Z()});
             weld.emplace(key, index);
             return index;
         };
-        for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        for (TopExp_Explorer it(body, TopAbs_FACE); it.More(); it.Next()) {
             const TopoDS_Face face = TopoDS::Face(it.Current());
             TopLoc_Location loc;
             const Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(face, loc);
@@ -99,32 +106,87 @@ std::string designExport3mfModel(const std::string& path) {
                 const std::uint32_t i = vertex(tri->Node(a).Transformed(trsf));
                 const std::uint32_t j = vertex(tri->Node(b).Transformed(trsf));
                 const std::uint32_t k = vertex(tri->Node(c).Transformed(trsf));
-                if (i != j && j != k && i != k) tris.insert(tris.end(), {i, j, k});
+                if (i != j && j != k && i != k) w.tris.insert(w.tris.end(), {i, j, k});
             }
         }
-        if (tris.empty()) return "The design has no surfaces to export.";
+        if (!w.tris.empty()) out.push_back(std::move(w));
+    }
+    return out;
+}
+
+}  // namespace
+
+std::string designExport3mfModel(const std::string& path) {
+    return guarded([&]() -> std::string {
+        const TopoDS_Shape shape = detail::designShape();
+        if (shape.IsNull()) return "There's no solid to export yet.";
+        const std::vector<Welded> bodies = weldedBodies(shape);
+        if (bodies.empty()) return "The design has no surfaces to export.";
 
         std::ofstream out(path, std::ios::binary);
         if (!out) return "The 3MF file couldn't be written.";
         out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                "<model unit=\"millimeter\" xml:lang=\"en-US\" "
                "xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n"
-               " <metadata name=\"Application\">Stylus CAD</metadata>\n"
-               " <resources>\n  <object id=\"1\" type=\"model\">\n   <mesh>\n    <vertices>\n";
+               " <metadata name=\"Application\">Stylus CAD</metadata>\n <resources>\n";
         char line[160];
-        for (std::size_t v = 0; v < xyz.size(); v += 3) {
-            std::snprintf(line, sizeof line, "     <vertex x=\"%.5f\" y=\"%.5f\" z=\"%.5f\"/>\n", xyz[v], xyz[v + 1], xyz[v + 2]);
-            out << line;
+        for (std::size_t b = 0; b < bodies.size(); ++b) {
+            out << "  <object id=\"" << (b + 1) << "\" name=\"Body " << (b + 1) << "\" type=\"model\">\n"
+                << "   <mesh>\n    <vertices>\n";
+            const Welded& w = bodies[b];
+            for (std::size_t v = 0; v < w.xyz.size(); v += 3) {
+                std::snprintf(line, sizeof line, "     <vertex x=\"%.5f\" y=\"%.5f\" z=\"%.5f\"/>\n", w.xyz[v], w.xyz[v + 1], w.xyz[v + 2]);
+                out << line;
+            }
+            out << "    </vertices>\n    <triangles>\n";
+            for (std::size_t t = 0; t < w.tris.size(); t += 3) {
+                std::snprintf(line, sizeof line, "     <triangle v1=\"%u\" v2=\"%u\" v3=\"%u\"/>\n", w.tris[t], w.tris[t + 1], w.tris[t + 2]);
+                out << line;
+            }
+            out << "    </triangles>\n   </mesh>\n  </object>\n";
         }
-        out << "    </vertices>\n    <triangles>\n";
-        for (std::size_t t = 0; t < tris.size(); t += 3) {
-            std::snprintf(line, sizeof line, "     <triangle v1=\"%u\" v2=\"%u\" v3=\"%u\"/>\n", tris[t], tris[t + 1], tris[t + 2]);
-            out << line;
-        }
-        out << "    </triangles>\n   </mesh>\n  </object>\n </resources>\n"
-               " <build>\n  <item objectid=\"1\"/>\n </build>\n</model>\n";
+        out << " </resources>\n <build>\n";
+        for (std::size_t b = 0; b < bodies.size(); ++b) out << "  <item objectid=\"" << (b + 1) << "\"/>\n";
+        out << " </build>\n</model>\n";
         return out.good() ? std::string() : std::string("The 3MF file couldn't be written.");
     });
+}
+
+std::string designExportObj(const std::string& path) {
+    return guarded([&]() -> std::string {
+        const TopoDS_Shape shape = detail::designShape();
+        if (shape.IsNull()) return "There's no solid to export yet.";
+        const std::vector<Welded> bodies = weldedBodies(shape);
+        if (bodies.empty()) return "The design has no surfaces to export.";
+
+        std::ofstream out(path, std::ios::binary);
+        if (!out) return "The OBJ file couldn't be written.";
+        out << "# Stylus CAD export, units: millimetres\n";
+        char line[160];
+        std::size_t base = 1;  // OBJ vertex numbers start at 1 and run on across objects
+        for (std::size_t b = 0; b < bodies.size(); ++b) {
+            const Welded& w = bodies[b];
+            out << "o Body_" << (b + 1) << "\n";
+            for (std::size_t v = 0; v < w.xyz.size(); v += 3) {
+                std::snprintf(line, sizeof line, "v %.5f %.5f %.5f\n", w.xyz[v], w.xyz[v + 1], w.xyz[v + 2]);
+                out << line;
+            }
+            for (std::size_t t = 0; t < w.tris.size(); t += 3) {
+                std::snprintf(line, sizeof line, "f %zu %zu %zu\n", base + w.tris[t], base + w.tris[t + 1], base + w.tris[t + 2]);
+                out << line;
+            }
+            base += w.xyz.size() / 3;
+        }
+        return out.good() ? std::string() : std::string("The OBJ file couldn't be written.");
+    });
+}
+
+int designBodyCount() {
+    const TopoDS_Shape shape = detail::designShape();
+    if (shape.IsNull()) return 0;
+    int n = 0;
+    for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) ++n;
+    return n;
 }
 
 }  // namespace scad

@@ -73,6 +73,11 @@ object NativeCore {
     /** Writes only the 3D/3dmodel.model XML; Exporter zips the 3MF. */
     external fun export3mfModel(path: String): String
 
+    external fun exportObj(path: String): String
+
+    /** Number of separate solid bodies in the committed design. */
+    external fun bodyCount(): Int
+
     fun currentModel() = ModelData(modelVertices(), modelIndices(), modelBounds(), modelEdges())
 
     /** Runs every core check. Call from a background thread. */

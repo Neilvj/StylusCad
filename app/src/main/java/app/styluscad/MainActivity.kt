@@ -58,7 +58,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.styluscad.feature.DesignKind
 import app.styluscad.feature.ExportFormat
+import app.styluscad.feature.allowedOperations
 import app.styluscad.feature.ExtrudeOp
 import app.styluscad.feature.ExtrudePanel
 import app.styluscad.feature.Exporter
@@ -142,6 +144,9 @@ private fun CadScreen(loadError: String?) {
     var planeMenuOpen by remember { mutableStateOf(false) }
     var sketchCount by remember { mutableStateOf(0) }
     var extrudeCount by remember { mutableStateOf(0) }
+    var designKind by remember { mutableStateOf(DesignKind.SinglePart) }
+    var bodyCount by remember { mutableStateOf(0) }
+    var newDesignOpen by remember { mutableStateOf(false) }
 
     // Extrude panel state: the sketch being extruded, options, preview error.
     var extrudeSketch by remember { mutableStateOf<Sketch?>(null) }
@@ -154,11 +159,12 @@ private fun CadScreen(loadError: String?) {
     data class DesignSnapshot(
         val name: String, val timeline: List<String>, val finished: List<Sketch>,
         val hidden: List<Sketch>, val sketches: Int, val extrudes: Int,
+        val kind: DesignKind, val bodies: Int,
     )
     val designHistory = remember { mutableStateListOf<DesignSnapshot>() }
     fun rememberDesign() {
         designHistory += DesignSnapshot(modelName, timelineSteps, sketcher.finished.toList(),
-            sketcher.hidden.toList(), sketchCount, extrudeCount)
+            sketcher.hidden.toList(), sketchCount, extrudeCount, designKind, bodyCount)
     }
     @Suppress("UNUSED_VARIABLE") val sketchVersion = sketcher.version
     val p = if (dark) Dark else Light
@@ -188,10 +194,13 @@ private fun CadScreen(loadError: String?) {
                 copy.delete()
                 if (error.isEmpty()) null to NativeCore.currentModel() else error to null
             }
+            val bodies = withContext(Dispatchers.Default) { NativeCore.bodyCount() }
             busy = null
             val model = result.second
             if (model != null) {
                 rememberDesign()
+                bodyCount = bodies
+                if (bodies > 1) designKind = DesignKind.MultiPart
                 viewer?.setModel(model)
                 modelName = name
                 timelineSteps = listOf("Imported")
@@ -285,7 +294,8 @@ private fun CadScreen(loadError: String?) {
         }
         rightOpen = false
         extrudeSketch = sketch
-        extrudeSettings = ExtrudeSettings()
+        val ops = allowedOperations(designKind, bodyCount)
+        extrudeSettings = ExtrudeSettings(operation = if (ExtrudeOp.Join in ops) ExtrudeOp.Join else ops.first())
         extrudeError = null
         previewExtrude(extrudeSettings)
     }
@@ -322,6 +332,7 @@ private fun CadScreen(loadError: String?) {
             val model = result.second
             if (model == null) { extrudeError = result.first; return@launch }
             rememberDesign()
+            bodyCount = withContext(Dispatchers.Default) { NativeCore.bodyCount() }
             viewer?.clearCutTool()
             viewer?.setModel(model, fit = false)
             extrudeCount += 1
@@ -376,6 +387,7 @@ private fun CadScreen(loadError: String?) {
                             NativeCore.currentModel()
                         }
                         rememberDesign()
+                        bodyCount = 1
                         viewer?.setModel(model)
                         modelName = "Test bracket"
                         timelineSteps = listOf("Box", "Cylinder", "Cut")
@@ -383,19 +395,7 @@ private fun CadScreen(loadError: String?) {
                 },
                 onEngineCheck = { menuOpen = false; showChecks = true },
                 onExport = { startExport(it) },
-                onNewDesign = {
-                    menuOpen = false
-                    scope.launch {
-                        withContext(Dispatchers.Default) { NativeCore.newDesign() }
-                        rememberDesign()
-                        sketcher.clearAll()
-                        viewer?.clearModel()
-                        modelName = "Untitled"
-                        timelineSteps = emptyList()
-                        sketchCount = 0
-                        extrudeCount = 0
-                    }
-                },
+                onNewDesign = { menuOpen = false; newDesignOpen = true },
                 sketching = sketcher.active,
                 canUndo = if (sketcher.active) sketcher.canUndo else designHistory.isNotEmpty() && extrudeSketch == null,
                 canRedo = sketcher.active && sketcher.canRedo,
@@ -413,6 +413,8 @@ private fun CadScreen(loadError: String?) {
                             sketcher.hidden.clear(); sketcher.hidden.addAll(snap.hidden)
                             sketchCount = snap.sketches
                             extrudeCount = snap.extrudes
+                            designKind = snap.kind
+                            bodyCount = snap.bodies
                         }
                     }
                 },
@@ -466,6 +468,15 @@ private fun CadScreen(loadError: String?) {
                 }
             }
 
+            // Design kind and body count under the top bar (outside sketches).
+            if (sketcher.sketch == null) {
+                Text(
+                    "${designKind.label} · " + when (bodyCount) { 0 -> "no bodies yet"; 1 -> "1 body"; else -> "$bodyCount bodies" },
+                    color = p.muted, fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 80.dp),
+                )
+            }
+
             // Sketch status under the top bar.
             sketcher.sketch?.let { sk ->
                 val dof = sk.degreesOfFreedom
@@ -506,6 +517,7 @@ private fun CadScreen(loadError: String?) {
                 val number = sketcher.finished.indexOf(sk) + 1
                 ExtrudePanel(
                     title = "Extrude · Sketch $number (${sk.plane.name})",
+                    operations = allowedOperations(designKind, bodyCount),
                     settings = extrudeSettings,
                     error = extrudeError,
                     colors = sketchColors,
@@ -538,6 +550,44 @@ private fun CadScreen(loadError: String?) {
         }
 
         if (showChecks) EngineChecksDialog(loadError) { showChecks = false }
+        if (newDesignOpen) {
+            AlertDialog(
+                onDismissRequest = { newDesignOpen = false },
+                confirmButton = {},
+                dismissButton = { TextButton(onClick = { newDesignOpen = false }) { Text("Cancel") } },
+                title = { Text("New design") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DesignKind.entries.forEach { kind ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, p.border),
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    newDesignOpen = false
+                                    scope.launch {
+                                        withContext(Dispatchers.Default) { NativeCore.newDesign() }
+                                        rememberDesign()
+                                        sketcher.clearAll()
+                                        viewer?.clearModel()
+                                        designKind = kind
+                                        bodyCount = 0
+                                        modelName = "Untitled"
+                                        timelineSteps = emptyList()
+                                        sketchCount = 0
+                                        extrudeCount = 0
+                                    }
+                                },
+                            ) {
+                                Column(Modifier.padding(14.dp)) {
+                                    Text(kind.label, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                                    Text(kind.description, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+        }
         importError?.let { message ->
             AlertDialog(
                 onDismissRequest = { importError = null },
@@ -587,7 +637,7 @@ private fun TopBar(
             Box {
                 BarButton(p, "≡", enabled = true, onClick = onMenu)
                 DropdownMenu(expanded = menuOpen, onDismissRequest = onMenuDismiss) {
-                    DropdownMenuItem(text = { Text("New design (empty)") }, onClick = onNewDesign)
+                    DropdownMenuItem(text = { Text("New design…") }, onClick = onNewDesign)
                     DropdownMenuItem(text = { Text("Open STEP or STL file…") }, onClick = onOpenFile)
                     ExportFormat.entries.forEach { format ->
                         DropdownMenuItem(text = { Text("Export ${format.label}…") }, onClick = { onExport(format) })

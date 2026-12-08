@@ -19,7 +19,11 @@ turns green. Undo/Redo work inside a sketch.
 Extrude (Solid drawer): New body / Join / Cut, one side or symmetric,
 flip, distance and start offset on the keypad, live preview (cut tool shown
 see-through orange). Export from the menu: STL (binary), 3MF (welded,
-watertight mesh, mm) and STEP (AP214, mm).
+watertight mesh per body, mm), OBJ (one object per body, mm) and STEP
+(AP214, mm).
+
+New design… asks for Single part (one body: extrudes join or cut) or
+Multi-part (extrudes may also start new bodies).
 
 Filament materials live in `app/src/main/materials/` and are compiled to
 `app/src/main/assets/materials/` with `scripts/compile_materials.sh`.

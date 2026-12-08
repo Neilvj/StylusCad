@@ -101,8 +101,14 @@ std::string designExportStep(const std::string& path);
 std::string designExportStl(const std::string& path);
 
 // The 3D/3dmodel.model part of a 3MF file (the app zips it up): one
-// welded triangle mesh per body, millimetres.
+// welded triangle mesh (object) per body, millimetres.
 std::string designExport3mfModel(const std::string& path);
+
+// Wavefront OBJ: one welded mesh ("o Body_N") per body, millimetres.
+std::string designExportObj(const std::string& path);
+
+// Number of separate solid bodies in the design.
+int designBodyCount();
 
 // Steps back one committed change. False when there's nothing to undo.
 bool designUndo(Model& out);

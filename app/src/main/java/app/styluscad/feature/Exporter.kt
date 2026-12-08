@@ -8,7 +8,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 enum class ExportFormat(val label: String, val extension: String) {
-    Stl("STL", "stl"), ThreeMf("3MF", "3mf"), Step("STEP", "step")
+    Stl("STL", "stl"), ThreeMf("3MF", "3mf"), Obj("OBJ", "obj"), Step("STEP", "step")
 }
 
 /**
@@ -23,6 +23,7 @@ object Exporter {
             val error = when (format) {
                 ExportFormat.Step -> NativeCore.exportStep(temp.absolutePath)
                 ExportFormat.Stl -> NativeCore.exportStl(temp.absolutePath)
+                ExportFormat.Obj -> NativeCore.exportObj(temp.absolutePath)
                 ExportFormat.ThreeMf -> write3mf(temp)
             }
             if (error.isNotEmpty()) return error
