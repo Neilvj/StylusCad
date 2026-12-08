@@ -434,6 +434,12 @@ private fun CadScreen(loadError: String?) {
         } else null
     }
     LaunchedEffect(fingerDraw, viewer) { viewer?.fingerDraws = fingerDraw }
+    // A hovering pen previews Trim before it touches.
+    LaunchedEffect(sketcher.active, viewer) {
+        viewer?.hoverInput = if (sketcher.active) {
+            { x, y -> val cam = camera.value; if (x == null || y == null || cam == null) sketcher.endHover() else sketcher.hover(x, y, cam) }
+        } else null
+    }
     // Messages fade after a few seconds.
     LaunchedEffect(sketcher.message) {
         if (sketcher.message != null) { delay(4000); sketcher.message = null }

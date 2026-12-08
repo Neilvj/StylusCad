@@ -89,6 +89,8 @@ class ModelViewer(private val surfaceView: SurfaceView) {
      * [fingerDraws] one finger draws too (two fingers still pan and zoom).
      */
     var drawInput: ((action: Int, x: Float, y: Float) -> Unit)? = null
+    /** The pen hovering over the screen (x, y), or null when it leaves. */
+    var hoverInput: ((x: Float?, y: Float?) -> Unit)? = null
     var fingerDraws = false
     private var fingerDrawing = false
 
@@ -187,6 +189,17 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         }
         uiHelper.attachTo(surfaceView)
         surfaceView.setOnTouchListener { _, event -> onTouch(event); true }
+        surfaceView.setOnGenericMotionListener { _, event ->
+            val hover = hoverInput
+            when {
+                hover == null -> false
+                event.actionMasked == MotionEvent.ACTION_HOVER_MOVE || event.actionMasked == MotionEvent.ACTION_HOVER_ENTER -> {
+                    hover(event.x, event.y); true
+                }
+                event.actionMasked == MotionEvent.ACTION_HOVER_EXIT -> { hover(null, null); true }
+                else -> false
+            }
+        }
         choreographer.postFrameCallback(frameCallback)
     }
 

@@ -99,6 +99,23 @@ fun SketchOverlay(
                     cam.project(active.toWorld(p.x, p.y))?.let { drawCircle(mark, radius = 9f, center = Offset(it[0], it[1])) }
                 }
                 drawConstraintMarks(active, cam, colors.muted, measurer)
+                // Previews: the piece Trim would cut (red), the Offset copy (dashed).
+                controller.trimPreview?.let { pts ->
+                    drawPolyline(pts.mapNotNull { p -> cam.project(active.toWorld(p[0], p[1]))?.let { Offset(it[0], it[1]) } },
+                        Color(0xFFE5534B), closed = false, width = 6f)
+                }
+                controller.offsetPreview?.let { (copy, pieces) ->
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))
+                    for (e in pieces) {
+                        val pts: List<DoubleArray> = when (e) {
+                            is SketchEntity.Line -> listOf(doubleArrayOf(e.start.x, e.start.y), doubleArrayOf(e.end.x, e.end.y))
+                            is SketchEntity.Circle -> circlePoints(e.center.x, e.center.y, e.radius) + listOf(circlePoints(e.center.x, e.center.y, e.radius).first())
+                            is SketchEntity.Arc -> (0..32).map { e.pointAt(it / 32.0) }
+                        }
+                        drawPolyline(pts.mapNotNull { p -> cam.project(copy.toWorld(p[0], p[1]))?.let { Offset(it[0], it[1]) } },
+                            Color(0xFFFF9F43), closed = false, dash = dash, width = 3f)
+                    }
+                }
                 // Selection box: solid = fully inside (left to right), dashed = touching (right to left).
                 controller.selectBox?.let { b ->
                     val tl = Offset(minOf(b[0], b[2]), minOf(b[1], b[3]))

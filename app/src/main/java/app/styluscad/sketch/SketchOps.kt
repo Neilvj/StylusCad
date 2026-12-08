@@ -142,6 +142,38 @@ fun circleCircleAt(x1: Double, y1: Double, r1: Double, x2: Double, y2: Double, r
 // ---- Trim ----
 
 /**
+ * The piece a trim at (x, y) would remove, as a polyline in sketch (u, v);
+ * null if nothing would be removed. Used to preview the trim.
+ */
+fun Sketch.trimPiece(e: SketchEntity, x: Double, y: Double, tolerance: Double): List<DoubleArray>? {
+    val ts = ArrayList<Double>()
+    for (o in entities) {
+        if (o === e) continue
+        for (p in intersections(e, o)) paramOf(e, p[0], p[1])?.let { ts += it }
+    }
+    for (p in points) {
+        if (p in e.allPoints) continue
+        if (distanceTo(e, p.x, p.y) < tolerance * 0.05 + 1e-6) paramOf(e, p.x, p.y)?.let { ts += it }
+    }
+    val tap = paramOf(e, x, y) ?: return null
+    fun sample(a: Double, b: Double) = (0..32).map { pointOf(e, a + (b - a) * it / 32.0) }
+    return when (e) {
+        is SketchEntity.Circle -> {
+            val angles = ts.distinctBy { (it * 1e6).toLong() }.sorted()
+            if (angles.isEmpty()) return sample(0.0, 2 * Math.PI)
+            if (angles.size < 2) return null
+            val after = angles.firstOrNull { it > tap } ?: (angles.first() + 2 * Math.PI)
+            val before = angles.lastOrNull { it < tap } ?: (angles.last() - 2 * Math.PI)
+            sample(before, after)
+        }
+        else -> {
+            val inside = ts.filter { it > 1e-6 && it < 1 - 1e-6 }
+            sample(inside.filter { it < tap }.maxOrNull() ?: 0.0, inside.filter { it > tap }.minOrNull() ?: 1.0)
+        }
+    }
+}
+
+/**
  * Removes the piece of [e] around the tapped point (x, y), between the
  * nearest crossings with other geometry. Returns an error, or null when done.
  */

@@ -95,6 +95,8 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
             } else {
                 var text by remember(controller.offsetTarget) { mutableStateOf("2") }
                 var fresh by remember(controller.offsetTarget) { mutableStateOf(true) }
+                // Live preview of the copy for the typed distance.
+                androidx.compose.runtime.LaunchedEffect(controller.offsetTarget, text) { controller.previewOffset(text.toDoubleOrNull()) }
                 Column(modifier.width(260.dp).then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Offset distance", color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Text("Positive: outwards (closed shapes) or to the left of the drawing direction. Negative: the other way.",

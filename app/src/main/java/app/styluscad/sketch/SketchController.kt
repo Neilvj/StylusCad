@@ -90,6 +90,13 @@ class SketchController {
     var selected: SketchEntity?
         get() = selection.lastOrNull()
         set(v) { selection.clear(); if (v != null) selection += v }
+    /** Trim tool: the piece that would go (sketch u, v polyline), shown while the pen is near. */
+    var trimPreview by mutableStateOf<List<DoubleArray>?>(null)
+        private set
+    /** Offset: the new pieces for the distance being typed (on a copy of the sketch). */
+    var offsetPreview by mutableStateOf<Pair<Sketch, List<SketchEntity>>?>(null)
+        private set
+
     /** Select tool: the box being dragged (screen x0, y0, x1, y1), or null. */
     var selectBox by mutableStateOf<FloatArray?>(null)
         private set
@@ -182,13 +189,18 @@ class SketchController {
         val s = sketch ?: return
         if (!tool.draws) {
             when (action) {
-                MotionEvent.ACTION_DOWN -> { downX = sx; downY = sy; editing = null; selectBox = null }
-                MotionEvent.ACTION_MOVE -> if (tool == SketchTool.Select && hypot(sx - downX, sy - downY) >= 16f) {
-                    selectBox = floatArrayOf(downX, downY, sx, sy)
+                MotionEvent.ACTION_DOWN -> {
+                    downX = sx; downY = sy; editing = null; selectBox = null
+                    if (tool == SketchTool.Trim) hover(sx, sy, cam)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (tool == SketchTool.Select && hypot(sx - downX, sy - downY) >= 16f) selectBox = floatArrayOf(downX, downY, sx, sy)
+                    if (tool == SketchTool.Trim) hover(sx, sy, cam)
                 }
                 MotionEvent.ACTION_UP -> {
                     val box = selectBox
                     selectBox = null
+                    trimPreview = null
                     if (box != null) boxSelect(s, box, cam)
                     else if (hypot(sx - downX, sy - downY) < 16f) onTap(s, sx, sy, cam)
                 }
@@ -560,6 +572,31 @@ class SketchController {
         changed()
     }
 
+    /**
+     * The pen hovering (or resting) at a screen point: previews what Trim
+     * would cut away there.
+     */
+    fun hover(sx: Float, sy: Float, cam: CameraState) {
+        val s = sketch
+        if (s == null || tool != SketchTool.Trim) { if (trimPreview != null) trimPreview = null; return }
+        val hit = pickAt(s, sx, sy, cam, wantPoints = false)
+        trimPreview = hit?.entity?.let { s.trimPiece(it, hit.u, hit.v, cam.mmPerPixelAt(s.toWorld(hit.u, hit.v)) * 20) }
+    }
+
+    fun endHover() { trimPreview = null }
+
+    /** Shows the offset copy for [distance] without changing the sketch. */
+    fun previewOffset(distance: Double?) {
+        val s = sketch
+        val e = offsetTarget
+        if (s == null || e == null || distance == null) { offsetPreview = null; return }
+        val index = s.entities.indexOf(e)
+        if (index < 0) { offsetPreview = null; return }
+        val copy = s.copy()
+        val before = copy.entities.size
+        offsetPreview = if (copy.offset(copy.entities[index], distance) == null) copy to copy.entities.drop(before) else null
+    }
+
     /** Adds a tapped piece to the selection, or drops it if already in; nothing tapped clears it. */
     fun toggleSelect(e: SketchEntity?) {
         when {
@@ -696,10 +733,11 @@ class SketchController {
         val error = s.offset(e, distance)
         settle(s, before, error)
         if (sketch === s) offsetTarget = null
+        offsetPreview = null
         return error == null
     }
 
-    fun cancelPicks() { picks.clear(); offsetTarget = null; changed() }
+    fun cancelPicks() { picks.clear(); offsetTarget = null; offsetPreview = null; changed() }
 
     // ---- Snapping ----
 
