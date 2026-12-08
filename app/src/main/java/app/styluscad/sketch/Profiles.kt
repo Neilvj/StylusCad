@@ -62,20 +62,22 @@ private sealed class Loop {
     }
 }
 
-/**
- * Closed shapes of a sketch as extrude profiles, in the layout of
- * scad::designExtrude (core.h). Circles, and lines and arcs that join up
- * into simple closed loops, count; loops inside loops become holes (and
- * loops inside those, islands again). Returns the data and the number of regions.
- */
-fun Sketch.profileData(): Pair<DoubleArray, Int> {
+/** Every closed outline of the sketch (circles and joined lines/arcs). */
+private fun Sketch.loops(): List<Loop> {
     val loops = ArrayList<Loop>()
     entities.filterIsInstance<SketchEntity.Circle>().forEach { loops += Loop.Circle(it) }
 
-    // Loops of lines and arcs: connected groups where every point joins exactly two of them.
+    // Loops of lines and arcs: connected groups where every spot joins exactly
+    // two of them. Ends on the same spot count as joined even as separate points.
     val edges = entities.filter { it is SketchEntity.Line || it is SketchEntity.Arc }
+    val canon = HashMap<SketchPoint, SketchPoint>()
+    val reps = ArrayList<SketchPoint>()
+    for (x in edges) for (p in x.ends) if (p !in canon) {
+        canon[p] = reps.firstOrNull { hypot(it.x - p.x, it.y - p.y) < 1e-6 } ?: p.also { reps += it }
+    }
+    fun spot(p: SketchPoint) = canon.getValue(p)
     val byPoint = HashMap<SketchPoint, MutableList<SketchEntity>>()
-    for (e in edges) for (p in e.ends) byPoint.getOrPut(p) { mutableListOf() } += e
+    for (e in edges) for (p in e.ends) byPoint.getOrPut(spot(p)) { mutableListOf() } += e
     val used = HashSet<SketchEntity>()
     for (first in edges) {
         if (first in used) continue
@@ -84,26 +86,40 @@ fun Sketch.profileData(): Pair<DoubleArray, Int> {
         while (stack.isNotEmpty()) {
             val e = stack.removeLast()
             if (!group.add(e)) continue
-            for (p in e.ends) byPoint[p]?.forEach { if (it !in group) stack.addLast(it) }
+            for (p in e.ends) byPoint[spot(p)]?.forEach { if (it !in group) stack.addLast(it) }
         }
         used += group
-        val groupPoints = group.flatMap { it.ends }.toSet()
-        if (groupPoints.any { p -> byPoint.getValue(p).count { it in group } != 2 }) continue
+        val groupSpots = group.flatMap { it.ends }.map(::spot).toSet()
+        if (groupSpots.any { p -> byPoint.getValue(p).count { it in group } != 2 }) continue
         // Two arcs (or an arc and a line) can close a loop; a lone line can't.
         if (group.size < 2 || (group.size == 2 && group.all { it is SketchEntity.Line })) continue
 
-        // Trace the loop in order.
+        // Trace the loop in order, with each entity's own end points.
         val steps = ArrayList<Loop.Step>()
         var current = first
-        var point = first.ends[0]
+        var at = first.ends[0]
         repeat(group.size) {
-            val next = if (current.ends[0] === point) current.ends[1] else current.ends[0]
-            steps += Loop.Step(current, point, next)
-            point = next
-            current = byPoint.getValue(point).firstOrNull { it !== current && it in group } ?: current
+            val from = if (spot(current.ends[0]) === spot(at)) current.ends[0] else current.ends[1]
+            val to = if (from === current.ends[0]) current.ends[1] else current.ends[0]
+            steps += Loop.Step(current, from, to)
+            at = to
+            current = byPoint.getValue(spot(at)).firstOrNull { it !== current && it in group } ?: current
         }
         loops += Loop.Path(steps)
     }
+    return loops
+}
+
+/** Outlines of the closed shapes (sketch u, v), for shading them; fill even-odd so holes stay open. */
+fun Sketch.closedOutlines(): List<List<DoubleArray>> = loops().map { it.outline }
+
+/**
+ * Closed shapes of a sketch as extrude profiles, in the layout of
+ * scad::designExtrude (core.h). Loops inside loops become holes (and loops
+ * inside those, islands again). Returns the data and the number of regions.
+ */
+fun Sketch.profileData(): Pair<DoubleArray, Int> {
+    val loops = loops()
 
     // Nesting: how many loops contain each one.
     fun inside(a: Loop, b: Loop) = a !== b && a.area < b.area && b.contains(a.sample[0], a.sample[1])

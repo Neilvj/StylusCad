@@ -191,6 +191,19 @@ private fun DrawScope.drawConstraintMarks(s: Sketch, cam: CameraState, color: Co
 
 private fun DrawScope.drawSketch(s: Sketch, cam: CameraState, color: Color, showPoints: Boolean) {
     fun scr(x: Double, y: Double) = cam.project(s.toWorld(x, y))?.let { Offset(it[0], it[1]) }
+    // Closed shapes are shaded, so you can see what will extrude (holes stay clear).
+    val outlines = s.closedOutlines()
+    if (outlines.isNotEmpty()) {
+        val path = androidx.compose.ui.graphics.Path().apply { fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd }
+        for (outline in outlines) {
+            val pts = outline.mapNotNull { scr(it[0], it[1]) }
+            if (pts.size < 3) continue
+            path.moveTo(pts[0].x, pts[0].y)
+            for (k in 1 until pts.size) path.lineTo(pts[k].x, pts[k].y)
+            path.close()
+        }
+        drawPath(path, color.copy(alpha = 0.18f))
+    }
     for (e in s.entities) drawEntity(s, e, cam, color)
     if (showPoints) {
         for (p in s.points) {
