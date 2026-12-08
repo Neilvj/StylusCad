@@ -121,7 +121,7 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     }
 
     fun setDarkTheme(dark: Boolean) {
-        val bg = if (dark) floatArrayOf(0.063f, 0.075f, 0.090f, 1f) else floatArrayOf(0.957f, 0.965f, 0.973f, 1f)
+        val bg = if (dark) doubleArrayOf(0.063, 0.075, 0.090, 1.0) else doubleArrayOf(0.957, 0.965, 0.973, 1.0)
         renderer.setClearOptions(Renderer.ClearOptions().apply {
             clearColor = bg
             clear = true
