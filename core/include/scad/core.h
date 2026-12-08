@@ -356,6 +356,10 @@ struct SupportSettings {
     double padHeight = 0.6;     // feet on the bed (0 = none)
     double padWidth = 4;
     double minArea = 2;         // smaller overhangs are left alone, mm^2
+    double toothThickness = 0;  // across the fin (0 = as thick as the fin)
+    double teethPerFin = 0;     // a set number of teeth per fin (0 = every toothSpacing)
+    int shape = 0;              // 0 wall (stands on the bed), 1 triangle (hangs from a side wall where it can)
+    double triangleAngle = 45;  // triangle's sloping edge, degrees from vertical
     std::vector<double> only;   // x, y, z points (print coordinates) of tapped overhangs; empty = all
 };
 

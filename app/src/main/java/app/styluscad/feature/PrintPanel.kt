@@ -43,13 +43,17 @@ data class PrintSettings(
     val fields: List<PrintField> = listOf(
         PrintField("Overhang limit", "45", false),
         PrintField("Fin wall", "0.8 [mm]", true),
-        PrintField("Gap to part", "0.3 [mm]", true),
+        PrintField("Tooth height", "0.3 [mm]", true),
         PrintField("Fin spacing", "5 [mm]", true),
         PrintField("Tooth width", "1 [mm]", true),
         PrintField("Tooth spacing", "3 [mm]", true),
         PrintField("Foot height", "0.6 [mm]", true),
         PrintField("Foot width", "4 [mm]", true),
+        PrintField("Tooth thickness", "0 [mm]", true),
+        PrintField("Teeth per fin", "0", false),
     ),
+    /** Fin shape: walls standing on the bed, or triangles hanging from a side wall where possible. */
+    val triangle: Boolean = false,
     /** Supports wanted: rebuilt whenever the print view opens. */
     val supports: Boolean = false,
     /** Tapped overhangs (print coordinates); empty = all of them. */
@@ -64,7 +68,9 @@ data class PrintSettings(
     /** For NativeCore.printSupports; null when a value isn't a number. */
     fun supportValues(): DoubleArray? {
         val v = (1..7).map { value(it) ?: return null }
-        return (v + 2.0).toDoubleArray()
+        val toothThickness = value(8) ?: return null
+        val teeth = value(9) ?: return null
+        return (v + listOf(2.0, toothThickness, teeth, if (triangle) 1.0 else 0.0, threshold)).toDoubleArray()
     }
 
     fun withKey(key: String, input: (String, Boolean, String) -> String): PrintSettings {
@@ -150,6 +156,8 @@ fun PrintPanel(
     onExport: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Changing the fin shape rebuilds fins that are already there (the caller does it via onChange).
+    val onSupportsShape: (PrintSettings) -> Unit = {}
     val shape = RoundedCornerShape(14.dp)
     Column(
         modifier.width(300.dp).heightIn(max = 620.dp).background(colors.panel, shape).border(1.5.dp, colors.line, shape)
@@ -188,6 +196,12 @@ fun PrintPanel(
             if (settings.supports) Small("Remove", false, colors) { onSupports(false) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Small("Wall fins", !settings.triangle, colors) { onChange(settings.copy(triangle = false, field = -1).also { onSupportsShape(it) }) }
+            Small("Triangle fins", settings.triangle, colors) { onChange(settings.copy(triangle = true, field = -1).also { onSupportsShape(it) }) }
+        }
+        Text(if (settings.triangle) "Triangles hang from a side wall where the overhang sticks out from one; elsewhere walls stand on the bed."
+            else "Walls stand on the bed under each overhang.", color = colors.muted, fontSize = 11.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Small("All overhangs", settings.only.isEmpty() && pick != PrintPick.Overhangs, colors) {
                 onPick(PrintPick.None); onChange(settings.copy(only = emptyList()))
             }
@@ -203,11 +217,12 @@ fun PrintPanel(
                 pair.forEachIndexed { k, f ->
                     val i = row * 2 + k
                     ValueBox(f.label, if (f.length) Values.showLength(f.text) else f.text, settings.field == i, colors,
-                        unit = if (f.length) "mm" else "°") { onChange(settings.copy(field = i, fresh = true)) }
+                        unit = if (f.length) "mm" else if (i == 0) "°" else "") { onChange(settings.copy(field = i, fresh = true)) }
                 }
             }
         }
         if (error != null) Text(error, color = Color(0xFFFF9F43), fontSize = 13.sp)
+        Text("Teeth per fin 0 = one every tooth spacing. Tooth thickness 0 = as thick as the fin.", color = colors.muted, fontSize = 11.sp)
         if (settings.field >= 0) {
             Keypad(true, colors, onKey = onKey, onCancel = { onChange(settings.copy(field = -1)) },
                 onDone = { onChange(settings.copy(field = -1)) }, doneLabel = "Apply")

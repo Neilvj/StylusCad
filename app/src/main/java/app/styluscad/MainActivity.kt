@@ -1865,7 +1865,8 @@ private fun CadScreen(loadError: String?) {
                     onChange = { next ->
                         // Values apply when the keypad closes (Apply); other changes at once.
                         val typedDone = printSettings.field >= 0 && next.field < 0
-                        if (typedDone || next.only != printSettings.only) refreshPrint(next) else printSettings = next
+                        if (typedDone || next.only != printSettings.only || next.triangle != printSettings.triangle) refreshPrint(next)
+                        else printSettings = next
                     },
                     onKey = { key -> printSettings = printSettings.withKey(key, ::padInput) },
                     onPick = { printPick = it },

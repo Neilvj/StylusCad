@@ -113,7 +113,7 @@ object ProjectFile {
                 }))
                 .put("marker", data.marker)
                 .put("print", data.print?.let { ps ->
-                    JSONObject().put("rot", JSONArray(ps.rot.toList())).put("supports", ps.supports).put("step", ps.step)
+                    JSONObject().put("rot", JSONArray(ps.rot.toList())).put("supports", ps.supports).put("step", ps.step).put("triangle", ps.triangle)
                         .put("values", JSONArray(ps.fields.map { it.text }))
                 } ?: JSONObject.NULL)
                 .put("joints", JSONArray(data.joints.mapNotNull { j ->
@@ -295,6 +295,7 @@ object ProjectFile {
                         rot = if (rot != null && rot.length() == 9) DoubleArray(9) { rot.getDouble(it) } else base.rot,
                         supports = o.optBoolean("supports", false),
                         step = o.optDouble("step", 90.0),
+                        triangle = o.optBoolean("triangle", false),
                         fields = base.fields.mapIndexed { i, f -> if (values != null && i < values.length()) f.copy(text = values.getString(i)) else f },
                     )
                 },

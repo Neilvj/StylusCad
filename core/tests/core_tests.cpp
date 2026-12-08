@@ -420,6 +420,20 @@ int main() {
         std::printf("[%s] Support fins: z %.2f..%.2f, x %.2f..%.2f %s\n", ok ? "PASS" : "FAIL", sup.mesh.min[2], sup.mesh.max[2],
                     sup.mesh.min[0], sup.mesh.max[0], err.c_str());
         if (!ok) ++failures;
+        // Triangle fins hang from the stem: they don't reach the bed (T is 20 high, arms 15 long at 45 deg).
+        scad::SupportSettings tri;
+        tri.shape = 1;
+        err = scad::designPrintSupports(tri, sup);
+        ok = err.empty() && !sup.mesh.indices.empty() && sup.mesh.min[2] > 1.0;
+        std::printf("[%s] Triangle fins: lowest z %.2f %s\n", ok ? "PASS" : "FAIL", sup.mesh.min[2], err.c_str());
+        if (!ok) ++failures;
+        // Fixed 2 teeth per fin, thin teeth.
+        scad::SupportSettings few;
+        few.teethPerFin = 2; few.toothThickness = 0.4;
+        err = scad::designPrintSupports(few, sup);
+        ok = err.empty() && !sup.mesh.indices.empty();
+        std::printf("[%s] Two teeth per fin %s\n", ok ? "PASS" : "FAIL", err.c_str());
+        if (!ok) ++failures;
         // Lying on its side (turned 90 degrees about X): different overhangs.
         const double side[9] = {1, 0, 0, 0, 0, -1, 0, 1, 0};
         scad::designPrintView(true, side, 45, shown, over, info);

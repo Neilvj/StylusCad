@@ -654,7 +654,8 @@ Java_app_styluscad_NativeCore_printView(JNIEnv* env, jobject, jboolean on, jdoub
     return toJavaD(env, {info.height, info.size[0], info.size[1], info.size[2], double(info.overhangFaces), info.overhangArea});
 }
 
-// settings: thickness, gap, spacing, tooth width, tooth spacing, pad height, pad width, min area
+// settings: thickness, gap, spacing, tooth width, tooth spacing, pad height, pad width, min area,
+//           tooth thickness, teeth per fin, shape (0 wall, 1 triangle), triangle angle
 JNIEXPORT jstring JNICALL
 Java_app_styluscad_NativeCore_printSupports(JNIEnv* env, jobject, jdoubleArray jsettings, jdoubleArray only) {
     const std::vector<double> v = doubles(env, jsettings);
@@ -662,6 +663,9 @@ Java_app_styluscad_NativeCore_printSupports(JNIEnv* env, jobject, jdoubleArray j
     if (v.size() >= 8) {
         ss.thickness = v[0]; ss.gap = v[1]; ss.spacing = v[2]; ss.toothWidth = v[3];
         ss.toothSpacing = v[4]; ss.padHeight = v[5]; ss.padWidth = v[6]; ss.minArea = v[7];
+    }
+    if (v.size() >= 12) {
+        ss.toothThickness = v[8]; ss.teethPerFin = v[9]; ss.shape = int(v[10]); ss.triangleAngle = v[11];
     }
     ss.only = doubles(env, only);
     scad::Model supports;
