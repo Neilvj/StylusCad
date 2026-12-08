@@ -332,6 +332,37 @@ void designSetSection(bool on, int axis, double offset, bool flip, Model& out);
 // The design meshed coarsely, for fast orbiting of big models.
 void designCurrentCoarse(Model& out);
 
+// ---- Print view ----
+
+struct PrintInfo {
+    double height = 0;         // mm, as printed
+    double size[3] = {};       // x, y, z extent
+    int overhangFaces = 0;     // faces that need support
+    double overhangArea = 0;   // mm^2
+};
+
+// Turns the design for printing (rot: 3x3 row-major, world -> print), sits it
+// on the bed centred on the origin, and finds overhangs steeper than
+// thresholdDeg from vertical. Display, picking and export then use the turned
+// design (plus fins). on = false goes back to the design view.
+void designPrintView(bool on, const double rot[9], double thresholdDeg, Model& out, Model& overhangs, PrintInfo& info);
+
+struct SupportSettings {
+    double thickness = 0.8;     // fin wall
+    double gap = 0.3;           // between fin top and part, bridged by teeth
+    double spacing = 5;         // between fins
+    double toothWidth = 1.0;    // along the fin
+    double toothSpacing = 3;
+    double padHeight = 0.6;     // feet on the bed (0 = none)
+    double padWidth = 4;
+    double minArea = 2;         // smaller overhangs are left alone, mm^2
+    std::vector<double> only;   // x, y, z points (print coordinates) of tapped overhangs; empty = all
+};
+
+// Builds support fins for the current print view. "" or an error.
+std::string designPrintSupports(const SupportSettings& settings, Model& supports);
+void designPrintClearSupports();
+
 // Volume of a component's bodies, mm^3.
 double designComponentVolume(int componentId);
 

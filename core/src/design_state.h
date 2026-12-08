@@ -49,4 +49,11 @@ std::string designModifyComponent(int id, const std::function<std::string(TopoDS
 // A component's bodies (component coordinates, may be null) and placement.
 bool designComponentShape(int id, TopoDS_Shape& local, gp_Trsf& placement);
 
+// Print view (see print.cpp).
+void designSetPrint(bool on, const gp_Trsf& orient);
+void designSetPrintSupports(const TopoDS_Shape& supports);
+TopoDS_Shape designPrintSupports();
+// Visible components' bodies in the design's own orientation.
+std::vector<TopoDS_Shape> designUnturnedShapes();
+
 }  // namespace scad::detail

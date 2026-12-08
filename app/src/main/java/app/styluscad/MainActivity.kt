@@ -82,6 +82,9 @@ import app.styluscad.feature.ToolField
 import app.styluscad.feature.ToolPanel
 import app.styluscad.feature.ToolState
 import app.styluscad.feature.encode
+import app.styluscad.feature.PrintPanel
+import app.styluscad.feature.PrintPick
+import app.styluscad.feature.PrintSettings
 import app.styluscad.feature.CombineFeature
 import app.styluscad.feature.DraftFeature
 import app.styluscad.feature.Frames
@@ -318,6 +321,7 @@ private fun CadScreen(loadError: String?) {
             modelName = name.substringBeforeLast('.')
             features = data.features
             marker = data.marker
+            data.print?.let { printSettings = it }
             if (data.rebuildFailed) sketcher.message = "The timeline couldn't be rebuilt exactly; the saved shapes are shown. Editing old steps may not work."
             sketchCount = data.sketchCount
             extrudeCount = data.extrudeCount
@@ -332,7 +336,7 @@ private fun CadScreen(loadError: String?) {
             name = modelName, kind = designKind, timeline = features.map { it.label },
             sketches = sketcher.finished.toList(), hidden = sketcher.hidden.toSet(),
             owners = sketchOwner.toMap(), joints = joints, sketchCount = sketchCount, extrudeCount = extrudeCount,
-            features = features, marker = marker,
+            features = features, marker = marker, print = printSettings,
         )
         busy = "Saving…"
         scope.launch {
@@ -1390,7 +1394,93 @@ private fun CadScreen(loadError: String?) {
     }
 
     // Taps on the model: joint spots, tool selections, or the face to sketch on.
+    // ---- Print section: orientation, overhangs, support fins ----
+    var printMode by remember { mutableStateOf(false) }
+    var printSettings by remember { mutableStateOf(PrintSettings()) }
+    var printInfo by remember { mutableStateOf<DoubleArray?>(null) }
+    var printError by remember { mutableStateOf<String?>(null) }
+    var printPick by remember { mutableStateOf(PrintPick.None) }
+    var printJob by remember { mutableStateOf<Job?>(null) }
+
+    /** Shows the part turned for printing, its overhangs, and fins if wanted. */
+    fun refreshPrint(settings: PrintSettings, fit: Boolean = false) {
+        printSettings = settings
+        printJob?.cancel()
+        printJob = scope.launch {
+            delay(60)
+            val wantFins = settings.supports
+            val values = settings.supportValues()
+            if (wantFins) busy = "Building support fins…"
+            val result = withContext(Dispatchers.Default) {
+                val info = NativeCore.printView(true, settings.rot, settings.threshold)
+                val model = NativeCore.currentModel()
+                val over = NativeCore.overhangVertices() to NativeCore.overhangIndices()
+                var error: String? = null
+                if (wantFins) {
+                    error = if (values == null) "One of the fin values isn't a number."
+                    else NativeCore.printSupports(values, settings.only.flatMap { it.toList() }.toDoubleArray()).ifEmpty { null }
+                } else NativeCore.printClearSupports()
+                val fins = NativeCore.supportVertices() to NativeCore.supportIndices()
+                Triple(info to model, over, Triple(fins.first, fins.second, error))
+            }
+            busy = null
+            printInfo = result.first.first
+            viewer?.setModel(result.first.second, fit = fit)
+            viewer?.setOverhangs(result.second.first, result.second.second)
+            viewer?.setSupports(result.third.first, result.third.second)
+            printError = result.third.third
+        }
+    }
+
+    fun enterPrint() {
+        if (sketcher.active || extrudeSketch != null || moveOpen || jointSettings != null || toolState != null || editEndCp != 0) {
+            sketcher.message = "Finish what's open first."
+            return
+        }
+        if (components.none { it.bodies > 0 }) { sketcher.message = "There's no part to print yet."; return }
+        leftOpen = false; rightOpen = false
+        printMode = true
+        printPick = PrintPick.None
+        refreshPrint(printSettings, fit = true)
+    }
+
+    fun exitPrint() {
+        printJob?.cancel()
+        printMode = false
+        printPick = PrintPick.None
+        scope.launch {
+            val model = withContext(Dispatchers.Default) {
+                NativeCore.printView(false, printSettings.rot, printSettings.threshold)
+                NativeCore.currentModel()
+            }
+            viewer?.clearPrintMeshes()
+            viewer?.setModel(model, fit = true)
+        }
+    }
+
+    fun onPrintTap(x: Float, y: Float) {
+        val cam = camera.value ?: return
+        val (origin, dir) = cam.ray(x, y)
+        scope.launch {
+            val sel = Selection.from(withContext(Dispatchers.Default) {
+                NativeCore.select(origin, dir, cam.mmPerPixelAt(cam.target) * 12, 1)
+            })
+            if (sel == null || sel.ref.componentId < 0) { printError = "Tap the part."; return@launch }
+            printError = null
+            when (printPick) {
+                PrintPick.FaceDown -> {
+                    val placement = components.firstOrNull { it.id == sel.ref.componentId }?.placement ?: NativeCore.IDENTITY
+                    printPick = PrintPick.None
+                    refreshPrint(printSettings.faceDown(app.styluscad.sketch.rotate(placement, sel.normal)), fit = true)
+                }
+                PrintPick.Overhangs -> refreshPrint(printSettings.copy(only = printSettings.only + sel.world, supports = true))
+                PrintPick.None -> {}
+            }
+        }
+    }
+
     val tapMode = when {
+        printMode && printPick != PrintPick.None -> "print"
         facePick -> "face"
         (jointSettings?.step ?: 0) in 1..2 -> "joint"
         toolState != null && (toolState?.tool != SolidTool.Revolve || toolState?.revolve?.axis == 2) -> "tool"
@@ -1401,6 +1491,7 @@ private fun CadScreen(loadError: String?) {
             "face" -> { x, y -> onFaceTap(x, y) }
             "joint" -> { x, y -> onJointTap(x, y) }
             "tool" -> { x, y -> onToolTap(x, y) }
+            "print" -> { x, y -> onPrintTap(x, y) }
             else -> null
         }
     }
@@ -1498,9 +1589,10 @@ private fun CadScreen(loadError: String?) {
                 menuOpen = menuOpen,
                 onMenu = { menuOpen = true },
                 onMenuDismiss = { menuOpen = false },
-                onOpenFile = { menuOpen = false; openFile.launch(arrayOf("*/*")) },
+                onOpenFile = { menuOpen = false; if (printMode) exitPrint(); openFile.launch(arrayOf("*/*")) },
                 onTestPart = {
                     menuOpen = false
+                    if (printMode) exitPrint()
                     scope.launch {
                         val (cp, model) = withContext(Dispatchers.Default) {
                             val cp = NativeCore.checkpoint()
@@ -1520,6 +1612,7 @@ private fun CadScreen(loadError: String?) {
                 onExport = { startExport(it) },
                 onInsert = {
                     menuOpen = false
+                    if (printMode) exitPrint()
                     when {
                         designKind != DesignKind.Assembly ->
                             sketcher.message = "Inserting components needs an Assembly design: ≡ › New design… › Assembly."
@@ -1529,7 +1622,9 @@ private fun CadScreen(loadError: String?) {
                 },
                 onSave = { saveProject(askWhere = false) },
                 onSaveAs = { saveProject(askWhere = true) },
-                onNewDesign = { menuOpen = false; newDesignOpen = true },
+                onNewDesign = { menuOpen = false; if (printMode) exitPrint(); newDesignOpen = true },
+                printMode = printMode,
+                onPrintMode = { on -> if (on && !printMode) enterPrint() else if (!on && printMode) exitPrint() },
                 sketching = sketcher.active,
                 canUndo = if (sketcher.active) sketcher.canUndo else designHistory.isNotEmpty() && extrudeSketch == null && !moveOpen &&
                     jointSettings == null && toolState == null && editEndCp == 0 && marker < 0,
@@ -1557,7 +1652,7 @@ private fun CadScreen(loadError: String?) {
                 },
                 onRedo = { sketcher.redo() },
                 planeMenuOpen = planeMenuOpen,
-                onSketch = { planeMenuOpen = true },
+                onSketch = { if (printMode) sketcher.message = "Switch to Design to sketch." else planeMenuOpen = true },
                 onPlaneMenuDismiss = { planeMenuOpen = false },
                 onPlane = { startSketch(it) },
                 constructionPlanes = features.filterIsInstance<PlaneFeature>().map { it.label },
@@ -1622,7 +1717,7 @@ private fun CadScreen(loadError: String?) {
                 }
             }
 
-            if (!sketcher.active) {
+            if (!sketcher.active && !printMode) {
                 BrowserPanel(
                     kind = designKind,
                     components = components,
@@ -1672,7 +1767,7 @@ private fun CadScreen(loadError: String?) {
 
 
             // Left: sketch tools
-            Box(Modifier.align(Alignment.CenterStart)) {
+            if (!printMode) Box(Modifier.align(Alignment.CenterStart)) {
                 if (!leftOpen) EdgeHandle(p, "›", "Open sketch tools", leftEdge = true) { leftOpen = true }
                 AnimatedVisibility(leftOpen, enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }) {
                     ToolDrawer(
@@ -1687,7 +1782,7 @@ private fun CadScreen(loadError: String?) {
                 }
             }
             // Right: solid features
-            Box(Modifier.align(Alignment.CenterEnd)) {
+            if (!printMode) Box(Modifier.align(Alignment.CenterEnd)) {
                 if (!rightOpen) EdgeHandle(p, "‹", "Open solid features", leftEdge = false) { rightOpen = true }
                 AnimatedVisibility(rightOpen, enter = slideInHorizontally { it }, exit = slideOutHorizontally { it }) {
                     val idle = !sketcher.active && extrudeSketch == null && !moveOpen && jointSettings == null &&
@@ -1763,7 +1858,25 @@ private fun CadScreen(loadError: String?) {
                 SketchToolOptions(sketcher, sketchColors, Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 72.dp).widthIn(max = 520.dp))
             }
 
-            if (features.isNotEmpty()) TimelineBar(
+            if (printMode) {
+                PrintPanel(
+                    settings = printSettings, info = printInfo, pick = printPick, error = printError, colors = sketchColors,
+                    onChange = { next ->
+                        // Values apply when the keypad closes (Apply); other changes at once.
+                        val typedDone = printSettings.field >= 0 && next.field < 0
+                        if (typedDone || next.only != printSettings.only) refreshPrint(next) else printSettings = next
+                    },
+                    onKey = { key -> printSettings = printSettings.withKey(key, ::padInput) },
+                    onPick = { printPick = it },
+                    onTurn = { axis, deg -> refreshPrint(printSettings.turned(axis, deg), fit = true) },
+                    onReset = { refreshPrint(PrintSettings(fields = printSettings.fields), fit = true) },
+                    onSupports = { on -> refreshPrint(printSettings.copy(supports = on)) },
+                    onExport = { label -> ExportFormat.entries.firstOrNull { it.label == label }?.let { startExport(it) } },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 16.dp),
+                )
+            }
+
+            if (features.isNotEmpty() && !printMode) TimelineBar(
                 p, features, timelineOpen, { timelineOpen = !timelineOpen },
                 menuIndex = stepMenu, onStep = { stepMenu = it }, onDismissMenu = { stepMenu = -1 },
                 onEdit = { editStep(it) }, onDelete = { deleteStep(it) },
@@ -1979,6 +2092,8 @@ private fun TopBar(
     onSave: () -> Unit,
     onSaveAs: () -> Unit,
     onNewDesign: () -> Unit,
+    printMode: Boolean,
+    onPrintMode: (Boolean) -> Unit,
     sketching: Boolean,
     canUndo: Boolean,
     canRedo: Boolean,
@@ -2029,7 +2144,11 @@ private fun TopBar(
             )
             Text(title, color = p.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
                 modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 220.dp))
-            BarButton(p, "Undo", enabled = canUndo, onClick = onUndo)
+            // Design or Print section.
+            BarButton(p, "Design", enabled = true, highlighted = !printMode) { onPrintMode(false) }
+            BarButton(p, "Print", enabled = true, highlighted = printMode) { onPrintMode(true) }
+            Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(28.dp).background(p.border))
+            BarButton(p, "Undo", enabled = canUndo && !printMode, onClick = onUndo)
             BarButton(p, "Redo", enabled = canRedo, onClick = onRedo)
             Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(28.dp).background(p.border))
             if (sketching) {

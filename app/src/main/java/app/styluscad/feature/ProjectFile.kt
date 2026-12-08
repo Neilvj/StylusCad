@@ -35,6 +35,8 @@ data class ProjectData(
     val rebuildFailed: Boolean = false,
     /** Rolled back: only steps before this index are applied (-1 = all). */
     val marker: Int = -1,
+    /** Print setup (orientation, fin settings). */
+    val print: PrintSettings? = null,
 )
 
 /**
@@ -110,6 +112,10 @@ object ProjectFile {
                     }?.put("suppressed", f.suppressed)
                 }))
                 .put("marker", data.marker)
+                .put("print", data.print?.let { ps ->
+                    JSONObject().put("rot", JSONArray(ps.rot.toList())).put("supports", ps.supports).put("step", ps.step)
+                        .put("values", JSONArray(ps.fields.map { it.text }))
+                } ?: JSONObject.NULL)
                 .put("joints", JSONArray(data.joints.mapNotNull { j ->
                     // Components are stored by position: 0, 1, 2...
                     val moving = components.indexOfFirst { it.id == j.movingId }
@@ -281,6 +287,17 @@ object ProjectFile {
                 features = features,
                 rebuildFailed = rebuildFailed,
                 marker = marker,
+                print = project.optJSONObject("print")?.let { o ->
+                    val base = PrintSettings()
+                    val rot = o.optJSONArray("rot")
+                    val values = o.optJSONArray("values")
+                    base.copy(
+                        rot = if (rot != null && rot.length() == 9) DoubleArray(9) { rot.getDouble(it) } else base.rot,
+                        supports = o.optBoolean("supports", false),
+                        step = o.optDouble("step", 90.0),
+                        fields = base.fields.mapIndexed { i, f -> if (values != null && i < values.length()) f.copy(text = values.getString(i)) else f },
+                    )
+                },
             )
         } catch (e: Exception) {
             return (e.message ?: "The project couldn't be read.") to null

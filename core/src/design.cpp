@@ -127,6 +127,15 @@ void append(Model& dst, const Model& src) {
     dst.edges.insert(dst.edges.end(), src.edges.begin(), src.edges.end());
 }
 
+// Print view: the design turned to its print orientation, plus support fins.
+// Display, picking and export use it; modelling never does.
+struct PrintState {
+    bool on = false;
+    gp_Trsf orient;
+    TopoDS_Shape supports;  // print coordinates
+};
+PrintState gPrint;
+
 // Section view: display only; the design itself isn't changed.
 struct Section {
     bool on = false;
@@ -165,13 +174,24 @@ Model tessellatedSection(const TopoDS_Shape& shape) {
     return m;
 }
 
+// Where a component is shown: its placement, turned for printing in the print view.
+gp_Trsf viewOf(const Component& c) { return gPrint.on ? gPrint.orient * c.placement : c.placement; }
+
+TopoDS_Shape placedView(const Component& c) {
+    return c.shape.IsNull() ? c.shape : c.shape.Moved(TopLoc_Location(viewOf(c)));
+}
+
 Model combined(const State& s) {
     if (s.meshOnly) return s.meshShown;
     Model out;
     for (const auto& c : s.components) {
         if (!c.visible) continue;
-        if (gSection.on && !c.shape.IsNull()) append(out, tessellatedSection(placed(c)));
-        else append(out, c.shown);
+        if (gSection.on && !c.shape.IsNull()) append(out, tessellatedSection(placedView(c)));
+        else if (gPrint.on && !c.shape.IsNull()) {
+            Model m;
+            detail::tessellateShape(placedView(c), detail::defaultChordTolerance(c.shape), m);
+            append(out, m);
+        } else append(out, c.shown);
     }
     return out;
 }
@@ -321,9 +341,34 @@ TopoDS_Shape designShape() {
     builder.MakeCompound(all);
     bool any = false;
     for (const auto& c : gState.components) {
-        if (c.visible && !c.shape.IsNull()) { builder.Add(all, placed(c)); any = true; }
+        if (c.visible && !c.shape.IsNull()) { builder.Add(all, placedView(c)); any = true; }
     }
+    if (gPrint.on && !gPrint.supports.IsNull()) { builder.Add(all, gPrint.supports); any = true; }
     return any ? TopoDS_Shape(all) : TopoDS_Shape();
+}
+
+void designSetPrint(bool on, const gp_Trsf& orient) {
+    std::lock_guard lock(gMutex);
+    gPrint.on = on;
+    gPrint.orient = orient;
+    if (!on) gPrint.supports.Nullify();
+}
+
+void designSetPrintSupports(const TopoDS_Shape& supports) {
+    std::lock_guard lock(gMutex);
+    gPrint.supports = supports;
+}
+
+TopoDS_Shape designPrintSupports() {
+    std::lock_guard lock(gMutex);
+    return gPrint.supports;
+}
+
+std::vector<TopoDS_Shape> designUnturnedShapes() {
+    std::lock_guard lock(gMutex);
+    std::vector<TopoDS_Shape> out;
+    for (const auto& c : gState.components) if (c.visible && !c.shape.IsNull()) out.push_back(placed(c));
+    return out;
 }
 
 std::string designAddShapeComponent(const std::string& name, const TopoDS_Shape& shape, Model& out) {
@@ -345,8 +390,10 @@ std::vector<PlacedComponent> designPlacedComponents() {
     std::lock_guard lock(gMutex);
     std::vector<PlacedComponent> out;
     for (const auto& c : gState.components) {
-        if (c.visible && !c.shape.IsNull()) out.push_back({c.id, c.name, placed(c), c.placement, c.shape});
+        if (c.visible && !c.shape.IsNull()) out.push_back({c.id, c.name, placedView(c), viewOf(c), c.shape});
     }
+    // Support fins export as their own part; id -1 (not a component, can't be picked for editing).
+    if (gPrint.on && !gPrint.supports.IsNull()) out.push_back({-1, "Supports", gPrint.supports, gp_Trsf(), gPrint.supports});
     return out;
 }
 
@@ -834,7 +881,7 @@ void designCurrentCoarse(Model& out) {
     if (gState.meshOnly || gSection.on) { out = combined(gState); return; }
     for (const auto& c : gState.components) {
         if (!c.visible || c.shape.IsNull()) continue;
-        const TopoDS_Shape shape = placed(c);
+        const TopoDS_Shape shape = placedView(c);
         Model m;
         try {
             // A fresh, coarser mesh: copy so the fine triangulation on the shape stays.

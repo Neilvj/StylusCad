@@ -176,6 +176,17 @@ object NativeCore {
     external fun coarseVertices(): FloatArray
     external fun coarseIndices(): IntArray
 
+    // ---- Print view ----
+    /** rot: 3x3 row-major (design -> print). Returns [height, size x, y, z, overhang faces, overhang area]. */
+    external fun printView(on: Boolean, rot: DoubleArray, threshold: Double): DoubleArray
+    /** settings: thickness, gap, spacing, tooth width, tooth spacing, pad height, pad width, min area. only: tapped xyz points. */
+    external fun printSupports(settings: DoubleArray, only: DoubleArray): String
+    external fun printClearSupports()
+    external fun overhangVertices(): FloatArray
+    external fun overhangIndices(): IntArray
+    external fun supportVertices(): FloatArray
+    external fun supportIndices(): IntArray
+
     external fun checkpoint(): Int
     external fun restoreCheckpoint(id: Int): Boolean
     external fun forgetCheckpoints()

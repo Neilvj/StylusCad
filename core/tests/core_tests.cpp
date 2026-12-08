@@ -399,5 +399,37 @@ int main() {
         scad::designSetSection(false, 2, 4, false, shown);
         report(near(shown.mesh.max[2], 10, 1e-3), "Section off top z", shown.mesh.max[2], "");
     }
+
+    // ---- Print view and support fins ----
+    {
+        scad::Model shown, over, sup;
+        scad::designClear(shown);
+        // A "T" in the front plane: stem 10 wide (z 0..20), top bar 40 wide (z 20..30), 20 deep.
+        const std::vector<double> tee = {1, 1, 0, 8, -5, 0, 5, 0, 5, 20, 20, 20, 20, 30, -20, 30, -20, 20, -5, 20};
+        scad::designExtrude(1, tee, 20, 0, true, false, scad::ExtrudeOperation::NewBody, true, shown);
+        const double identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        scad::PrintInfo info;
+        scad::designPrintView(true, identity, 45, shown, over, info);
+        bool ok = info.overhangFaces == 2 && std::abs(info.height - 30) < 1e-6 && !over.mesh.indices.empty();
+        std::printf("[%s] Print view: %d overhangs, height %.1f\n", ok ? "PASS" : "FAIL", info.overhangFaces, info.height);
+        if (!ok) ++failures;
+        scad::SupportSettings ss;
+        std::string err = scad::designPrintSupports(ss, sup);
+        ok = err.empty() && !sup.mesh.indices.empty() && sup.mesh.max[2] <= 20.0001 && sup.mesh.min[2] >= -1e-6 &&
+             sup.mesh.max[0] <= 22.5 && sup.mesh.min[0] >= -22.5;
+        std::printf("[%s] Support fins: z %.2f..%.2f, x %.2f..%.2f %s\n", ok ? "PASS" : "FAIL", sup.mesh.min[2], sup.mesh.max[2],
+                    sup.mesh.min[0], sup.mesh.max[0], err.c_str());
+        if (!ok) ++failures;
+        // Lying on its side (turned 90 degrees about X): different overhangs.
+        const double side[9] = {1, 0, 0, 0, 0, -1, 0, 1, 0};
+        scad::designPrintView(true, side, 45, shown, over, info);
+        ok = std::abs(info.height - 20) < 1e-6;
+        std::printf("[%s] Turned on its side: height %.1f, %d overhangs\n", ok ? "PASS" : "FAIL", info.height, info.overhangFaces);
+        if (!ok) ++failures;
+        scad::designPrintView(false, identity, 45, shown, over, info);
+        ok = std::abs(shown.mesh.max[2] - 30) < 1e-6;
+        std::printf("[%s] Back to design view\n", ok ? "PASS" : "FAIL");
+        if (!ok) ++failures;
+    }
     return failures == 0 ? 0 : 1;
 }

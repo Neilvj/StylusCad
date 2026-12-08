@@ -57,6 +57,10 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     private val materialInstance: MaterialInstance
     private val toolMaterial: Material
     private val toolInstance: MaterialInstance
+    private val overhangInstance: MaterialInstance
+    private val supportInstance: MaterialInstance
+    private var overhangMesh: Triple<Int, VertexBuffer, IndexBuffer>? = null
+    private var supportMesh: Triple<Int, VertexBuffer, IndexBuffer>? = null
     private var toolEntity = 0
     private var toolVertices: VertexBuffer? = null
     private var toolIndices: IndexBuffer? = null
@@ -145,6 +149,12 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         toolInstance = toolMaterial.createInstance()
         // Orange, see-through (premultiplied: linear orange x 0.45 alpha).
         toolInstance.setParameter("color", 0.45f, 0.118f, 0.006f, 0.45f)
+        // Print view: overhangs see-through red, support fins solid amber.
+        overhangInstance = toolMaterial.createInstance()
+        overhangInstance.setParameter("color", 0.55f, 0.02f, 0.02f, 0.55f)
+        supportInstance = material.createInstance()
+        supportInstance.setParameter("baseColor", Colors.RgbType.SRGB, 0.95f, 0.70f, 0.25f)
+        supportInstance.setParameter("roughness", 0.6f)
         lineMaterial = loadMaterial("materials/lines.filamat")
         gridInstance = lineMaterial.createInstance()
         axesInstance = lineMaterial.createInstance()
@@ -437,6 +447,53 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         toolIndices = null
     }
 
+    /** A mesh (7 floats per vertex) drawn with [mat]; replaces [old]. */
+    private fun extraMesh(old: Triple<Int, VertexBuffer, IndexBuffer>?, vertices: FloatArray, indices: IntArray, mat: MaterialInstance):
+        Triple<Int, VertexBuffer, IndexBuffer>? {
+        dropMesh(old)
+        if (indices.isEmpty()) return null
+        val vb = VertexBuffer.Builder()
+            .bufferCount(1)
+            .vertexCount(vertices.size / 7)
+            .attribute(VertexBuffer.VertexAttribute.POSITION, 0, VertexBuffer.AttributeType.FLOAT3, 0, 28)
+            .attribute(VertexBuffer.VertexAttribute.TANGENTS, 0, VertexBuffer.AttributeType.FLOAT4, 12, 28)
+            .build(engine)
+        vb.setBufferAt(engine, 0, floatBuffer(vertices))
+        val ib = IndexBuffer.Builder().indexCount(indices.size).bufferType(IndexBuffer.Builder.IndexType.UINT).build(engine)
+        ib.setBuffer(engine, intBuffer(indices))
+        val e = EntityManager.get().create()
+        RenderableManager.Builder(1)
+            .boundingBox(Box(0f, 0f, 0f, 10_000f, 10_000f, 10_000f))
+            .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, vb, ib, 0, indices.size)
+            .material(0, mat)
+            .culling(false)
+            .castShadows(false)
+            .receiveShadows(false)
+            .build(engine, e)
+        scene.addEntity(e)
+        return Triple(e, vb, ib)
+    }
+
+    private fun dropMesh(m: Triple<Int, VertexBuffer, IndexBuffer>?) {
+        m ?: return
+        scene.removeEntity(m.first)
+        engine.destroyEntity(m.first)
+        EntityManager.get().destroy(m.first)
+        engine.destroyVertexBuffer(m.second)
+        engine.destroyIndexBuffer(m.third)
+    }
+
+    /** Print view: red overhang areas (empty arrays remove them). */
+    fun setOverhangs(vertices: FloatArray, indices: IntArray) { overhangMesh = extraMesh(overhangMesh, vertices, indices, overhangInstance) }
+
+    /** Print view: support fins. */
+    fun setSupports(vertices: FloatArray, indices: IntArray) { supportMesh = extraMesh(supportMesh, vertices, indices, supportInstance) }
+
+    fun clearPrintMeshes() {
+        dropMesh(overhangMesh); overhangMesh = null
+        dropMesh(supportMesh); supportMesh = null
+    }
+
     /** Empty workspace: removes the model, grid back to its default size. */
     fun clearModel() {
         clearMesh()
@@ -466,6 +523,9 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         uiHelper.detach()
         clearMesh()
         clearCutTool()
+        clearPrintMeshes()
+        engine.destroyMaterialInstance(overhangInstance)
+        engine.destroyMaterialInstance(supportInstance)
         engine.destroyMaterialInstance(toolInstance)
         engine.destroyMaterial(toolMaterial)
         clearGrid()

@@ -627,4 +627,81 @@ Java_app_styluscad_NativeCore_coarseIndices(JNIEnv* env, jobject) {
     return out;
 }
 
+// ---- Print view ----
+
+static scad::Model gOverhangs, gSupports;
+
+static jintArray indicesOf(JNIEnv* env, const scad::Model& m) {
+    jintArray out = env->NewIntArray(jsize(m.mesh.indices.size()));
+    env->SetIntArrayRegion(out, 0, jsize(m.mesh.indices.size()), reinterpret_cast<const jint*>(m.mesh.indices.data()));
+    return out;
+}
+
+// [height, size x, y, z, overhang faces, overhang area]
+JNIEXPORT jdoubleArray JNICALL
+Java_app_styluscad_NativeCore_printView(JNIEnv* env, jobject, jboolean on, jdoubleArray jrot, jdouble threshold) {
+    std::vector<double> rot = doubles(env, jrot);
+    if (rot.size() < 9) rot = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    scad::Model model, overhangs;
+    scad::PrintInfo info;
+    scad::designPrintView(on, rot.data(), threshold, model, overhangs, info);
+    show(std::move(model));
+    {
+        std::lock_guard lock(gModelMutex);
+        gOverhangs = std::move(overhangs);
+        if (!on) gSupports = scad::Model();
+    }
+    return toJavaD(env, {info.height, info.size[0], info.size[1], info.size[2], double(info.overhangFaces), info.overhangArea});
+}
+
+// settings: thickness, gap, spacing, tooth width, tooth spacing, pad height, pad width, min area
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_printSupports(JNIEnv* env, jobject, jdoubleArray jsettings, jdoubleArray only) {
+    const std::vector<double> v = doubles(env, jsettings);
+    scad::SupportSettings ss;
+    if (v.size() >= 8) {
+        ss.thickness = v[0]; ss.gap = v[1]; ss.spacing = v[2]; ss.toothWidth = v[3];
+        ss.toothSpacing = v[4]; ss.padHeight = v[5]; ss.padWidth = v[6]; ss.minArea = v[7];
+    }
+    ss.only = doubles(env, only);
+    scad::Model supports;
+    const std::string error = scad::designPrintSupports(ss, supports);
+    if (error.empty()) {
+        std::lock_guard lock(gModelMutex);
+        gSupports = std::move(supports);
+    }
+    return toJava(env, error);
+}
+
+JNIEXPORT void JNICALL
+Java_app_styluscad_NativeCore_printClearSupports(JNIEnv*, jobject) {
+    scad::designPrintClearSupports();
+    std::lock_guard lock(gModelMutex);
+    gSupports = scad::Model();
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_app_styluscad_NativeCore_overhangVertices(JNIEnv* env, jobject) {
+    std::lock_guard lock(gModelMutex);
+    return toJava(env, gOverhangs.mesh.vertices);
+}
+
+JNIEXPORT jintArray JNICALL
+Java_app_styluscad_NativeCore_overhangIndices(JNIEnv* env, jobject) {
+    std::lock_guard lock(gModelMutex);
+    return indicesOf(env, gOverhangs);
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_app_styluscad_NativeCore_supportVertices(JNIEnv* env, jobject) {
+    std::lock_guard lock(gModelMutex);
+    return toJava(env, gSupports.mesh.vertices);
+}
+
+JNIEXPORT jintArray JNICALL
+Java_app_styluscad_NativeCore_supportIndices(JNIEnv* env, jobject) {
+    std::lock_guard lock(gModelMutex);
+    return indicesOf(env, gSupports);
+}
+
 }  // extern "C"
