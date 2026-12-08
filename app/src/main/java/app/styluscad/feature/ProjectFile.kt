@@ -337,6 +337,7 @@ object ProjectFile {
                     .put("value", c.value)
                     .put("owner", ei(c.owner))
                     .put("internal", c.internal)
+                    .put("labelU", c.labelU).put("labelV", c.labelV)
             }))
     }
 
@@ -377,7 +378,7 @@ object ProjectFile {
                 d = pt(c.optInt("d", -1)),
                 circle2 = en(c.optInt("circle2", -1)),
                 internal = c.optBoolean("internal", false),
-            )
+            ).also { k -> k.labelU = c.optDouble("labelU", 0.0); k.labelV = c.optDouble("labelV", 0.0) }
         }
         s.solve() // works out degrees of freedom again
         return s

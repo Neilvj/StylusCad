@@ -96,6 +96,10 @@ class Constraint(
     /** Made by the app to hold geometry together (arc ends); not listed or deleted on its own. */
     val internal: Boolean = false,
 ) {
+    /** Where the user dragged this dimension's box: offset in sketch mm from its usual spot. */
+    var labelU = 0.0
+    var labelV = 0.0
+
     val isDimension get() = type == ConstraintType.Distance || type == ConstraintType.Angle || type == ConstraintType.Radius
 
     val points: List<SketchPoint> get() = listOfNotNull(a, b, c, d)
@@ -103,7 +107,7 @@ class Constraint(
     /** Same constraint on other points/entities (for copies and merges). */
     fun mapped(p: (SketchPoint) -> SketchPoint, e: (SketchEntity) -> SketchEntity) = Constraint(
         type, p(a), b?.let(p), circle?.let(e), value, owner?.let(e), c?.let(p), d?.let(p), circle2?.let(e), internal,
-    )
+    ).also { it.labelU = labelU; it.labelV = labelV }
 }
 
 /** Outcome of a solve: degrees of freedom left, or why it failed. */

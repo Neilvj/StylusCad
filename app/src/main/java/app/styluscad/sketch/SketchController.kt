@@ -336,6 +336,20 @@ class SketchController {
 
     fun isSet(t: DimTarget): Boolean = findDimension(t) != null
 
+    // Box positions of dimensions not typed yet (they move into the constraint once set).
+    private val pendingOffsets = HashMap<String, DoubleArray>()
+
+    /** How far (sketch mm, u and v) a dimension's box has been dragged from its usual spot. */
+    fun labelOffset(t: DimTarget): DoubleArray =
+        findDimension(t)?.let { doubleArrayOf(it.labelU, it.labelV) } ?: pendingOffsets[t.key] ?: doubleArrayOf(0.0, 0.0)
+
+    fun moveLabel(t: DimTarget, du: Double, dv: Double) {
+        val c = findDimension(t)
+        if (c != null) { c.labelU += du; c.labelV += dv }
+        else pendingOffsets.getOrPut(t.key) { doubleArrayOf(0.0, 0.0) }.let { it[0] += du; it[1] += dv }
+        changed()
+    }
+
     private fun findDimension(t: DimTarget): Constraint? {
         val s = sketch ?: return null
         val type = when (t.kind) {
@@ -371,6 +385,8 @@ class SketchController {
                     value = if (t.kind == DimKind.Diameter) value / 2 else value, owner = e)
             }
         }
+        // A box dragged before the value was typed stays where it was put.
+        pendingOffsets.remove(t.key)?.let { off -> findDimension(t)?.let { it.labelU = off[0]; it.labelV = off[1] } }
         val outcome = s.solve()
         if (!outcome.ok) {
             sketch = before

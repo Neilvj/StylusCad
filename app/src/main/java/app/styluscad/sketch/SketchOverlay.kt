@@ -30,6 +30,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -134,9 +136,25 @@ fun SketchOverlay(
         }
 
         if (active != null && draft == null) {
+            // Leaders from moved boxes back to what they measure.
+            Canvas(Modifier.fillMaxSize()) {
+                for (target in controller.dimensionTargets()) {
+                    val off = controller.labelOffset(target)
+                    if (off[0] == 0.0 && off[1] == 0.0) continue
+                    val base = labelAnchor(active, target, cam) ?: continue
+                    val at = movedAnchor(active, target, cam, base, off)
+                    val ref = dimRef(target)
+                    val from = cam.project(active.toWorld(ref[0], ref[1])) ?: continue
+                    drawLine(colors.muted, Offset(from[0], from[1]), at, strokeWidth = 1.5f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
+                }
+            }
             for (target in controller.dimensionTargets()) {
-                val anchor = labelAnchor(active, target, cam) ?: continue
-                DimensionBox(controller, target, anchor, colors)
+                val base = labelAnchor(active, target, cam) ?: continue
+                val anchor = movedAnchor(active, target, cam, base, controller.labelOffset(target))
+                DimensionBox(controller, target, anchor, colors) { dx, dy ->
+                    dragToSketch(active, dimRef(target), cam, dx, dy)?.let { controller.moveLabel(target, it[0], it[1]) }
+                }
             }
         }
     }
@@ -299,9 +317,40 @@ private fun labelAnchor(s: Sketch, t: DimTarget, cam: CameraState): Offset? {
     }
 }
 
-/** A dimension box: tap to type a value; Done applies it. */
+/** The spot on the measured piece a dimension hangs from (sketch u, v). */
+private fun dimRef(t: DimTarget): DoubleArray = when (val e = t.entity) {
+    is SketchEntity.Line -> doubleArrayOf((e.start.x + e.end.x) / 2, (e.start.y + e.end.y) / 2)
+    is SketchEntity.Circle -> doubleArrayOf(e.center.x + e.radius * 0.707, e.center.y + e.radius * 0.707)
+    is SketchEntity.Arc -> e.pointAt(0.5)
+}
+
+/** The box's usual spot moved by a sketch offset, so it stays put when zooming or orbiting. */
+private fun movedAnchor(s: Sketch, t: DimTarget, cam: CameraState, base: Offset, off: DoubleArray): Offset {
+    if (off[0] == 0.0 && off[1] == 0.0) return base
+    val ref = dimRef(t)
+    val p0 = cam.project(s.toWorld(ref[0], ref[1])) ?: return base
+    val p1 = cam.project(s.toWorld(ref[0] + off[0], ref[1] + off[1])) ?: return base
+    return base + Offset(p1[0] - p0[0], p1[1] - p0[1])
+}
+
+/** A finger/pen drag in pixels as a move in sketch (u, v) mm near [ref]. */
+private fun dragToSketch(s: Sketch, ref: DoubleArray, cam: CameraState, dx: Float, dy: Float): DoubleArray? {
+    val p0 = cam.project(s.toWorld(ref[0], ref[1])) ?: return null
+    val pu = cam.project(s.toWorld(ref[0] + 1, ref[1])) ?: return null
+    val pv = cam.project(s.toWorld(ref[0], ref[1] + 1)) ?: return null
+    val ax = (pu[0] - p0[0]).toDouble(); val ay = (pu[1] - p0[1]).toDouble()
+    val bx = (pv[0] - p0[0]).toDouble(); val by = (pv[1] - p0[1]).toDouble()
+    val det = ax * by - ay * bx
+    if (kotlin.math.abs(det) < 1e-9) return null // looking along the sketch
+    return doubleArrayOf((dx * by - dy * bx) / det, (ax * dy - ay * dx) / det)
+}
+
+/** A dimension box: tap to type a value, drag to move it; Done applies the value. */
 @Composable
-private fun DimensionBox(controller: SketchController, target: DimTarget, anchor: Offset, colors: SketchColors) {
+private fun DimensionBox(
+    controller: SketchController, target: DimTarget, anchor: Offset, colors: SketchColors,
+    onDrag: (Float, Float) -> Unit,
+) {
     val editing = controller.editing?.key == target.key
     val isSet = controller.isSet(target)
     val shown = formatValue(controller.measured(target))
@@ -310,9 +359,13 @@ private fun DimensionBox(controller: SketchController, target: DimTarget, anchor
     var size by remember { mutableStateOf(IntSize.Zero) }
     val shape = RoundedCornerShape(8.dp)
 
+    val drag by androidx.compose.runtime.rememberUpdatedState(onDrag)
     val boxModifier = Modifier
         .offset { IntOffset((anchor.x - size.width / 2).roundToInt(), (anchor.y - size.height / 2).roundToInt()) }
         .onSizeChanged { size = it }
+        .pointerInput(target.key) {
+            detectDragGestures { change, amount -> change.consume(); drag(amount.x, amount.y) }
+        }
 
     if (!editing) {
         val border = if (isSet) colors.line else colors.muted
