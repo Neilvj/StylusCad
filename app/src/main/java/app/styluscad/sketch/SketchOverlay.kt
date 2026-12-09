@@ -564,22 +564,18 @@ fun Keypad(
     doneLabel: String = "Done",
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        // Sums and parameters: + - × ÷ ( ) and ƒx (pick a parameter by name).
+        // ƒx: type a parameter by name. Only there once parameters exist.
         var paramsOpen by remember { mutableStateOf(false) }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (key in listOf("+", "-", "×", "÷", "(", ")")) PadKey(key, colors, small = true) { onKey(key) }
+        val params = app.styluscad.model.Design.parameters
+        if (params.isNotEmpty()) Row {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.weight(1.3f).height(40.dp)
+                modifier = Modifier.weight(1f).height(40.dp)
                     .background(colors.line.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
                     .clickable { paramsOpen = true },
             ) {
-                Text("ƒx", color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("ƒx  Parameter", color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 androidx.compose.material3.DropdownMenu(expanded = paramsOpen, onDismissRequest = { paramsOpen = false }) {
-                    val params = app.styluscad.model.Design.parameters
-                    if (params.isEmpty()) {
-                        androidx.compose.material3.DropdownMenuItem(text = { Text("No parameters yet (top bar › Parameters)") }, onClick = { paramsOpen = false })
-                    }
                     params.forEach { p ->
                         androidx.compose.material3.DropdownMenuItem(
                             text = { Text("${p.name}  = ${p.text.substringBefore(" [")}") },
@@ -591,7 +587,7 @@ fun Keypad(
         }
         val rows = listOf(
             listOf("7", "8", "9", "⌫"),
-            listOf("4", "5", "6", "±"),
+            listOf("4", "5", "6", "−"),
             listOf("1", "2", "3", "."),
         )
         for (row in rows) {
