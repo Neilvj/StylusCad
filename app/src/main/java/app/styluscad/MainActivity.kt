@@ -1711,8 +1711,8 @@ private fun CadScreen(loadError: String?) {
             )
 
             // Own design: axis navigator plus a Views menu (named views, home, 90° turns).
-            // Below the top bar on phones, beside it on big screens.
-            Column(Modifier.align(Alignment.TopEnd).padding(top = if (compact) 68.dp else 8.dp, end = 8.dp), horizontalAlignment = Alignment.End) {
+            // Always below the top bar, so it never covers its buttons.
+            Column(Modifier.align(Alignment.TopEnd).padding(top = if (compact) 68.dp else 80.dp, end = 8.dp), horizontalAlignment = Alignment.End) {
                 ViewNavigator(
                     yawDeg = camYaw,
                     pitchDeg = camPitch,
