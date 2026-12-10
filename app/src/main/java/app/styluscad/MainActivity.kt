@@ -174,6 +174,21 @@ private val Light = Palette(
 )
 
 private val SketchTools = SketchTool.entries.map { it.label }
+
+/** Tools in groups of the same kind; each group folds open like a menu. */
+private val SketchGroups = listOf(
+    "Draw" to listOf("Line", "Arc", "Circle", "Rectangle"),
+    "Edit" to listOf("Trim", "Offset", "Fillet", "Project"),
+    "Constrain" to listOf("Dimension", "Constraint"),
+    "Select" to listOf("Select"),
+)
+private val SolidGroups = listOf(
+    "Create" to listOf("Extrude", "Revolve", "Plane"),
+    "Modify" to listOf("Fillet", "Chamfer", "Shell", "Hole", "Press/pull", "Draft"),
+    "Combine" to listOf("Pattern", "Combine", "Split"),
+    "Assemble" to listOf("Move", "Joint"),
+    "Inspect" to listOf("Measure"),
+)
 private val SolidTools = listOf(
     "Extrude", "Revolve", "Fillet", "Chamfer", "Shell", "Hole", "Pattern", "Combine", "Press/pull", "Draft", "Split",
     "Plane", "Move", "Joint", "Measure",
@@ -1799,7 +1814,7 @@ private fun CadScreen(loadError: String?) {
                 if (!leftOpen) EdgeHandle(p, "›", "Open sketch tools", leftEdge = true) { leftOpen = true }
                 AnimatedVisibility(leftOpen, enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }) {
                     ToolDrawer(
-                        p, "SKETCH", SketchTools,
+                        p, "SKETCH", SketchGroups,
                         enabled = if (sketcher.active) SketchTool.entries.map { it.label }.toSet() else emptySet(),
                         selected = if (sketcher.active) sketcher.tool.label else null,
                         note = if (sketcher.active) "Pen draws; Select, Trim and the rest work by tapping" else "Start a sketch first",
@@ -1818,7 +1833,7 @@ private fun CadScreen(loadError: String?) {
                     val canExtrude = idle && sketcher.finished.any { sketchVisible(it) && sketchOwner[it] == activeComponent?.id }
                     val hasBodies = components.any { it.bodies > 0 }
                     ToolDrawer(
-                        p, "SOLID", SolidTools,
+                        p, "SOLID", SolidGroups,
                         enabled = buildSet {
                             if (canExtrude) { add("Extrude"); add("Revolve") }
                             if (idle && hasBodies) {
@@ -2261,44 +2276,76 @@ private fun EdgeHandle(p: Palette, arrow: String, description: String, leftEdge:
 private fun ToolDrawer(
     p: Palette,
     title: String,
-    tools: List<String>,
+    groups: List<Pair<String, List<String>>>,
     enabled: Set<String>,
     selected: String?,
     note: String,
     onSelect: (String) -> Unit,
     onClose: () -> Unit,
 ) {
+    // One group open at a time; the one holding the current tool starts open.
+    var open by remember(title) { mutableStateOf(groups.firstOrNull { selected in it.second }?.first ?: groups.first().first) }
+    LaunchedEffect(selected) { groups.firstOrNull { selected in it.second }?.let { open = it.first } }
     Surface(
         color = p.panel,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, p.border),
-        modifier = Modifier.padding(horizontal = 12.dp).width(112.dp),
+        modifier = Modifier.padding(horizontal = 8.dp).width(124.dp),
     ) {
         // Scrolls when the list is taller than the screen.
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = p.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f).padding(start = 4.dp))
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = "Close", onClick = onClose),
+                    modifier = Modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = "Close", onClick = onClose),
                 ) { Text("×", color = p.muted, fontSize = 20.sp) }
             }
-            tools.forEach { tool ->
-                val on = tool in enabled
-                // Long-press (or hover the pen) for what the tool does.
-                WithTip(tool) { Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp))
-                        .background(if (tool == selected) p.selectedFill else Color.Transparent)
-                        .clickable(enabled = on) { onSelect(tool) },
-                ) {
-                    Text(tool, color = if (on) p.text else p.muted.copy(alpha = 0.6f), fontSize = 13.sp,
-                        fontWeight = if (tool == selected) FontWeight.SemiBold else FontWeight.Normal)
-                } }
+            groups.forEach { (group, tools) ->
+                val single = tools.size == 1
+                val expanded = open == group && !single
+                val current = tools.firstOrNull { it == selected }
+                // Group header: ☰ name ▸ (a one-tool group is just the tool).
+                if (single) {
+                    ToolRow(p, tools[0], tools[0] in enabled, tools[0] == selected, indent = false) { onSelect(tools[0]) }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(10.dp))
+                            .background(if (current != null && !expanded) p.selectedFill else Color.Transparent)
+                            .clickable { open = if (expanded) "" else group }
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("☰", color = p.muted, fontSize = 13.sp)
+                        Column(Modifier.weight(1f).padding(start = 6.dp)) {
+                            Text(group, color = p.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            if (current != null && !expanded) Text(current, color = p.accent, fontSize = 10.sp)
+                        }
+                        Text(if (expanded) "▾" else "▸", color = p.muted, fontSize = 12.sp)
+                    }
+                }
+                if (expanded) tools.forEach { tool ->
+                    ToolRow(p, tool, tool in enabled, tool == selected, indent = true) { onSelect(tool) }
+                }
             }
-            Text("$note · long-press a tool for help", color = p.muted, fontSize = 11.sp, modifier = Modifier.padding(4.dp))
+            Text("$note · long-press a tool for help", color = p.muted, fontSize = 10.sp, modifier = Modifier.padding(4.dp))
         }
+    }
+}
+
+/** One tool in a drawer; long-press (or hover the pen) for what it does. */
+@Composable
+private fun ToolRow(p: Palette, tool: String, on: Boolean, isSelected: Boolean, indent: Boolean, onClick: () -> Unit) = WithTip(tool) {
+    Box(
+        contentAlignment = Alignment.CenterStart,
+        modifier = Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(10.dp))
+            .background(if (isSelected) p.selectedFill else Color.Transparent)
+            .clickable(enabled = on, onClick = onClick)
+            .padding(start = if (indent) 22.dp else 6.dp),
+    ) {
+        Text(tool, color = if (on) p.text else p.muted.copy(alpha = 0.6f), fontSize = 13.sp,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal)
     }
 }
 
