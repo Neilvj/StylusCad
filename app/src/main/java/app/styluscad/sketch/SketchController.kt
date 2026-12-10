@@ -756,10 +756,15 @@ class SketchController {
     fun addProjected(items: DoubleArray) {
         val s = sketch ?: return
         val before = s.copy()
-        val n = s.addProjected(items)
-        if (n == 0) { message = "Nothing to project there."; return }
+        // Going back into a sketch that later steps are built from: projected
+        // edges come in as helper lines, so those steps keep their shapes.
+        val helpers = editOf != null
+        val n = try { s.addProjected(items, construction = helpers) } catch (t: Throwable) { sketch = before; message = "That couldn't be projected."; return }
+        if (n == 0) { message = if (items.isEmpty()) "Nothing to project there." else "That's already in the sketch."; return }
         settle(s, before, null)
-        message = "Projected onto the sketch (fixed to the part)."
+        if (sketch === s) message = if (helpers)
+            "Projected as helper lines to snap to (the later steps keep their shapes). Select and tap Construction to make them real lines."
+        else "Projected onto the sketch (fixed to the part)."
     }
 
     /** A tap while the mirror line is awaited. True when it was used. */

@@ -545,37 +545,66 @@ fun Sketch.filletCorner(p: SketchPoint, r: Double): String? {
  * Adds geometry projected from the model (see NativeCore.project): fixed
  * in place, so it can be snapped to and used in closed shapes.
  */
-fun Sketch.addProjected(items: DoubleArray): Int {
+fun Sketch.addProjected(items: DoubleArray, construction: Boolean = false): Int {
+    val tol = 1e-4
+    fun same(p: SketchPoint, x: Double, y: Double) = hypot(p.x - x, p.y - y) < tol
     fun fixed(x: Double, y: Double): SketchPoint =
-        points.firstOrNull { it.fixed && hypot(it.x - x, it.y - y) < 1e-6 } ?: SketchPoint(x, y, fixed = true).also { points += it }
+        points.firstOrNull { it.fixed && same(it, x, y) } ?: SketchPoint(x, y, fixed = true).also { points += it }
+    // Geometry already in the sketch is not added twice: a doubled line breaks
+    // the closed shape it sits on (and the steps built from it).
+    fun hasLine(x0: Double, y0: Double, x1: Double, y1: Double) = entities.any {
+        it is SketchEntity.Line && ((same(it.start, x0, y0) && same(it.end, x1, y1)) || (same(it.start, x1, y1) && same(it.end, x0, y0)))
+    }
+    fun hasRound(cx: Double, cy: Double, r: Double, arc: Boolean, x0: Double = 0.0, y0: Double = 0.0, x1: Double = 0.0, y1: Double = 0.0) = entities.any {
+        when {
+            !arc && it is SketchEntity.Circle -> same(it.center, cx, cy) && abs(it.radius - r) < tol
+            arc && it is SketchEntity.Arc -> same(it.center, cx, cy) && abs(it.radius - r) < tol &&
+                ((same(it.start, x0, y0) && same(it.end, x1, y1)) || (same(it.start, x1, y1) && same(it.end, x0, y0)))
+            else -> false
+        }
+    }
     var i = 0
     var added = 0
     while (i < items.size) {
         when (items[i].toInt()) {
             0 -> {
-                val a = fixed(items[i + 1], items[i + 2]); val b = fixed(items[i + 3], items[i + 4])
-                if (a !== b) { entities += SketchEntity.Line(a, b); added++ }
+                if (i + 4 >= items.size) break
+                val x0 = items[i + 1]; val y0 = items[i + 2]; val x1 = items[i + 3]; val y1 = items[i + 4]
+                if (hypot(x1 - x0, y1 - y0) > tol && !hasLine(x0, y0, x1, y1)) {
+                    entities += SketchEntity.Line(fixed(x0, y0), fixed(x1, y1)).also { it.construction = construction }
+                    added++
+                }
                 i += 5
             }
             1 -> {
-                val circle = SketchEntity.Circle(fixed(items[i + 1], items[i + 2]), items[i + 3])
-                entities += circle
-                constraints += Constraint(ConstraintType.Radius, circle.center, circle = circle, value = circle.radius, internal = true)
-                added++; i += 4
+                if (i + 3 >= items.size) break
+                if (items[i + 3] > tol && !hasRound(items[i + 1], items[i + 2], items[i + 3], arc = false)) {
+                    val circle = SketchEntity.Circle(fixed(items[i + 1], items[i + 2]), items[i + 3]).also { it.construction = construction }
+                    entities += circle
+                    constraints += Constraint(ConstraintType.Radius, circle.center, circle = circle, value = circle.radius, internal = true)
+                    added++
+                }
+                i += 4
             }
             2 -> {
+                if (i + 6 >= items.size) break
                 val c = circleThrough(items[i + 1], items[i + 2], items[i + 3], items[i + 4], items[i + 5], items[i + 6])
-                if (c != null) {
+                if (c != null && !hasRound(c[0], c[1], c[2], arc = true, items[i + 1], items[i + 2], items[i + 5], items[i + 6])) {
                     val s0 = fixed(items[i + 1], items[i + 2]); val e0 = fixed(items[i + 5], items[i + 6])
                     val center = fixed(c[0], c[1])
                     val cross = (items[i + 5] - items[i + 1]) * (items[i + 4] - items[i + 2]) - (items[i + 6] - items[i + 2]) * (items[i + 3] - items[i + 1])
                     val arc = if (cross < 0) SketchEntity.Arc(center, s0, e0, c[2]) else SketchEntity.Arc(center, e0, s0, c[2])
+                    arc.construction = construction
                     addArc(arc)
                     added++
                 }
                 i += 7
             }
-            3 -> { fixed(items[i + 1], items[i + 2]); added++; i += 3 }
+            3 -> {
+                if (i + 2 >= items.size) break
+                if (points.none { same(it, items[i + 1], items[i + 2]) }) { fixed(items[i + 1], items[i + 2]); added++ }
+                i += 3
+            }
             else -> i = items.size
         }
     }
