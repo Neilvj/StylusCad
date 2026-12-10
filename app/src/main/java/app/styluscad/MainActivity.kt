@@ -199,7 +199,9 @@ private fun CadScreen(loadError: String?) {
     var dark by remember { mutableStateOf(true) }
     var fingerDraw by remember { mutableStateOf(false) }
     var leftOpen by remember { mutableStateOf(false) }
-    var rightOpen by remember { mutableStateOf(false) }
+    var rightOpen by remember { mutableStateOf(false) } // (one toolbox now; kept for older call sites)
+    // The toolbox tab: Sketch, Solid or Print.
+    var toolTab by remember { mutableStateOf("Solid") }
     var timelineOpen by remember { mutableStateOf(false) }
     var showChecks by remember { mutableStateOf(false) }
     var viewer by remember { mutableStateOf<ModelViewer?>(null) }
@@ -644,7 +646,7 @@ private fun CadScreen(loadError: String?) {
         planeMenuOpen = false
         sketcher.start(plane, activeComponent?.placement ?: NativeCore.IDENTITY)
         viewer?.showView(plane.view)
-        leftOpen = true
+        leftOpen = true; toolTab = "Sketch"
     }
 
     // Project tool: a tap on the model copies that edge/face/corner into the sketch.
@@ -682,13 +684,14 @@ private fun CadScreen(loadError: String?) {
             val placement = components.firstOrNull { it.id == sel.ref.componentId }?.placement ?: NativeCore.IDENTITY
             sketcher.start(sel.frame, "a face", placement)
             viewer?.lookFrom(app.styluscad.sketch.rotate(placement, sel.normal))
-            leftOpen = true
+            leftOpen = true; toolTab = "Sketch"
         }
     }
 
     fun finishSketch() {
         val original = sketcher.editOf
         val done = sketcher.finish()
+        toolTab = "Solid"
         if (original != null) {
             // A changed sketch: swap it in and rebuild from it.
             val updated = done ?: return
@@ -754,7 +757,7 @@ private fun CadScreen(loadError: String?) {
             sketcher.message = "This sketch has no closed shapes to extrude. Close the outline, or draw a rectangle or circle."
             return
         }
-        rightOpen = false
+        rightOpen = false; leftOpen = false
         extrudeSketch = sketch
         extrudeEditing = -1
         val ops = allowedOperations(designKind, bodyCount)
@@ -855,7 +858,7 @@ private fun CadScreen(loadError: String?) {
     }
 
     fun startMove() {
-        rightOpen = false
+        rightOpen = false; leftOpen = false
         moveSettings = MoveSettings()
         moveError = null
         moveEditing = -1
@@ -905,7 +908,7 @@ private fun CadScreen(loadError: String?) {
     }
 
     fun startJoint() {
-        rightOpen = false
+        rightOpen = false; leftOpen = false
         jointError = null
         jointSettings = JointSettings()
     }
@@ -1094,7 +1097,7 @@ private fun CadScreen(loadError: String?) {
     }
 
     fun startTool(tool: SolidTool) {
-        rightOpen = false
+        rightOpen = false; leftOpen = false
         toolError = null
         val id = activeComponent?.id ?: 1
         if (tool == SolidTool.Revolve) {
@@ -1256,7 +1259,7 @@ private fun CadScreen(loadError: String?) {
             is SketchFeature -> {
                 sketcher.edit(f.sketch)
                 f.sketch.placement.let { viewer?.lookFrom(app.styluscad.sketch.rotate(it, f.sketch.normal)) }
-                leftOpen = true
+                leftOpen = true; toolTab = "Sketch"
             }
             is JointFeature -> editJointStep(index)
             else -> scope.launch {
@@ -1465,7 +1468,7 @@ private fun CadScreen(loadError: String?) {
             return
         }
         if (components.none { it.bodies > 0 }) { sketcher.message = "There's no part to print yet."; return }
-        leftOpen = false; rightOpen = false
+        toolTab = "Print"
         printMode = true
         printPick = PrintPick.None
         refreshPrint(printSettings, fit = true)
@@ -1708,7 +1711,7 @@ private fun CadScreen(loadError: String?) {
                         val placement = components.firstOrNull { it.id == pf.componentId }?.placement ?: NativeCore.IDENTITY
                         sketcher.start(frame, name, placement)
                         viewer?.lookFrom(app.styluscad.sketch.rotate(placement, Frames.normal(frame)))
-                        leftOpen = true
+                        leftOpen = true; toolTab = "Sketch"
                     }
                 },
                 onFacePlane = {
@@ -1810,52 +1813,58 @@ private fun CadScreen(loadError: String?) {
 
 
             // Left: sketch tools
-            if (!printMode) Box(Modifier.align(Alignment.CenterStart)) {
-                if (!leftOpen) EdgeHandle(p, "›", "Open sketch tools", leftEdge = true) { leftOpen = true }
+            // The toolbox: Sketch, Solid and Print tabs in one fold-open panel.
+            Box(Modifier.align(Alignment.CenterStart)) {
+                if (!leftOpen) EdgeHandle(p, "›", "Open the toolbox", leftEdge = true) { leftOpen = true }
                 AnimatedVisibility(leftOpen, enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }) {
-                    ToolDrawer(
-                        p, "SKETCH", SketchGroups,
-                        enabled = if (sketcher.active) SketchTool.entries.map { it.label }.toSet() else emptySet(),
-                        selected = if (sketcher.active) sketcher.tool.label else null,
-                        note = if (sketcher.active) "Pen draws; Select, Trim and the rest work by tapping" else "Start a sketch first",
-                        onSelect = { label ->
-                            SketchTool.entries.firstOrNull { it.label == label }?.let { sketcher.tool = it; sketcher.cancelPicks(); sketcher.selected = null }
-                        },
-                    ) { leftOpen = false }
-                }
-            }
-            // Right: solid features
-            if (!printMode) Box(Modifier.align(Alignment.CenterEnd)) {
-                if (!rightOpen) EdgeHandle(p, "‹", "Open solid features", leftEdge = false) { rightOpen = true }
-                AnimatedVisibility(rightOpen, enter = slideInHorizontally { it }, exit = slideOutHorizontally { it }) {
                     val idle = !sketcher.active && extrudeSketch == null && !moveOpen && jointSettings == null &&
                         toolState == null && editEndCp == 0
                     val canExtrude = idle && sketcher.finished.any { sketchVisible(it) && sketchOwner[it] == activeComponent?.id }
                     val hasBodies = components.any { it.bodies > 0 }
+                    val tab = if (printMode) "Print" else toolTab
                     ToolDrawer(
-                        p, "SOLID", SolidGroups,
-                        enabled = buildSet {
-                            if (canExtrude) { add("Extrude"); add("Revolve") }
-                            if (idle && hasBodies) {
-                                add("Fillet"); add("Chamfer"); add("Shell"); add("Hole"); add("Pattern"); add("Measure")
-                                add("Combine"); add("Press/pull"); add("Draft"); add("Split")
+                        p,
+                        tabs = listOf("Sketch", "Solid", "Print"),
+                        tab = tab,
+                        onTab = { t ->
+                            if (t == "Print") { if (!printMode) enterPrint() }
+                            else { if (printMode) exitPrint(); toolTab = t }
+                        },
+                        groups = when (tab) { "Sketch" -> SketchGroups; "Solid" -> SolidGroups; else -> emptyList() },
+                        enabled = when (tab) {
+                            "Sketch" -> if (sketcher.active) SketchTool.entries.map { it.label }.toSet() else emptySet()
+                            else -> buildSet {
+                                if (canExtrude) { add("Extrude"); add("Revolve") }
+                                if (idle && hasBodies) {
+                                    add("Fillet"); add("Chamfer"); add("Shell"); add("Hole"); add("Pattern"); add("Measure")
+                                    add("Combine"); add("Press/pull"); add("Draft"); add("Split")
+                                }
+                                if (idle) add("Plane")
+                                if (idle && activeComponent != null) add("Move")
+                                if (idle && components.count { it.bodies > 0 } >= 2) add("Joint")
                             }
-                            if (idle) add("Plane")
-                            if (idle && activeComponent != null) add("Move")
-                            if (idle && components.count { it.bodies > 0 } >= 2) add("Joint")
                         },
-                        selected = when {
-                            extrudeSketch != null -> "Extrude"; moveOpen -> "Move"; jointSettings != null -> "Joint"
-                            else -> toolState?.tool?.label
+                        selected = when (tab) {
+                            "Sketch" -> if (sketcher.active) sketcher.tool.label else null
+                            else -> when {
+                                extrudeSketch != null -> "Extrude"; moveOpen -> "Move"; jointSettings != null -> "Joint"
+                                else -> toolState?.tool?.label
+                            }
                         },
-                        note = if (hasBodies || canExtrude) "Tap a tool, then the model" else "Finish a sketch first",
-                        onSelect = {
-                            when (it) {
+                        note = when (tab) {
+                            "Sketch" -> if (sketcher.active) "Pen draws; the rest work by tapping" else "Start a sketch (top bar) first"
+                            "Print" -> "Turn the part, see overhangs, add support fins and export as printed. The print setup panel is open."
+                            else -> if (hasBodies || canExtrude) "Tap a tool, then the model" else "Finish a sketch first"
+                        },
+                        onSelect = { label ->
+                            if (tab == "Sketch") {
+                                SketchTool.entries.firstOrNull { it.label == label }?.let { sketcher.tool = it; sketcher.cancelPicks(); sketcher.selected = null }
+                            } else when (label) {
                                 "Extrude" -> startExtrude(); "Move" -> startMove(); "Joint" -> startJoint()
-                                else -> SolidTool.entries.firstOrNull { t -> t.label == it }?.let { t -> startTool(t) }
+                                else -> SolidTool.entries.firstOrNull { t -> t.label == label }?.let { t -> startTool(t) }
                             }
                         },
-                    ) { rightOpen = false }
+                    ) { leftOpen = false }
                 }
             }
 
@@ -2193,9 +2202,6 @@ private fun TopBar(
                 )
                 Text(title, color = p.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
                     modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 220.dp))
-                // Design or Print section.
-                BarButton(p, "Design", enabled = true, highlighted = !printMode) { onPrintMode(false) }
-                BarButton(p, "Print", enabled = true, highlighted = printMode) { onPrintMode(true) }
                 Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(28.dp).background(p.border))
             }
             BarButton(p, "Undo", enabled = canUndo && !printMode, onClick = onUndo)
@@ -2222,8 +2228,6 @@ private fun TopBar(
                 Box {
                     BarButton(p, "⋯", enabled = true) { moreOpen = true }
                     DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                        DropdownMenuItem(text = { Text(if (printMode) "Design section" else "Print section") },
-                            onClick = { moreOpen = false; onPrintMode(!printMode) })
                         DropdownMenuItem(text = { Text("Parameters") }, onClick = { moreOpen = false; onParameters() })
                         DropdownMenuItem(text = { Text(if (fingerDraw) "Finger draw: on" else "Finger draw: off") },
                             onClick = { moreOpen = false; onFingerDraw() })
@@ -2275,7 +2279,9 @@ private fun EdgeHandle(p: Palette, arrow: String, description: String, leftEdge:
 @Composable
 private fun ToolDrawer(
     p: Palette,
-    title: String,
+    tabs: List<String>,
+    tab: String,
+    onTab: (String) -> Unit,
     groups: List<Pair<String, List<String>>>,
     enabled: Set<String>,
     selected: String?,
@@ -2284,24 +2290,36 @@ private fun ToolDrawer(
     onClose: () -> Unit,
 ) {
     // One group open at a time; the one holding the current tool starts open.
-    var open by remember(title) { mutableStateOf(groups.firstOrNull { selected in it.second }?.first ?: groups.first().first) }
+    var open by remember(tab) { mutableStateOf(groups.firstOrNull { selected in it.second }?.first ?: groups.firstOrNull()?.first ?: "") }
     LaunchedEffect(selected) { groups.firstOrNull { selected in it.second }?.let { open = it.first } }
     Surface(
         color = p.panel,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, p.border),
-        modifier = Modifier.padding(horizontal = 8.dp).width(124.dp),
+        modifier = Modifier.padding(horizontal = 8.dp).width(168.dp),
     ) {
         // Scrolls when the list is taller than the screen.
         Column(Modifier.verticalScroll(rememberScrollState()).padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = p.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f).padding(start = 4.dp))
+            // Tabs: Sketch, Solid, Print; × closes the toolbox.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                tabs.forEach { t ->
+                    val on = t == tab
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(8.dp))
+                            .background(if (on) p.selectedFill else Color.Transparent)
+                            .clickable { onTab(t) },
+                    ) {
+                        Text(t, color = if (on) p.accent else p.muted, fontSize = 12.sp,
+                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                    }
+                }
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = "Close", onClick = onClose),
-                ) { Text("×", color = p.muted, fontSize = 20.sp) }
+                    modifier = Modifier.size(32.dp).clip(CircleShape).clickable(onClickLabel = "Close", onClick = onClose),
+                ) { Text("×", color = p.muted, fontSize = 18.sp) }
             }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
             groups.forEach { (group, tools) ->
                 val single = tools.size == 1
                 val expanded = open == group && !single
