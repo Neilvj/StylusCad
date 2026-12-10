@@ -18,6 +18,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -2296,30 +2298,36 @@ private fun ToolDrawer(
         color = p.panel,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, p.border),
-        modifier = Modifier.padding(horizontal = 8.dp).width(168.dp),
+        modifier = Modifier.padding(horizontal = 8.dp),
     ) {
-        // Scrolls when the list is taller than the screen.
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            // Tabs: Sketch, Solid, Print; × closes the toolbox.
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                tabs.forEach { t ->
-                    val on = t == tab
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(8.dp))
-                            .background(if (on) p.selectedFill else Color.Transparent)
-                            .clickable { onTab(t) },
-                    ) {
-                        Text(t, color = if (on) p.accent else p.muted, fontSize = 12.sp,
-                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
-                    }
-                }
+      Row(Modifier.height(IntrinsicSize.Min)) {
+        // Tab rail: × on top, then Sketch, Solid, Print stacked vertically.
+        Column(
+            Modifier.width(62.dp).fillMaxHeight().background(p.selectedFill.copy(alpha = 0.35f)).padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(36.dp).clip(CircleShape).clickable(onClickLabel = "Close", onClick = onClose),
+            ) { Text("×", color = p.muted, fontSize = 18.sp) }
+            tabs.forEach { t ->
+                val on = t == tab
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(32.dp).clip(CircleShape).clickable(onClickLabel = "Close", onClick = onClose),
-                ) { Text("×", color = p.muted, fontSize = 18.sp) }
+                    modifier = Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(8.dp))
+                        .background(if (on) p.panel else Color.Transparent)
+                        .then(if (on) Modifier.border(1.dp, p.accent, RoundedCornerShape(8.dp)) else Modifier)
+                        .clickable { onTab(t) },
+                ) {
+                    Text(t, color = if (on) p.accent else p.muted, fontSize = 12.sp,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                }
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
+        }
+        Box(Modifier.width(1.dp).fillMaxHeight().background(p.border))
+        // Scrolls when the list is taller than the screen.
+        Column(Modifier.width(136.dp).verticalScroll(rememberScrollState()).padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             groups.forEach { (group, tools) ->
                 val single = tools.size == 1
                 val expanded = open == group && !single
@@ -2348,6 +2356,7 @@ private fun ToolDrawer(
                 }
             }
             Text("$note · long-press a tool for help", color = p.muted, fontSize = 10.sp, modifier = Modifier.padding(4.dp))
+        }
         }
     }
 }
