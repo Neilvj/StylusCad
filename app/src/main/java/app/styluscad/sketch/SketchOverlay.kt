@@ -609,7 +609,8 @@ fun Keypad(
  */
 fun padInput(text: String, fresh: Boolean, key: String): String = when (key) {
     "⌫" -> if (fresh) "" else text.dropLast(1)
-    "−", "±" -> if (text.startsWith("-")) text.drop(1) else "-$text"
+    // On a fresh value the minus starts a new negative number ("−" then "5" = -5).
+    "−", "±" -> if (fresh) "-" else if (text.startsWith("-")) text.drop(1) else "-$text"
     "+", "-", "×", "÷", ")" -> text + key
     "(" -> if (fresh || text == "0") "(" else text + key
     "." -> if ("." in text && !fresh) text else (if (fresh) "0." else "$text.")

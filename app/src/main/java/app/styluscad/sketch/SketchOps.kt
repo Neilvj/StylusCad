@@ -392,16 +392,29 @@ fun Sketch.offset(e: SketchEntity, distance: Double): String? {
     }
 
     val n = offs.size
-    val jointPoints = ArrayList<SketchPoint>()
-    // Point k is where step k starts.
+    // Where each step starts (and the open end), worked out before anything is added.
+    val at = ArrayList<DoubleArray>()
     for (k in 0 until n) {
-        val at = when {
+        at += when {
             k == 0 && !closed -> offs[0].p0
             else -> join(offs[(k - 1 + n) % n], offs[k], steps[k].second)
         }
-        jointPoints += addPoint(at[0], at[1])
     }
-    val endPoint = if (closed) jointPoints[0] else addPoint(offs[n - 1].p1[0], offs[n - 1].p1[1])
+    val endAt = if (closed) at[0] else offs[n - 1].p1
+    // Too far: a piece turns round or vanishes when the shape can't shrink that much.
+    val tooFar = "That offset is more than the shape allows. Try a smaller distance."
+    for (k in 0 until n) {
+        val a0 = at[k]; val a1 = if (k == n - 1) endAt else at[k + 1]
+        if (a0.any { !it.isFinite() } || a1.any { !it.isFinite() }) return tooFar
+        val (src, from, to) = steps[k]
+        if (src !is SketchEntity.Arc) {
+            val ox = to.x - from.x; val oy = to.y - from.y
+            val nx = a1[0] - a0[0]; val ny = a1[1] - a0[1]
+            if (ox * nx + oy * ny <= 1e-9) return tooFar
+        } else if (hypot(a1[0] - a0[0], a1[1] - a0[1]) < 1e-6) return tooFar
+    }
+    val jointPoints = at.map { addPoint(it[0], it[1]) }
+    val endPoint = if (closed) jointPoints[0] else addPoint(endAt[0], endAt[1])
     for (k in 0 until n) {
         val from = jointPoints[k]
         val to = if (k == n - 1) endPoint else jointPoints[k + 1]

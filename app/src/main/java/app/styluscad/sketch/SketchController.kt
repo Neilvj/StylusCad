@@ -696,10 +696,13 @@ class SketchController {
      */
     private fun previewWith(op: (Sketch, (SketchEntity) -> SketchEntity, (SketchPoint) -> SketchPoint) -> String?) {
         val s = sketch ?: run { opPreview = null; return }
-        val copy = s.copy()
-        val before = copy.entities.size
-        val ok = op(copy, { e -> copy.entities[s.entities.indexOf(e)] }, { p -> copy.points[s.points.indexOf(p)] }) == null
-        opPreview = if (ok) copy to copy.entities.drop(before) else null
+        // A preview must never take the app down: anything odd just shows nothing.
+        opPreview = try {
+            val copy = s.copy()
+            val before = copy.entities.size
+            val ok = op(copy, { e -> copy.entities[s.entities.indexOf(e)] }, { p -> copy.points[s.points.indexOf(p)] }) == null
+            if (ok) copy to copy.entities.drop(before) else null
+        } catch (t: Throwable) { null }
     }
 
     /** Shows the offset copy for [distance] without changing the sketch. */
@@ -904,7 +907,7 @@ class SketchController {
         val s = sketch ?: return false
         val e = offsetTarget ?: return false
         val before = s.copy()
-        val error = s.offset(e, distance)
+        val error = try { s.offset(e, distance) } catch (t: Throwable) { "That offset didn't work out. Try a smaller distance." }
         settle(s, before, error)
         if (sketch === s) offsetTarget = null
         opPreview = null
