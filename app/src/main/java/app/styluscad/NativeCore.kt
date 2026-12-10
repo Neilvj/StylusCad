@@ -13,6 +13,8 @@ object NativeCore {
         e.message ?: "UnsatisfiedLinkError"
     }
 
+    /** Leaves a marker file if the C++ side crashes (read by CrashLog next start). */
+    external fun installCrashMarker(path: String)
     external fun occtVersion(): String
     external fun checkSolidModelling(): String
     external fun checkMeshing(): String

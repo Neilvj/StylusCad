@@ -146,9 +146,12 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.init(applicationContext)
         enableEdgeToEdge()
         Filament.init()
         val loadError = NativeCore.load()
+        if (loadError == null) runCatching { NativeCore.installCrashMarker(CrashLog.nativeMarkerPath()) }
+            .onFailure { CrashLog.error("crash marker", it) }
         setContent { CadScreen(loadError) }
     }
 }
@@ -206,6 +209,8 @@ private fun CadScreen(loadError: String?) {
     var toolTab by remember { mutableStateOf("Solid") }
     var timelineOpen by remember { mutableStateOf(false) }
     var showChecks by remember { mutableStateOf(false) }
+    // Error log: opens by itself after a crash, or from the ≡ menu.
+    var logText by remember { mutableStateOf(CrashLog.pendingReport()?.let { "CRASH" to it }) }
     var viewer by remember { mutableStateOf<ModelViewer?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var modelName by remember { mutableStateOf("Untitled") }
@@ -225,6 +230,18 @@ private fun CadScreen(loadError: String?) {
     val camYaw = camera.value?.yawDeg ?: -45.0
     val camPitch = camera.value?.pitchDeg ?: 35.26
     val sketcher = remember { SketchController() }
+    // Trail for the error log: messages shown, tools picked, steps that fail.
+    LaunchedEffect(sketcher) {
+        androidx.compose.runtime.snapshotFlow { sketcher.message }.collect { m -> if (m != null) CrashLog.note("Message: $m") }
+    }
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow { features.filter { it.error != null }.map { "${it.label}: ${it.error}" } }
+            .collect { failed -> failed.forEach { CrashLog.note("Step failed: $it") } }
+    }
+    LaunchedEffect(sketcher) {
+        androidx.compose.runtime.snapshotFlow { if (sketcher.active) sketcher.tool.label else null }
+            .collect { t -> if (t != null) CrashLog.note("Sketch tool: $t") }
+    }
     var planeMenuOpen by remember { mutableStateOf(false) }
     var sketchCount by remember { mutableStateOf(0) }
     var extrudeCount by remember { mutableStateOf(0) }
@@ -664,7 +681,7 @@ private fun CadScreen(loadError: String?) {
                         val sel = Selection.from(NativeCore.select(origin, dir, cam.mmPerPixelAt(cam.target) * 16, 7))
                         sel?.let { NativeCore.project(owner, sk.frame, it.ref.encode()) }
                     }
-                } catch (t: Throwable) { null }
+                } catch (t: Throwable) { CrashLog.error("project", t); null }
                 if (items == null) sketcher.message = "Tap an edge, face or corner of a part." else sketcher.addProjected(items)
             }
         }
@@ -693,6 +710,7 @@ private fun CadScreen(loadError: String?) {
     }
 
     fun finishSketch() {
+        CrashLog.note("Finish sketch")
         val original = sketcher.editOf
         val done = sketcher.finish()
         toolTab = "Solid"
@@ -1101,6 +1119,7 @@ private fun CadScreen(loadError: String?) {
     }
 
     fun startTool(tool: SolidTool) {
+        CrashLog.note("Solid tool: ${tool.label}")
         rightOpen = false; leftOpen = false
         toolError = null
         val id = activeComponent?.id ?: 1
@@ -1253,6 +1272,7 @@ private fun CadScreen(loadError: String?) {
     var stepMenu by remember { mutableStateOf(-1) }
 
     fun editStep(index: Int) {
+        CrashLog.note("Edit step ${features.getOrNull(index)?.label}")
         stepMenu = -1
         if (marker in 0..index) { sketcher.message = "That step is rolled back. Roll forward, or roll back to after it, first."; return }
         if (sketcher.active || extrudeSketch != null || moveOpen || jointSettings != null || toolState != null) {
@@ -1467,6 +1487,7 @@ private fun CadScreen(loadError: String?) {
     }
 
     fun enterPrint() {
+        CrashLog.note("Print section")
         if (sketcher.active || extrudeSketch != null || moveOpen || jointSettings != null || toolState != null || editEndCp != 0) {
             sketcher.message = "Finish what's open first."
             return
@@ -1657,6 +1678,7 @@ private fun CadScreen(loadError: String?) {
                     }
                 },
                 onEngineCheck = { menuOpen = false; showChecks = true },
+                onErrorLog = { menuOpen = false; logText = "LOG" to CrashLog.fullLog() },
                 onExport = { startExport(it) },
                 onInsert = {
                     menuOpen = false
@@ -2066,6 +2088,10 @@ private fun CadScreen(loadError: String?) {
         }
 
         if (showChecks) EngineChecksDialog(loadError) { showChecks = false }
+        logText?.let { (kind, text) ->
+            ErrorLogDialog(crashed = kind == "CRASH", text = text,
+                onClear = { CrashLog.clear(); logText = "LOG" to CrashLog.fullLog() }) { CrashLog.markSeen(); logText = null }
+        }
         if (parametersOpen) ParametersDialog(sketchColors, onDismiss = { parametersOpen = false }) { list ->
             parametersOpen = false
             Design.parameters.clear(); Design.parameters.addAll(list)
@@ -2145,6 +2171,7 @@ private fun TopBar(
     onOpenFile: () -> Unit,
     onTestPart: () -> Unit,
     onEngineCheck: () -> Unit,
+    onErrorLog: () -> Unit,
     onExport: (ExportFormat) -> Unit,
     onInsert: () -> Unit,
     onSave: () -> Unit,
@@ -2195,6 +2222,7 @@ private fun TopBar(
                     DropdownMenuItem(text = { Text("Settings… (units, grid)") }, onClick = onSettings)
                     DropdownMenuItem(text = { Text("Show test bracket") }, onClick = onTestPart)
                     DropdownMenuItem(text = { Text("Engine check") }, onClick = onEngineCheck)
+                    DropdownMenuItem(text = { Text("Error log…") }, onClick = onErrorLog)
                 }
             }
             // Our logo: the version made for the current background.
@@ -2493,6 +2521,46 @@ private fun EngineChecksDialog(loadError: String?, onDismiss: () -> Unit) {
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
         title = { Text("Engine check") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { lines.forEach { Text(it, fontSize = 14.sp) } } },
+    )
+}
+
+/** The error log: after a crash it opens by itself; also from the ≡ menu. */
+@Composable
+private fun ErrorLogDialog(crashed: Boolean, text: String, onClear: () -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (crashed) "The app closed unexpectedly" else "Error log") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (crashed) "Here's what happened. Copy or share it so the fault can be found. It stays on this device unless you share it."
+                    else "Recent actions and the last crash. Nothing leaves the device unless you share it.",
+                    fontSize = 13.sp,
+                )
+                Box(Modifier.heightIn(max = 320.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    Text(text, fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                }
+                if (copied) Text("Copied.", fontSize = 12.sp)
+            }
+        },
+        confirmButton = {
+            Row {
+                TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(text)); copied = true }) { Text("Copy") }
+                TextButton(onClick = {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, "Stylus CAD error log")
+                        putExtra(android.content.Intent.EXTRA_TEXT, text)
+                    }
+                    context.startActivity(android.content.Intent.createChooser(send, "Share error log"))
+                }) { Text("Share") }
+                TextButton(onClick = onDismiss) { Text("Close") }
+            }
+        },
+        dismissButton = { if (!crashed) TextButton(onClick = onClear) { Text("Clear") } },
     )
 }
 

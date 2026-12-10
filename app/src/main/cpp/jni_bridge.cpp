@@ -3,6 +3,10 @@
 #include <jni.h>
 
 #include <cstdio>
+#include <csignal>
+#include <cstring>
+#include <fcntl.h>
+#include <unistd.h>
 #include <mutex>
 #include <vector>
 #include <string>
@@ -31,9 +35,51 @@ jfloatArray toJava(JNIEnv* env, const std::vector<float>& v) {
     return out;
 }
 
+// ---- Crash marker for the app's error log ----
+// On a fatal signal, write one line to a file the Kotlin side reads on the
+// next start, then hand the signal on (Android still makes its own report).
+char gCrashPath[512] = {0};
+struct sigaction gOldActions[32];
+const int kSignals[] = {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL};
+
+void onFatalSignal(int sig, siginfo_t* info, void* ctx) {
+    if (gCrashPath[0]) {
+        const int fd = open(gCrashPath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (fd >= 0) {
+            const char* name = sig == SIGSEGV ? "SIGSEGV (bad memory access)" : sig == SIGABRT ? "SIGABRT (aborted)"
+                : sig == SIGBUS ? "SIGBUS (bus error)" : sig == SIGFPE ? "SIGFPE (arithmetic error)" : "SIGILL (illegal instruction)";
+            write(fd, name, strlen(name));
+            write(fd, "\n", 1);
+            close(fd);
+        }
+    }
+    // Hand on to whatever was there before.
+    sigaction(sig, &gOldActions[sig], nullptr);
+    if (gOldActions[sig].sa_flags & SA_SIGINFO) {
+        if (gOldActions[sig].sa_sigaction) { gOldActions[sig].sa_sigaction(sig, info, ctx); return; }
+    } else if (gOldActions[sig].sa_handler != SIG_DFL && gOldActions[sig].sa_handler != SIG_IGN && gOldActions[sig].sa_handler) {
+        gOldActions[sig].sa_handler(sig); return;
+    }
+    raise(sig);
+}
+
 }  // namespace
 
 extern "C" {
+
+JNIEXPORT void JNICALL
+Java_app_styluscad_NativeCore_installCrashMarker(JNIEnv* env, jobject, jstring path) {
+    const char* c = env->GetStringUTFChars(path, nullptr);
+    std::strncpy(gCrashPath, c, sizeof(gCrashPath) - 1);
+    env->ReleaseStringUTFChars(path, c);
+    for (int sig : kSignals) {
+        struct sigaction sa {};
+        sa.sa_sigaction = onFatalSignal;
+        sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+        sigemptyset(&sa.sa_mask);
+        sigaction(sig, &sa, &gOldActions[sig]);
+    }
+}
 
 JNIEXPORT jstring JNICALL
 Java_app_styluscad_NativeCore_occtVersion(JNIEnv* env, jobject /*thiz*/) {
