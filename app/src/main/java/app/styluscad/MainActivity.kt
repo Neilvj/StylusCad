@@ -147,6 +147,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLog.init(applicationContext)
+        app.styluscad.model.LastValues.init(applicationContext)
         enableEdgeToEdge()
         Filament.init()
         val loadError = NativeCore.load()
@@ -344,7 +345,28 @@ private fun CadScreen(loadError: String?) {
     // ---- Projects (.stcad) ----
     var projectUri by remember { mutableStateOf<Uri?>(null) }
 
-    fun openProject(uri: Uri, name: String) {
+    // ---- Unsaved changes and autosave ----
+    // What the design looked like when last saved or opened; anything else is unsaved.
+    var savedFeatures by remember { mutableStateOf<List<Feature>?>(emptyList()) }
+    var savedSketches by remember { mutableStateOf(0) }
+    fun isDirty() = features != savedFeatures || sketcher.finished.size != savedSketches
+    fun markClean() { savedFeatures = features; savedSketches = sketcher.finished.size }
+    val autosaveDir = remember { File(context.filesDir, "autosave").apply { mkdirs() } }
+    val autosaveFile = File(autosaveDir, "autosave.${ProjectFile.EXTENSION}")
+    val autosaveInfo = File(autosaveDir, "autosave.txt")
+    fun dropAutosave() { autosaveFile.delete(); autosaveInfo.delete() }
+    // A design left unsaved last time (crash or closed app): offered back on start.
+    var restoreOffer by remember {
+        mutableStateOf(if (autosaveFile.exists() && autosaveInfo.exists()) autosaveInfo.readLines().let { (it.getOrNull(0) ?: "Untitled") to (it.getOrNull(1) ?: "") } else null)
+    }
+    // Before New design / Open: what to do once the user has chosen about unsaved changes.
+    var unsavedAsk by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var afterSave by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun guardUnsaved(action: () -> Unit) {
+        if (isDirty() && (features.isNotEmpty() || sketcher.finished.isNotEmpty())) unsavedAsk = action else action()
+    }
+
+    fun openProject(uri: Uri, name: String, restored: Boolean = false) {
         busy = "Opening $name…"
         scope.launch {
             val (error, data) = withContext(Dispatchers.IO) { ProjectFile.load(context, uri) }
@@ -367,8 +389,24 @@ private fun CadScreen(loadError: String?) {
             refreshComponents()
             viewer?.setModel(model)
             projectUri = uri
+            if (restored) {
+                // Back from the autosave: still unsaved, and Save asks where.
+                projectUri = null
+                savedFeatures = null
+                sketcher.message = "Your unsaved design is back. Save it to keep it."
+            } else {
+                markClean()
+                dropAutosave()
+            }
         }
     }
+
+    fun projectData() = ProjectData(
+            name = modelName, kind = designKind, timeline = features.map { it.label },
+            sketches = sketcher.finished.toList(), hidden = sketcher.hidden.toSet(),
+            owners = sketchOwner.toMap(), joints = joints, sketchCount = sketchCount, extrudeCount = extrudeCount,
+            features = features, marker = marker, print = printSettings,
+        )
 
     fun saveProjectTo(uri: Uri) {
         val data = ProjectData(
@@ -385,7 +423,11 @@ private fun CadScreen(loadError: String?) {
                 projectUri = uri
                 displayName(context, uri)?.let { modelName = it.substringBeforeLast('.') }
                 sketcher.message = "Saved."
+                if (data.features == features) markClean()
+                dropAutosave()
+                afterSave?.let { afterSave = null; it() }
             } else {
+                afterSave = null
                 importError = error
             }
         }
@@ -393,11 +435,11 @@ private fun CadScreen(loadError: String?) {
 
     val saveProjectAs = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream")
-    ) { uri: Uri? -> if (uri != null) saveProjectTo(uri) }
+    ) { uri: Uri? -> if (uri != null) saveProjectTo(uri) else afterSave = null }
 
     fun saveProject(askWhere: Boolean) {
         menuOpen = false
-        if (sketcher.active) { sketcher.message = "Finish the sketch before saving."; return }
+        if (sketcher.active) { afterSave = null; sketcher.message = "Finish the sketch before saving."; return }
         val target = projectUri
         if (target != null && !askWhere) saveProjectTo(target)
         else {
@@ -476,6 +518,8 @@ private fun CadScreen(loadError: String?) {
                 features = listOfNotNull(importedStep)
                 marker = -1
                 projectUri = null
+                markClean()
+                dropAutosave()
             } else {
                 importError = result.first
             }
@@ -783,7 +827,8 @@ private fun CadScreen(loadError: String?) {
         extrudeSketch = sketch
         extrudeEditing = -1
         val ops = allowedOperations(designKind, bodyCount)
-        extrudeSettings = ExtrudeSettings(operation = if (ExtrudeOp.Join in ops) ExtrudeOp.Join else ops.first())
+        extrudeSettings = ExtrudeSettings(operation = if (ExtrudeOp.Join in ops) ExtrudeOp.Join else ops.first(),
+            distanceText = app.styluscad.model.LastValues.length("extrude:distance", "10"))
         extrudeError = null
         previewExtrude(extrudeSettings)
     }
@@ -819,6 +864,7 @@ private fun CadScreen(loadError: String?) {
                 val owner = sketchOwner[sketch] ?: activeComponent?.id ?: 1
                 val error = addStep(ExtrudeFeature(sketch, owner, settings.stored(), extrudeCount + 1))
                 if (error.isNotEmpty()) { extrudeError = error; return@launch }
+                app.styluscad.model.LastValues.keepLength("extrude:distance", settings.distanceText)
                 extrudeCount += 1
                 sketcher.hidden += sketch
             }
@@ -1165,6 +1211,7 @@ private fun CadScreen(loadError: String?) {
             } else {
                 val error = addStep(f)
                 if (error.isNotEmpty()) { toolError = error; return@launch }
+                ToolState.remember(t)
                 if (f is RevolveFeature) sketcher.hidden += f.sketch
             }
             toolState = null
@@ -1658,7 +1705,7 @@ private fun CadScreen(loadError: String?) {
                 menuOpen = menuOpen,
                 onMenu = { menuOpen = true },
                 onMenuDismiss = { menuOpen = false },
-                onOpenFile = { menuOpen = false; if (printMode) exitPrint(); openFile.launch(arrayOf("*/*")) },
+                onOpenFile = { menuOpen = false; if (printMode) exitPrint(); guardUnsaved { openFile.launch(arrayOf("*/*")) } },
                 onTestPart = {
                     menuOpen = false
                     if (printMode) exitPrint()
@@ -1692,7 +1739,7 @@ private fun CadScreen(loadError: String?) {
                 },
                 onSave = { saveProject(askWhere = false) },
                 onSaveAs = { saveProject(askWhere = true) },
-                onNewDesign = { menuOpen = false; if (printMode) exitPrint(); newDesignOpen = true },
+                onNewDesign = { menuOpen = false; if (printMode) exitPrint(); guardUnsaved { newDesignOpen = true } },
                 printMode = printMode,
                 onPrintMode = { on -> if (on && !printMode) enterPrint() else if (!on && printMode) exitPrint() },
                 sketching = sketcher.active,
@@ -2088,6 +2135,57 @@ private fun CadScreen(loadError: String?) {
         }
 
         if (showChecks) EngineChecksDialog(loadError) { showChecks = false }
+        // Autosave: about every 30 s while there are unsaved changes and nothing is open.
+        var autosaved by remember { mutableStateOf<List<Feature>?>(null) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(30_000)
+                val idle = busy == null && !sketcher.active && extrudeSketch == null && !moveOpen && jointSettings == null &&
+                    toolState == null && editEndCp == 0 && !printMode && restoreOffer == null
+                if (!idle || !isDirty() || features == autosaved || (features.isEmpty() && sketcher.finished.isEmpty())) continue
+                val data = projectData()
+                val error = try {
+                    withContext(Dispatchers.IO) {
+                        if (NativeCore.designIsMeshOnly()) "mesh" else ProjectFile.save(context, Uri.fromFile(autosaveFile), data)
+                    }
+                } catch (t: Throwable) { CrashLog.error("autosave", t); "failed" }
+                if (error.isEmpty()) {
+                    autosaveInfo.writeText("$modelName\n${java.text.SimpleDateFormat("HH:mm, d MMM", java.util.Locale.getDefault()).format(java.util.Date())}")
+                    autosaved = data.features
+                    CrashLog.note("Autosaved")
+                }
+            }
+        }
+        restoreOffer?.let { (name, time) ->
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Bring back your unsaved design?") },
+                text = { Text("\"$name\" wasn't saved when the app last closed${if (time.isNotEmpty()) " (autosaved $time)" else ""}.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        restoreOffer = null
+                        if (loadError == null) openProject(Uri.fromFile(autosaveFile), "$name.${ProjectFile.EXTENSION}", restored = true)
+                    }) { Text("Restore") }
+                },
+                dismissButton = { TextButton(onClick = { restoreOffer = null; dropAutosave() }) { Text("Discard") } },
+            )
+        }
+        unsavedAsk?.let { action ->
+            AlertDialog(
+                onDismissRequest = { unsavedAsk = null },
+                title = { Text("Save changes to \"$modelName\"?") },
+                text = { Text("The design has changes that aren't saved.") },
+                confirmButton = {
+                    TextButton(onClick = { unsavedAsk = null; afterSave = action; saveProject(askWhere = false) }) { Text("Save") }
+                },
+                dismissButton = {
+                    Row {
+                        TextButton(onClick = { unsavedAsk = null; dropAutosave(); action() }) { Text("Don't save") }
+                        TextButton(onClick = { unsavedAsk = null }) { Text("Cancel") }
+                    }
+                },
+            )
+        }
         logText?.let { (kind, text) ->
             ErrorLogDialog(crashed = kind == "CRASH", text = text,
                 onClear = { CrashLog.clear(); logText = "LOG" to CrashLog.fullLog() }) { CrashLog.markSeen(); logText = null }
@@ -2135,6 +2233,8 @@ private fun CadScreen(loadError: String?) {
                                         Design.reset()
                                         sketchCount = 0
                                         extrudeCount = 0
+                                        markClean()
+                                        dropAutosave()
                                     }
                                 },
                             ) {

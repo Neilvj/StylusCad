@@ -157,7 +157,7 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
             if (controller.filletTarget == null) {
                 Hint("Tap a corner where two lines meet to round it.", colors, modifier.then(panel))
             } else {
-                var text by remember(controller.filletTarget) { mutableStateOf("2") }
+                var text by remember(controller.filletTarget) { mutableStateOf(app.styluscad.model.LastValues.length("sketch:fillet", "2")) }
                 var fresh by remember(controller.filletTarget) { mutableStateOf(true) }
                 androidx.compose.runtime.LaunchedEffect(controller.filletTarget, text) { controller.previewFillet(app.styluscad.model.Values.length(text)) }
                 Column(modifier.width(260.dp).then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -167,7 +167,7 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
                         onCancel = { controller.cancelPicks() },
                         onDone = {
                             val r = app.styluscad.model.Values.length(text)
-                            if (r == null) controller.message = "Type a radius." else controller.applyFillet(r)
+                            if (r == null) controller.message = "Type a radius." else { app.styluscad.model.LastValues.keepLength("sketch:fillet", text); controller.applyFillet(r) }
                         }, doneLabel = "OK")
                 }
             }
@@ -176,7 +176,7 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
             if (controller.offsetTarget == null) {
                 Hint("Tap a line, arc or circle; its whole shape is copied at a distance.", colors, modifier.then(panel))
             } else {
-                var text by remember(controller.offsetTarget) { mutableStateOf("2") }
+                var text by remember(controller.offsetTarget) { mutableStateOf(app.styluscad.model.LastValues.length("sketch:offset", "2")) }
                 var fresh by remember(controller.offsetTarget) { mutableStateOf(true) }
                 // Live preview of the copy for the typed distance.
                 androidx.compose.runtime.LaunchedEffect(controller.offsetTarget, text) { controller.previewOffset(app.styluscad.model.Values.length(text)) }
@@ -192,7 +192,7 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
                         onCancel = { controller.cancelPicks() },
                         onDone = {
                             val d = app.styluscad.model.Values.length(text)
-                            if (d == null) controller.message = "Type a number, like 2 or -1.5." else controller.applyOffset(d)
+                            if (d == null) controller.message = "Type a number, like 2 or -1.5." else { if (controller.applyOffset(d)) app.styluscad.model.LastValues.keepLength("sketch:offset", text) }
                         }, doneLabel = "OK")
                 }
             }

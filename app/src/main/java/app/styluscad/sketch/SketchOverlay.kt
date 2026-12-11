@@ -81,6 +81,13 @@ fun SketchOverlay(
     val draft = controller.draft
     cam ?: return
 
+    // A short tick when the pen locks onto a point, middle or centre (not the grid).
+    val view = androidx.compose.ui.platform.LocalView.current
+    val snapSpot = controller.snapHint
+    androidx.compose.runtime.LaunchedEffect(snapSpot) {
+        if (snapSpot != null) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+    }
+
     Box(modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
             for (s in controller.finished) {
@@ -102,20 +109,27 @@ fun SketchOverlay(
                     cam.project(active.toWorld(p.x, p.y))?.let { drawCircle(mark, radius = 9f, center = Offset(it[0], it[1])) }
                 }
                 drawConstraintMarks(active, cam, colors.muted, measurer)
-                // Snap symbol: a small square on a point, a triangle on a midpoint.
-                controller.snapHint?.let { h ->
-                    cam.project(active.toWorld(h.u, h.v))?.let { q ->
-                        val c = Offset(q[0], q[1])
-                        val snapColor = Color(0xFF2EA8FF)
-                        if (h.kind == 1) {
-                            val path = androidx.compose.ui.graphics.Path().apply {
-                                moveTo(c.x, c.y - 11f); lineTo(c.x + 10f, c.y + 7f); lineTo(c.x - 10f, c.y + 7f); close()
-                            }
-                            drawPath(path, snapColor, style = Stroke(2.5f))
-                        } else {
-                            drawRect(snapColor, c - Offset(8f, 8f), androidx.compose.ui.geometry.Size(16f, 16f), style = Stroke(2.5f))
+                // Middles and centres near the pen, faint; the one it snaps to, bold.
+                // Square: point · triangle: middle of a line or arc · ring with a cross: centre.
+                val snapColor = Color(0xFF2EA8FF)
+                fun DrawScope.snapMark(kind: Int, c: Offset, color: Color, width: Float, scale: Float) {
+                    when (kind) {
+                        1, 2 -> drawPath(androidx.compose.ui.graphics.Path().apply {
+                            moveTo(c.x, c.y - 11f * scale); lineTo(c.x + 10f * scale, c.y + 7f * scale); lineTo(c.x - 10f * scale, c.y + 7f * scale); close()
+                        }, color, style = Stroke(width))
+                        3 -> {
+                            drawCircle(color, radius = 9f * scale, center = c, style = Stroke(width))
+                            drawLine(color, c - Offset(5f * scale, 0f), c + Offset(5f * scale, 0f), width)
+                            drawLine(color, c - Offset(0f, 5f * scale), c + Offset(0f, 5f * scale), width)
                         }
+                        else -> drawRect(color, c - Offset(8f, 8f), androidx.compose.ui.geometry.Size(16f, 16f), style = Stroke(width))
                     }
+                }
+                for (g in controller.guideMarks) {
+                    cam.project(active.toWorld(g.u, g.v))?.let { q -> snapMark(g.kind, Offset(q[0], q[1]), snapColor.copy(alpha = 0.45f), 1.5f, 0.75f) }
+                }
+                controller.snapHint?.let { h ->
+                    cam.project(active.toWorld(h.u, h.v))?.let { q -> snapMark(h.kind, Offset(q[0], q[1]), snapColor, 2.5f, 1f) }
                 }
                 // Previews: the piece Trim would cut (red), the Offset copy (dashed).
                 controller.trimPreview?.let { pts ->

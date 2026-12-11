@@ -25,8 +25,11 @@ enum class RectMode(val label: String) { Corners("2 corners"), Center("Centre") 
 enum class CircleMode(val label: String) { Center("Centre"), TwoPoint("2 point"), ThreePoint("3 point") }
 enum class ArcMode(val label: String) { ThreePoint("3 point"), Tangent("Tangent") }
 
-/** A spot the pen would snap to, shown with a small symbol: kind 0 point, 1 midpoint. */
+/** A spot the pen would snap to, shown with a small symbol: kind 0 point, 1 midpoint, 2 arc middle, 3 shape centre. */
 data class SnapHint(val u: Double, val v: Double, val kind: Int)
+
+/** A new point placed halfway between [a] and [b] stays there (line middles, rectangle centres). */
+data class MidTie(val a: SketchPoint, val b: SketchPoint)
 
 /** Constraints the user can add by tapping geometry. */
 enum class ConstraintTool(val label: String, val hint: String) {
@@ -66,8 +69,8 @@ data class Draft(
     val snapStart: SketchPoint? = null,
     val snapEnd: SketchPoint? = null,
     /** Midpoints of lines the start/end snapped to (the point is tied there). */
-    val midStart: SketchEntity.Line? = null,
-    val midEnd: SketchEntity.Line? = null,
+    val midStart: MidTie? = null,
+    val midEnd: MidTie? = null,
     /** Tangent arc: the line it carries on from. */
     val tangentFrom: SketchEntity.Line? = null,
     /** Arc: the stroke's point furthest from the line start-end (the arc goes through it). */
@@ -123,6 +126,8 @@ class SketchController {
     var arcMode by mutableStateOf(ArcMode.ThreePoint)
     /** The snap the pen is near (point or midpoint), shown while drawing or hovering. */
     var snapHint by mutableStateOf<SnapHint?>(null)
+    /** Middles and centres near the pen, shown faintly so they're easy to find. */
+    var guideMarks by mutableStateOf<List<SnapHint>>(emptyList())
         private set
 
     /** Select tool: the box being dragged (screen x0, y0, x1, y1), or null. */
@@ -269,10 +274,10 @@ class SketchController {
             MotionEvent.ACTION_UP -> {
                 val d = draft ?: return
                 draft = null
-                snapHint = null
+                snapHint = null; guideMarks = emptyList()
                 commit(s, d, cam)
             }
-            MotionEvent.ACTION_CANCEL -> { draft = null; snapHint = null }
+            MotionEvent.ACTION_CANCEL -> { draft = null; snapHint = null; guideMarks = emptyList() }
         }
     }
 
@@ -298,16 +303,16 @@ class SketchController {
             val tol = cam.mmPerPixelAt(s.toWorld(d.startX, d.startY)) * 20
             val e = s.entities.minByOrNull { distanceTo(it, d.startX, d.startY) }
             val hit = if (e != null && distanceTo(e, d.startX, d.startY) < tol) e else null
-            if (!mirrorTap(s, hit)) toggleSelect(hit)
+            if (!mirrorTap(s, hit)) tapEntity(hit)
             changed()
             return
         }
 
         val before = s.copy()
-        fun pointAt(snapped: SketchPoint?, x: Double, y: Double, mid: SketchEntity.Line? = null): SketchPoint =
+        fun pointAt(snapped: SketchPoint?, x: Double, y: Double, mid: MidTie? = null): SketchPoint =
             snapped ?: s.addPoint(x, y).also { p ->
-                // Snapped to a line's midpoint: keep it there.
-                if (mid != null) s.constraints += Constraint(ConstraintType.Midpoint, p, mid.start, c = mid.end)
+                // Snapped to a middle or centre: keep it there.
+                if (mid != null) s.constraints += Constraint(ConstraintType.Midpoint, p, mid.a, c = mid.b)
             }
         val newPending = ArrayList<DimTarget>()
 
@@ -547,7 +552,7 @@ class SketchController {
         when (tool) {
             SketchTool.Select -> {
                 val hit = pickAt(s, sx, sy, cam, wantPoints = false)
-                if (!mirrorTap(s, hit?.entity)) toggleSelect(hit?.entity)
+                if (!mirrorTap(s, hit?.entity)) tapEntity(hit?.entity)
             }
             SketchTool.Dimension -> {
                 val e = pickAt(s, sx, sy, cam, wantPoints = false)?.entity ?: run { message = "Tap a line, circle or arc."; return }
@@ -687,7 +692,7 @@ class SketchController {
         trimPreview = hit?.entity?.let { s.trimPiece(it, hit.u, hit.v, cam.mmPerPixelAt(s.toWorld(hit.u, hit.v)) * 20) }
     }
 
-    fun endHover() { trimPreview = null; if (draft == null) snapHint = null }
+    fun endHover() { trimPreview = null; if (draft == null) { snapHint = null; guideMarks = emptyList() } }
 
     /**
      * Runs a change on a copy of the sketch and keeps the pieces it adds, to
@@ -780,6 +785,27 @@ class SketchController {
     }
 
     /** Adds a tapped piece to the selection, or drops it if already in; nothing tapped clears it. */
+    private var lastTap: Pair<SketchEntity, Long>? = null
+
+    /**
+     * A tap on a piece: selects it; a second tap on the same piece straight
+     * after (double-tap) shows its dimensions to type.
+     */
+    private fun tapEntity(e: SketchEntity?) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val last = lastTap
+        if (e != null && last != null && last.first === e && now - last.second < 400) {
+            lastTap = null
+            if (e !in selection) selection += e
+            showDimensions(e)
+            message = "Type the size, or drag the box where you want it."
+            changed()
+            return
+        }
+        lastTap = e?.let { it to now }
+        toggleSelect(e)
+    }
+
     fun toggleSelect(e: SketchEntity?) {
         when {
             e == null -> selection.clear()
@@ -926,20 +952,62 @@ class SketchController {
 
     // ---- Snapping ----
 
-    private class Hit(val x: Double, val y: Double, val point: SketchPoint?, val mid: SketchEntity.Line? = null)
+    private class Hit(val x: Double, val y: Double, val point: SketchPoint?, val mid: MidTie? = null, val kind: Int = -1)
 
     private fun showSnap(hit: Hit) {
         snapHint = when {
             hit.point != null -> SnapHint(hit.x, hit.y, 0)
-            hit.mid != null -> SnapHint(hit.x, hit.y, 1)
+            hit.kind > 0 -> SnapHint(hit.x, hit.y, hit.kind)
             else -> null
         }
     }
 
+    /** A middle or centre the pen can snap to. */
+    private class Guide(val u: Double, val v: Double, val kind: Int, val tie: MidTie?, val near: (Double, Double) -> Double)
+
+    // Shape centres change only when the sketch does, so they're kept between pen moves.
+    private var centreCache: Pair<Int, List<Guide>>? = null
+
+    /** Middles of lines and arcs, and centres of closed shapes (circles already have a centre point). */
+    private fun guides(s: Sketch): List<Guide> {
+        val out = ArrayList<Guide>()
+        for (e in s.entities) when (e) {
+            is SketchEntity.Line -> out += Guide((e.start.x + e.end.x) / 2, (e.start.y + e.end.y) / 2, 1, MidTie(e.start, e.end)) { x, y -> distanceTo(e, x, y) }
+            is SketchEntity.Arc -> e.pointAt(0.5).let { m -> out += Guide(m[0], m[1], 2, null) { x, y -> distanceTo(e, x, y) } }
+            else -> {}
+        }
+        val key = version * 31 + s.entities.size
+        val centres = centreCache?.takeIf { it.first == key }?.second ?: run {
+            val list = ArrayList<Guide>()
+            for (outline in s.closedOutlines()) {
+                if (outline.size >= 40) continue // a circle: its centre is a point already
+                var area = 0.0; var cx = 0.0; var cy = 0.0
+                for (i in outline.indices) {
+                    val p = outline[i]; val q = outline[(i + 1) % outline.size]
+                    val cross = p[0] * q[1] - q[0] * p[1]
+                    area += cross; cx += (p[0] + q[0]) * cross; cy += (p[1] + q[1]) * cross
+                }
+                if (abs(area) < 1e-9) continue
+                cx /= 3 * area; cy /= 3 * area
+                // A four-cornered shape (rectangle and the like): tie the centre to a diagonal.
+                val tie = if (outline.size == 4) {
+                    val a = s.points.firstOrNull { hypot(it.x - outline[0][0], it.y - outline[0][1]) < 1e-9 }
+                    val b = s.points.firstOrNull { hypot(it.x - outline[2][0], it.y - outline[2][1]) < 1e-9 }
+                    if (a != null && b != null && hypot((a.x + b.x) / 2 - cx, (a.y + b.y) / 2 - cy) < 1e-6) MidTie(a, b) else null
+                } else null
+                val x0 = cx; val y0 = cy
+                list += Guide(cx, cy, 3, tie) { x, y -> hypot(x - x0, y - y0) }
+            }
+            centreCache = key to list
+            list
+        }
+        return out + centres
+    }
+
     /**
      * Where the pen is on the sketch plane: an existing point within 18 px
-     * (joins to it), otherwise the plane position rounded to a grid step
-     * that suits the zoom (about every 8 px).
+     * (joins to it), then a middle or centre within 16 px, otherwise the
+     * plane position rounded to a grid step that suits the zoom (about every 8 px).
      */
     private fun snap(s: Sketch, sx: Float, sy: Float, cam: CameraState): Hit? {
         var best: SketchPoint? = null
@@ -949,20 +1017,27 @@ class SketchController {
             val dist = hypot(scr[0] - sx, scr[1] - sy)
             if (dist < bestDist) { bestDist = dist; best = p }
         }
-        best?.let { return Hit(it.x, it.y, it) }
+        val uv = planePoint(s, sx, sy, cam)
 
-        // Midpoints of lines: a gentler pull (12 px), so they help without grabbing.
-        var bestMid: SketchEntity.Line? = null
-        var midDist = 12f
-        for (l in s.entities.filterIsInstance<SketchEntity.Line>()) {
-            val mx = (l.start.x + l.end.x) / 2; val my = (l.start.y + l.end.y) / 2
-            val scr = cam.project(s.toWorld(mx, my)) ?: continue
+        // Middles and centres: shown faintly when the pen is near their shape,
+        // and a gentler pull (16 px) than points so they help without grabbing.
+        val all = guides(s)
+        var bestGuide: Guide? = null
+        var guideDist = 16f
+        val marks = ArrayList<SnapHint>()
+        val reach = uv?.let { cam.mmPerPixelAt(s.toWorld(it[0], it[1])) * 60 }
+        for (g in all) {
+            val scr = cam.project(s.toWorld(g.u, g.v)) ?: continue
             val dist = hypot(scr[0] - sx, scr[1] - sy)
-            if (dist < midDist) { midDist = dist; bestMid = l }
+            if (dist < guideDist) { guideDist = dist; bestGuide = g }
+            if (uv != null && reach != null && marks.size < 24 && g.near(uv[0], uv[1]) < reach) marks += SnapHint(g.u, g.v, g.kind)
         }
-        bestMid?.let { l -> return Hit((l.start.x + l.end.x) / 2, (l.start.y + l.end.y) / 2, null, l) }
+        guideMarks = marks
 
-        val uv = planePoint(s, sx, sy, cam) ?: return null
+        best?.let { return Hit(it.x, it.y, it) }
+        bestGuide?.let { g -> return Hit(g.u, g.v, null, g.tie, g.kind) }
+
+        if (uv == null) return null
         if (!app.styluscad.model.Design.gridSnap) return Hit(uv[0], uv[1], null)
         // A fixed grid, or one that suits the zoom (about every 8 px) in the current unit.
         val unit = app.styluscad.model.Design.unit.mm

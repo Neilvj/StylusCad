@@ -133,23 +133,30 @@ data class ToolState(
     }
 
     companion object {
+        /** A field starting at the value the tool was last used with. */
+        private fun f(tool: SolidTool, label: String, default: String, unit: String) =
+            ToolField(label, app.styluscad.model.LastValues.get("tool:${tool.name}:$label", unit, default), unit)
+
+        /** Keeps the typed values for next time. */
+        fun remember(t: ToolState) = t.fields.forEach { app.styluscad.model.LastValues.keep("tool:${t.tool.name}:${it.label}", it.unit, it.text) }
+
         fun start(tool: SolidTool, componentId: Int): ToolState = when (tool) {
-            SolidTool.Revolve -> ToolState(tool, listOf(ToolField("Angle", "360", "°")), componentId = componentId)
-            SolidTool.Fillet -> ToolState(tool, listOf(ToolField("Radius", "2", "mm")), componentId = componentId)
-            SolidTool.Chamfer -> ToolState(tool, listOf(ToolField("Distance", "1", "mm")), componentId = componentId)
-            SolidTool.Shell -> ToolState(tool, listOf(ToolField("Wall", "2", "mm")), componentId = componentId)
+            SolidTool.Revolve -> ToolState(tool, listOf(f(tool, "Angle", "360", "°")), componentId = componentId)
+            SolidTool.Fillet -> ToolState(tool, listOf(f(tool, "Radius", "2", "mm")), componentId = componentId)
+            SolidTool.Chamfer -> ToolState(tool, listOf(f(tool, "Distance", "1", "mm")), componentId = componentId)
+            SolidTool.Shell -> ToolState(tool, listOf(f(tool, "Wall", "2", "mm")), componentId = componentId)
             SolidTool.Hole -> ToolState(tool, listOf(
-                ToolField("Diameter", "5", "mm"), ToolField("Depth", "10", "mm"),
-                ToolField("Bore ⌀", "9", "mm"), ToolField("Bore depth", "3", "mm"),
+                f(tool, "Diameter", "5", "mm"), f(tool, "Depth", "10", "mm"),
+                f(tool, "Bore ⌀", "9", "mm"), f(tool, "Bore depth", "3", "mm"),
             ), options = mapOf("Depth" to "Distance", "Type" to "Plain"), componentId = componentId)
-            SolidTool.Pattern -> ToolState(tool, listOf(ToolField("Count", "3", ""), ToolField("Spacing", "20", "mm")),
+            SolidTool.Pattern -> ToolState(tool, listOf(f(tool, "Count", "3", ""), f(tool, "Spacing", "20", "mm")),
                 options = mapOf("Type" to "Row", "Axis" to "X", "Result" to "New bodies"), componentId = componentId)
             SolidTool.Measure -> ToolState(tool, emptyList(), componentId = componentId)
             SolidTool.Combine -> ToolState(tool, emptyList(), options = mapOf("Operation" to "Join", "Tools" to "Use up"), componentId = componentId)
-            SolidTool.PressPull -> ToolState(tool, listOf(ToolField("Distance", "5", "mm")), componentId = componentId)
-            SolidTool.Draft -> ToolState(tool, listOf(ToolField("Angle", "3", "°")), options = mapOf("Pull" to "Z"), componentId = componentId)
-            SolidTool.Split -> ToolState(tool, listOf(ToolField("Offset", "0", "mm")), options = mapOf("Plane" to "XY"), componentId = componentId)
-            SolidTool.Plane -> ToolState(tool, listOf(ToolField("Offset", "10", "mm"), ToolField("Tilt", "0", "°")),
+            SolidTool.PressPull -> ToolState(tool, listOf(f(tool, "Distance", "5", "mm")), componentId = componentId)
+            SolidTool.Draft -> ToolState(tool, listOf(f(tool, "Angle", "3", "°")), options = mapOf("Pull" to "Z"), componentId = componentId)
+            SolidTool.Split -> ToolState(tool, listOf(f(tool, "Offset", "0", "mm")), options = mapOf("Plane" to "XY"), componentId = componentId)
+            SolidTool.Plane -> ToolState(tool, listOf(f(tool, "Offset", "10", "mm"), f(tool, "Tilt", "0", "°")),
                 options = mapOf("Base" to "XY"), componentId = componentId)
         }
     }
