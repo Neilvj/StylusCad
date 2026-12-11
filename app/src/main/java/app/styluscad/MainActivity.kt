@@ -155,9 +155,28 @@ class MainActivity : ComponentActivity() {
         val loadError = NativeCore.load()
         if (loadError == null) runCatching { NativeCore.installCrashMarker(CrashLog.nativeMarkerPath()) }
             .onFailure { CrashLog.error("crash marker", it) }
-        setContent { CadScreen(loadError) }
+        setContent {
+            // Dialogs and menus follow the app's own theme (Settings), so text stays readable.
+            val dark = app.styluscad.model.AppSettings.dark
+            androidx.compose.material3.MaterialTheme(colorScheme = if (dark) AppDarkScheme else AppLightScheme) { CadScreen(loadError) }
+        }
     }
 }
+
+private val AppDarkScheme = androidx.compose.material3.darkColorScheme(
+    primary = Color(0xFF4FB3FF), onPrimary = Color(0xFF0B1A26),
+    background = Color(0xFF101317), onBackground = Color.White,
+    surface = Color(0xFF1B2027), onSurface = Color.White, onSurfaceVariant = Color(0xFFE6EBF1),
+    surfaceContainerHigh = Color(0xFF1B2027), surfaceContainer = Color(0xFF1B2027),
+    outline = Color(0xFF2A313B),
+)
+private val AppLightScheme = androidx.compose.material3.lightColorScheme(
+    primary = Color(0xFF1F6FB2), onPrimary = Color.White,
+    background = Color(0xFFF4F6F8), onBackground = Color.Black,
+    surface = Color.White, onSurface = Color.Black, onSurfaceVariant = Color(0xFF101317),
+    surfaceContainerHigh = Color.White, surfaceContainer = Color.White,
+    outline = Color(0xFFD3D9E0),
+)
 
 /** Colours from the mockup, one set per theme. */
 private data class Palette(

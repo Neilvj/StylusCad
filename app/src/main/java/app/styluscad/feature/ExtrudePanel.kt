@@ -170,7 +170,7 @@ internal fun RowScope.ValueBox(
 
 @Composable
 internal fun Label(text: String, colors: SketchColors) {
-    Text(text.uppercase(), color = colors.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    Text(text.uppercase(), color = colors.text, fontSize = 11.sp, fontWeight = FontWeight.Bold)
 }
 
 @Composable
@@ -190,7 +190,7 @@ internal fun Segmented(options: List<String>, selected: String, colors: SketchCo
                     .then(if (on) Modifier.border(1.dp, colors.line, RoundedCornerShape(8.dp)) else Modifier)
                     .clickable { onSelect(option) },
             ) {
-                Text(option, color = if (on) colors.text else colors.muted, fontSize = 13.sp,
+                Text(option, color = colors.text, fontSize = 13.sp,
                     fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
