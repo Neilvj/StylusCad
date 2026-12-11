@@ -324,7 +324,7 @@ fun Sketch.chainEntities(e: SketchEntity): List<SketchEntity> = chainOf(e).first
  * closed shapes and circles (negative = inwards), to the left of the
  * drawing direction for open chains. Returns an error, or null when done.
  */
-fun Sketch.offset(e: SketchEntity, distance: Double): String? {
+fun Sketch.offset(e: SketchEntity, distance: Double, keepCorners: Boolean = true): String? {
     if (abs(distance) < 1e-9) return "Use a distance other than zero."
     if (e is SketchEntity.Circle) {
         val r = e.radius + distance
@@ -356,9 +356,19 @@ fun Sketch.offset(e: SketchEntity, distance: Double): String? {
 
     // Each step offset: a line (two points) or a circle (centre point + radius).
     class Off(val entity: SketchEntity, val p0: DoubleArray, val p1: DoubleArray, val radius: Double, val step: Int)
+    // Rounded corners between two lines can keep their radius: the lines are
+    // offset to a sharp corner, which is then rounded again with the same radius.
+    val cornerRadius = HashMap<Int, Double>() // step index of the arc -> its radius
+    if (keepCorners) for ((index, step) in steps.withIndex()) {
+        val arc = step.first as? SketchEntity.Arc ?: continue
+        val prev = if (index > 0) steps[index - 1].first else if (closed) steps.last().first else null
+        val next = if (index < steps.lastIndex) steps[index + 1].first else if (closed) steps.first().first else null
+        if (prev is SketchEntity.Line && next is SketchEntity.Line) cornerRadius[index] = arc.radius
+    }
     val allOffs = steps.mapIndexed { index, (entity, from, to) ->
         when (entity) {
             is SketchEntity.Arc -> {
+                if (index in cornerRadius) return@mapIndexed null
                 val forward = from === entity.start
                 val r = if (forward) entity.radius - s else entity.radius + s
                 // A rounded corner smaller than the offset disappears: its
@@ -418,6 +428,12 @@ fun Sketch.offset(e: SketchEntity, distance: Double): String? {
         } else if (hypot(a1[0] - a0[0], a1[1] - a0[1]) < 1e-6) return tooFar
     }
     val jointPoints = at.map { addPoint(it[0], it[1]) }
+    // Joints that had a kept rounded corner before them: round them again afterwards.
+    val roundAgain = offs.indices.mapNotNull { k ->
+        val before = offs[k].step - 1
+        val arcStep = if (before >= 0) before else if (closed) steps.lastIndex else -1
+        cornerRadius[arcStep]?.let { jointPoints[k] to it }
+    }
     val endPoint = if (closed) jointPoints[0] else addPoint(endAt[0], endAt[1])
     for (k in 0 until n) {
         val from = jointPoints[k]
@@ -434,6 +450,7 @@ fun Sketch.offset(e: SketchEntity, distance: Double): String? {
             }
         }
     }
+    for ((point, radius) in roundAgain) filletCorner(point, radius) // too tight: stays sharp
     return null
 }
 

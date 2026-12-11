@@ -138,6 +138,8 @@ class SketchController {
     val picks = mutableStateListOf<Pick>()
     /** Offset tool: the entity whose shape is offset, waiting for a distance. */
     var offsetTarget by mutableStateOf<SketchEntity?>(null)
+    /** Offset: rounded corners keep their radius (true) or follow the offset (false, as in Fusion). */
+    var offsetKeepCorners by mutableStateOf(true)
     /** When editing a finished sketch: the sketch being replaced. */
     var editOf by mutableStateOf<Sketch?>(null)
         private set
@@ -714,7 +716,7 @@ class SketchController {
     fun previewOffset(distance: Double?) {
         val e = offsetTarget
         if (e == null || distance == null) { opPreview = null; return }
-        previewWith { c, me, _ -> c.offset(me(e), distance) }
+        previewWith { c, me, _ -> c.offset(me(e), distance, offsetKeepCorners) }
     }
 
     fun previewFillet(radius: Double?) {
@@ -938,7 +940,7 @@ class SketchController {
         val s = sketch ?: return false
         val e = offsetTarget ?: return false
         val before = s.copy()
-        val error = try { s.offset(e, distance) } catch (t: Throwable) { "That offset didn't work out. Try a smaller distance." }
+        val error = try { s.offset(e, distance, offsetKeepCorners) } catch (t: Throwable) { "That offset didn't work out. Try a smaller distance." }
         settle(s, before, error)
         if (sketch === s) offsetTarget = null
         opPreview = null

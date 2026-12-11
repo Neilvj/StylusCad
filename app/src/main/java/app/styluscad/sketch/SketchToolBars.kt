@@ -179,11 +179,16 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
                 var text by remember(controller.offsetTarget) { mutableStateOf(app.styluscad.model.LastValues.length("sketch:offset", "2")) }
                 var fresh by remember(controller.offsetTarget) { mutableStateOf(true) }
                 // Live preview of the copy for the typed distance.
-                androidx.compose.runtime.LaunchedEffect(controller.offsetTarget, text) { controller.previewOffset(app.styluscad.model.Values.length(text)) }
+                androidx.compose.runtime.LaunchedEffect(controller.offsetTarget, text, controller.offsetKeepCorners) { controller.previewOffset(app.styluscad.model.Values.length(text)) }
                 Column(modifier.width(260.dp).then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Offset distance", color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Text("Positive: outwards (closed shapes) or to the left of the drawing direction. Negative: the other way.",
                         color = colors.muted, fontSize = 11.sp)
+                    // Rounded corners: same radius as the original, or grown/shrunk with the offset.
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Chip("Same corners", controller.offsetKeepCorners, colors) { controller.offsetKeepCorners = true }
+                        Chip("Follow offset", !controller.offsetKeepCorners, colors) { controller.offsetKeepCorners = false }
+                    }
                     Box(Modifier.fillMaxWidth().background(colors.border.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp)) {
                         Text("${text.ifEmpty { "0" }} ${app.styluscad.model.Design.unit.label}", color = colors.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
