@@ -579,12 +579,21 @@ private fun CadScreen(loadError: String?) {
         exportFormat = null
         if (uri != null) exportTo(format, uri)
     }
-    fun startExport(format: ExportFormat) {
+    // Export: one dialog for format, name and place.
+    var exportAsk by remember { mutableStateOf<ExportFormat?>(null) }
+    fun startExport(format: ExportFormat? = null) {
         menuOpen = false
-        val base = modelName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9 _-]"), "").ifBlank { "Design" }
+        exportAsk = format ?: ExportFormat.entries.firstOrNull { it.name == app.styluscad.model.LastValues.number("export:format", "") }
+            ?: ExportFormat.Step
+    }
+    fun doExport(format: ExportFormat, name: String, choosePlace: Boolean) {
+        exportAsk = null
+        app.styluscad.model.LastValues.keepText("export:format", format.name)
+        val file = "$name.${format.extension}"
+        if (choosePlace) { exportFormat = format; saveFile.launch(file); return }
         scope.launch {
-            val made = withContext(Dispatchers.IO) { app.styluscad.model.AppSettings.createFile(context, "$base.${format.extension}") }
-            if (made != null) exportTo(format, made, app.styluscad.model.AppSettings.saveLocationLabel()) else { exportFormat = format; saveFile.launch("$base.${format.extension}") }
+            val made = withContext(Dispatchers.IO) { app.styluscad.model.AppSettings.createFile(context, file) }
+            if (made != null) exportTo(format, made, app.styluscad.model.AppSettings.saveLocationLabel()) else { exportFormat = format; saveFile.launch(file) }
         }
     }
 
@@ -1798,7 +1807,7 @@ private fun CadScreen(loadError: String?) {
                 },
                 onEngineCheck = { menuOpen = false; showChecks = true },
                 onErrorLog = { menuOpen = false; logText = "LOG" to CrashLog.fullLog() },
-                onExport = { startExport(it) },
+                onExport = { startExport() },
                 onInsert = {
                     menuOpen = false
                     if (printMode) exitPrint()
@@ -2259,6 +2268,43 @@ private fun CadScreen(loadError: String?) {
                 dismissButton = { TextButton(onClick = { renaming = -1 }) { Text("Cancel") } },
             )
         }
+        exportAsk?.let { first ->
+            var format by remember { mutableStateOf(first) }
+            var name by remember { mutableStateOf(modelName.substringBeforeLast('.').ifBlank { "Design" }) }
+            var choose by remember { mutableStateOf(false) }
+            // Letters of any language, digits, space and . _ - only.
+            val clean = name.trim().removeSuffix(".${format.extension}").filter { it.isLetterOrDigit() || it in " ._-" }.trim()
+            AlertDialog(
+                onDismissRequest = { exportAsk = null },
+                title = { Text("Export") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        app.styluscad.feature.Label("Format", sketchColors)
+                        app.styluscad.feature.Segmented(ExportFormat.entries.map { it.label }, format.label, sketchColors) { l ->
+                            format = ExportFormat.entries.first { it.label == l }
+                        }
+                        Text(when (format) {
+                            ExportFormat.Step -> "STEP: exact solid, for Fusion and other CAD."
+                            ExportFormat.Stl -> "STL: triangle mesh, for any slicer."
+                            ExportFormat.ThreeMf -> "3MF: mesh with units, for modern slicers."
+                            ExportFormat.Obj -> "OBJ: mesh for 3D and render apps."
+                        }, fontSize = 12.sp)
+                        app.styluscad.feature.Label("Name", sketchColors)
+                        androidx.compose.material3.OutlinedTextField(name, { name = it.take(60) }, singleLine = true,
+                            suffix = { Text(".${format.extension}") }, modifier = Modifier.fillMaxWidth())
+                        app.styluscad.feature.Label("Where", sketchColors)
+                        val here = app.styluscad.model.AppSettings.saveLocationLabel()
+                        app.styluscad.feature.Segmented(listOf(here, "Choose…"), if (choose) "Choose…" else here, sketchColors) { choose = it == "Choose…" }
+                        Text(if (choose) "You pick the folder (phone, SD card or a cloud app) after tapping Export."
+                            else "The default place can be changed in Settings.", fontSize = 12.sp)
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = clean.isNotEmpty(), onClick = { doExport(format, clean, choose) }) { Text("Export") }
+                },
+                dismissButton = { TextButton(onClick = { exportAsk = null }) { Text("Cancel") } },
+            )
+        }
         unsavedAsk?.let { action ->
             AlertDialog(
                 onDismissRequest = { unsavedAsk = null },
@@ -2364,7 +2410,7 @@ private fun TopBar(
     onTestPart: () -> Unit,
     onEngineCheck: () -> Unit,
     onErrorLog: () -> Unit,
-    onExport: (ExportFormat) -> Unit,
+    onExport: () -> Unit,
     onInsert: () -> Unit,
     onSave: () -> Unit,
     onSaveAs: () -> Unit,
@@ -2408,9 +2454,7 @@ private fun TopBar(
                     DropdownMenuItem(text = { Text("Insert component… (project, STEP)") }, onClick = onInsert)
                     DropdownMenuItem(text = { Text("Save project") }, onClick = onSave)
                     DropdownMenuItem(text = { Text("Save project as…") }, onClick = onSaveAs)
-                    ExportFormat.entries.forEach { format ->
-                        DropdownMenuItem(text = { Text("Export ${format.label}…") }, onClick = { onExport(format) })
-                    }
+                    DropdownMenuItem(text = { Text("Export…") }, onClick = onExport)
                     DropdownMenuItem(text = { Text("Settings…") }, onClick = onSettings)
                     DropdownMenuItem(text = { Text("Show test bracket") }, onClick = onTestPart)
                     DropdownMenuItem(text = { Text("Engine check") }, onClick = onEngineCheck)

@@ -27,6 +27,8 @@ object LastValues {
         if (Values.length(typed) != null) prefs?.edit()?.putString(key, Values.storeLength(typed))?.apply()
     }
 
+    fun keepText(key: String, text: String) { prefs?.edit()?.putString(key, text)?.apply() }
+
     fun keepNumber(key: String, typed: String) {
         if (Values.number(typed) != null) prefs?.edit()?.putString(key, typed.trim())?.apply()
     }
