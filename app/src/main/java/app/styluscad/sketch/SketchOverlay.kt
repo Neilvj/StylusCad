@@ -207,41 +207,106 @@ fun SketchOverlay(
         }
 
         if (active != null && draft == null) {
-            // Leaders from moved boxes back to what they measure.
+            // Dimension lines, drafting style: extension lines out from what's measured,
+            // a measuring line with arrowheads through the value box.
             Canvas(Modifier.fillMaxSize()) {
-                // Horizontal/vertical distances: a measuring line with extension lines to both points.
-                for (target in controller.dimensionTargets()) {
-                    if (!target.isPair) continue
-                    val a = target.a ?: continue; val b = target.b ?: continue
-                    val off = controller.labelOffset(target)
-                    val ref = dimRef(target)
-                    fun scr(x: Double, y: Double) = cam.project(active.toWorld(x, y))?.let { Offset(it[0], it[1]) }
-                    val color = if (controller.isSet(target)) colors.text.copy(alpha = 0.7f) else Color(0xFF2EA8FF)
-                    val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))
-                    if (target.kind == DimKind.Horizontal) {
-                        val y = ref[1] + off[1]
-                        val pa = scr(a.x, a.y); val pb = scr(b.x, b.y); val la = scr(a.x, y); val lb = scr(b.x, y)
-                        if (pa != null && la != null) drawLine(color, pa, la, 1.2f, pathEffect = dash)
-                        if (pb != null && lb != null) drawLine(color, pb, lb, 1.2f, pathEffect = dash)
-                        if (la != null && lb != null) drawLine(color, la, lb, 1.8f)
-                    } else {
-                        val x = ref[0] + off[0]
-                        val pa = scr(a.x, a.y); val pb = scr(b.x, b.y); val la = scr(x, a.y); val lb = scr(x, b.y)
-                        if (pa != null && la != null) drawLine(color, pa, la, 1.2f, pathEffect = dash)
-                        if (pb != null && lb != null) drawLine(color, pb, lb, 1.2f, pathEffect = dash)
-                        if (la != null && lb != null) drawLine(color, la, lb, 1.8f)
-                    }
+                fun scr(x: Double, y: Double) = cam.project(active.toWorld(x, y))?.let { Offset(it[0], it[1]) }
+                val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))
+                fun DrawScope.arrow(tip: Offset, from: Offset, color: Color) {
+                    val d = tip - from
+                    val len = d.getDistance()
+                    if (len < 1f) return
+                    val u = Offset(d.x / len, d.y / len); val n = Offset(-u.y, u.x)
+                    val size = minOf(10f, len * 0.4f)
+                    drawPath(androidx.compose.ui.graphics.Path().apply {
+                        moveTo(tip.x, tip.y)
+                        lineTo(tip.x - u.x * size + n.x * size * 0.4f, tip.y - u.y * size + n.y * size * 0.4f)
+                        lineTo(tip.x - u.x * size - n.x * size * 0.4f, tip.y - u.y * size - n.y * size * 0.4f)
+                        close()
+                    }, color)
+                }
+                /** Measuring line between [p] and [q] with arrows at both ends. */
+                fun DrawScope.measure(p: Offset, q: Offset, color: Color) {
+                    drawLine(color, p, q, 1.6f)
+                    arrow(p, q, color); arrow(q, p, color)
                 }
                 for (target in controller.dimensionTargets()) {
-                    if (target.isPair) continue
+                    val color = if (controller.isSet(target)) colors.text.copy(alpha = 0.7f) else Color(0xFF2EA8FF)
                     val off = controller.labelOffset(target)
-                    if (off[0] == 0.0 && off[1] == 0.0) continue
-                    val base = labelAnchor(active, target, cam) ?: continue
-                    val at = movedAnchor(active, target, cam, base, off)
-                    val ref = dimRef(target)
-                    val from = cam.project(active.toWorld(ref[0], ref[1])) ?: continue
-                    drawLine(colors.muted, Offset(from[0], from[1]), at, strokeWidth = 1.5f,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
+                    when {
+                        target.isPair -> {
+                            val a = target.a ?: continue; val b = target.b ?: continue
+                            val ref = dimRef(target)
+                            if (target.kind == DimKind.Horizontal) {
+                                val y = ref[1] + off[1]
+                                val pa = scr(a.x, a.y); val pb = scr(b.x, b.y); val la = scr(a.x, y); val lb = scr(b.x, y)
+                                if (pa != null && la != null) drawLine(color, pa, la, 1.2f, pathEffect = dash)
+                                if (pb != null && lb != null) drawLine(color, pb, lb, 1.2f, pathEffect = dash)
+                                if (la != null && lb != null) measure(la, lb, color)
+                            } else {
+                                val x = ref[0] + off[0]
+                                val pa = scr(a.x, a.y); val pb = scr(b.x, b.y); val la = scr(x, a.y); val lb = scr(x, b.y)
+                                if (pa != null && la != null) drawLine(color, pa, la, 1.2f, pathEffect = dash)
+                                if (pb != null && lb != null) drawLine(color, pb, lb, 1.2f, pathEffect = dash)
+                                if (la != null && lb != null) measure(la, lb, color)
+                            }
+                        }
+                        target.kind == DimKind.Length && target.entity is SketchEntity.Line -> {
+                            // Parallel to the line, at the box's distance from it.
+                            val e = target.entity
+                            val pa = scr(e.start.x, e.start.y) ?: continue; val pb = scr(e.end.x, e.end.y) ?: continue
+                            val base = labelAnchor(active, target, cam) ?: continue
+                            val box = movedAnchor(active, target, cam, base, off)
+                            val d = pb - pa; val len = d.getDistance()
+                            if (len < 2f) continue
+                            val n = Offset(-d.y / len, d.x / len)
+                            val gap = (box - pa).let { it.x * n.x + it.y * n.y }
+                            val la = pa + n * gap; val lb = pb + n * gap
+                            val side = if (gap >= 0) 1f else -1f
+                            drawLine(color, pa + n * (4f * side), la + n * (6f * side), 1.2f, pathEffect = dash)
+                            drawLine(color, pb + n * (4f * side), lb + n * (6f * side), 1.2f, pathEffect = dash)
+                            measure(la, lb, color)
+                        }
+                        target.kind == DimKind.Diameter && target.entity is SketchEntity.Circle -> {
+                            // Across the circle through its centre, towards the box.
+                            val e = target.entity
+                            val c = scr(e.center.x, e.center.y) ?: continue
+                            val rim = scr(e.center.x + e.radius, e.center.y) ?: continue
+                            val r = (rim - c).getDistance()
+                            val base = labelAnchor(active, target, cam) ?: continue
+                            val box = movedAnchor(active, target, cam, base, off)
+                            val d = box - c; val len = d.getDistance()
+                            if (len < 1f || r < 2f) continue
+                            val u = Offset(d.x / len, d.y / len)
+                            measure(c - u * r, c + u * r, color)
+                            if (len > r) drawLine(color, c + u * r, box, 1.2f)
+                        }
+                        target.kind == DimKind.Radius && target.entity is SketchEntity.Arc -> {
+                            // From the centre out to the arc, towards the box.
+                            val e = target.entity
+                            val c = scr(e.center.x, e.center.y) ?: continue
+                            val m = e.pointAt(0.5)
+                            val rim = scr(m[0], m[1]) ?: continue
+                            val r = (rim - c).getDistance()
+                            val base = labelAnchor(active, target, cam) ?: continue
+                            val box = movedAnchor(active, target, cam, base, off)
+                            val d = box - c; val len = d.getDistance()
+                            if (len < 1f || r < 2f) continue
+                            val u = Offset(d.x / len, d.y / len)
+                            drawLine(color, c, c + u * r, 1.6f)
+                            arrow(c + u * r, c, color)
+                            if (len > r) drawLine(color, c + u * r, box, 1.2f)
+                        }
+                        else -> {
+                            // Angles: a dashed leader once the box has been moved.
+                            if (off[0] == 0.0 && off[1] == 0.0) continue
+                            val base = labelAnchor(active, target, cam) ?: continue
+                            val at = movedAnchor(active, target, cam, base, off)
+                            val ref = dimRef(target)
+                            val from = scr(ref[0], ref[1]) ?: continue
+                            drawLine(colors.muted, from, at, strokeWidth = 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
+                        }
+                    }
                 }
             }
             for (target in controller.dimensionTargets()) {
