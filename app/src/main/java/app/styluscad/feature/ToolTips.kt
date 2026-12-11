@@ -18,6 +18,8 @@ object ToolTips {
         "Line" to ("Draw straight lines." to "Drag with the pen. Lines within 3° snap horizontal or vertical; ends snap to points so shapes close."),
         "Arc" to ("Draw a curved line through three points." to "Drag one stroke: start, bend, end. The arc passes through the bend."),
         "Circle" to ("Draw a circle." to "Put the pen on the centre and drag out to the size. Type the exact diameter in its box."),
+        "Polygon" to ("Draw a regular polygon." to "Pick the number of sides, then drag from the centre to a corner. The sides stay equal; size it by its diameter."),
+        "Spline" to ("Draw a smooth curve." to "Draw it in one stroke; a smooth curve is fitted through a few points of it. Drag the points to reshape it. End on the start to close it."),
         "Rectangle" to ("Draw a rectangle." to "Drag from one corner to the opposite one. Sides stay horizontal and vertical."),
         "Select" to ("Pick pieces of the sketch." to "Tap pieces, or drag a box: left to right takes what's fully inside, right to left what it touches. Then delete, constrain, mirror or pattern them."),
         "Dimension" to ("Add a size to a piece." to "Tap a line, circle or arc, then tap its box to type the value. Drag the box to move it."),

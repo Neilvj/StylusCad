@@ -204,7 +204,7 @@ private val SketchTools = SketchTool.entries.map { it.label }
 
 /** Tools in groups of the same kind; each group folds open like a menu. */
 private val SketchGroups = listOf(
-    "Draw" to listOf("Line", "Arc", "Circle", "Rectangle"),
+    "Draw" to listOf("Line", "Arc", "Circle", "Rectangle", "Polygon", "Spline"),
     "Edit" to listOf("Trim", "Offset", "Fillet", "Project"),
     "Constrain" to listOf("Dimension", "Constraint"),
     "Select" to listOf("Select"),
@@ -915,7 +915,7 @@ private fun CadScreen(loadError: String?) {
             return
         }
         if (sketch.profileData().second == 0) {
-            sketcher.message = "This sketch has no closed shapes to extrude. Close the outline, or draw a rectangle or circle."
+            sketcher.message = "This sketch has no closed shapes to extrude. Red rings in the sketch mark loose ends; join them to close the outline."
             return
         }
         rightOpen = false; leftOpen = false

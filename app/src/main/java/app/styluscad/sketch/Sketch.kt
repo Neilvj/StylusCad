@@ -55,11 +55,49 @@ sealed class SketchEntity {
         }
     }
 
-    /** End points of lines and arcs (circles have none). */
+    /**
+     * A smooth curve through [points] (fit points, first and last are the
+     * ends). Closed when the first and last are the same point. Drawn and
+     * built as joined cubic curves (Catmull-Rom), the same in the app and the solid.
+     */
+    class Spline(val points: List<SketchPoint>) : SketchEntity() {
+        val closed get() = points.size > 2 && points.first() === points.last()
+
+        /** One cubic piece per gap between fit points: start, control 1, control 2, end (8 numbers). */
+        fun beziers(): List<DoubleArray> {
+            val n = points.size
+            fun at(i: Int): SketchPoint = when {
+                closed -> points[((i % (n - 1)) + (n - 1)) % (n - 1)]
+                i < 0 -> points[0]
+                i >= n -> points[n - 1]
+                else -> points[i]
+            }
+            return (0 until n - 1).map { i ->
+                val p0 = at(i - 1); val p1 = at(i); val p2 = at(i + 1); val p3 = at(i + 2)
+                doubleArrayOf(
+                    p1.x, p1.y,
+                    p1.x + (p2.x - p0.x) / 6, p1.y + (p2.y - p0.y) / 6,
+                    p2.x - (p3.x - p1.x) / 6, p2.y - (p3.y - p1.y) / 6,
+                    p2.x, p2.y,
+                )
+            }
+        }
+
+        /** Points along the curve, [perPiece] per cubic piece, start to end. */
+        fun sample(perPiece: Int = 12): List<DoubleArray> {
+            val out = ArrayList<DoubleArray>()
+            for (b in beziers()) for (k in 0 until perPiece) out += bezierPoint(b, k / perPiece.toDouble())
+            out += doubleArrayOf(points.last().x, points.last().y)
+            return out
+        }
+    }
+
+    /** End points of lines, arcs and open splines (circles and closed splines have none... except the joint). */
     val ends: List<SketchPoint> get() = when (this) {
         is Line -> listOf(start, end)
         is Arc -> listOf(start, end)
         is Circle -> emptyList()
+        is Spline -> listOf(points.first(), points.last())
     }
 
     /** Every point the entity uses. */
@@ -67,6 +105,7 @@ sealed class SketchEntity {
         is Line -> listOf(start, end)
         is Arc -> listOf(center, start, end)
         is Circle -> listOf(center)
+        is Spline -> points.distinct()
     }
 }
 
@@ -78,6 +117,7 @@ enum class ConstraintType(val code: Int, val label: String) {
     EqualLength(12, "Equal"), EqualRadius(13, "Equal"), Tangent(14, "Tangent"), PointOnLine(15, "On line"),
     Midpoint(16, "Midpoint"), PointLineDistance(17, "Distance"),
     DistanceX(18, "Horizontal distance"), DistanceY(19, "Vertical distance"),
+    LineAngle(20, "Angle between"),
 }
 
 /**
@@ -110,6 +150,7 @@ class Constraint(
 
     val isPairDistance get() = type == ConstraintType.DistanceX || type == ConstraintType.DistanceY
     val isDimension get() = type == ConstraintType.Distance || type == ConstraintType.Angle || type == ConstraintType.Radius ||
+        type == ConstraintType.LineAngle || type == ConstraintType.PointLineDistance ||
         type == ConstraintType.DistanceX || type == ConstraintType.DistanceY
 
     val points: List<SketchPoint> get() = listOfNotNull(a, b, c, d)
@@ -218,7 +259,7 @@ class Sketch(val frame: DoubleArray, val label: String) {
             codes[5 * k] = c.type.code
             for (s in 0 until 4) codes[5 * k + 1 + s] = slots[s]
             values[k] = when (c.type) {
-                ConstraintType.Angle -> Math.toRadians(c.value)
+                ConstraintType.Angle, ConstraintType.LineAngle -> Math.toRadians(c.value)
                 else -> c.value
             }
         }
@@ -247,7 +288,7 @@ class Sketch(val frame: DoubleArray, val label: String) {
         var any = false
         for (c in constraints) {
             val text = c.expr ?: continue
-            val v = (if (c.type == ConstraintType.Angle) app.styluscad.model.Values.number(text) else app.styluscad.model.Values.length(text)) ?: return false
+            val v = (if (c.type == ConstraintType.Angle || c.type == ConstraintType.LineAngle) app.styluscad.model.Values.number(text) else app.styluscad.model.Values.length(text)) ?: return false
             c.value = if (c.exprHalf) v / 2 else v
             any = true
         }
@@ -279,6 +320,7 @@ class Sketch(val frame: DoubleArray, val label: String) {
                 is SketchEntity.Line -> if (e.start === drop || e.end === drop) SketchEntity.Line(p(e.start), p(e.end)) else e
                 is SketchEntity.Circle -> if (e.center === drop) SketchEntity.Circle(keep, e.radius) else e
                 is SketchEntity.Arc -> if (drop in e.allPoints) SketchEntity.Arc(p(e.center), p(e.start), p(e.end), e.radius) else e
+                is SketchEntity.Spline -> if (drop in e.points) SketchEntity.Spline(e.points.map(::p)) else e
             }
             if (ne !== e) { ne.construction = e.construction; emap[e] = ne; entities[i] = ne }
         }
@@ -304,6 +346,7 @@ class Sketch(val frame: DoubleArray, val label: String) {
                 is SketchEntity.Line -> SketchEntity.Line(map.getValue(e.start), map.getValue(e.end))
                 is SketchEntity.Circle -> SketchEntity.Circle(map.getValue(e.center), e.radius)
                 is SketchEntity.Arc -> SketchEntity.Arc(map.getValue(e.center), map.getValue(e.start), map.getValue(e.end), e.radius)
+                is SketchEntity.Spline -> SketchEntity.Spline(e.points.map { map.getValue(it) })
             }
             ne.construction = e.construction
             emap[e] = ne
@@ -313,6 +356,13 @@ class Sketch(val frame: DoubleArray, val label: String) {
         s.degreesOfFreedom = degreesOfFreedom
         return s
     }
+}
+
+/** A point on cubic piece [b] (as from Spline.beziers) at t in 0..1. */
+fun bezierPoint(b: DoubleArray, t: Double): DoubleArray {
+    val u = 1 - t
+    val w0 = u * u * u; val w1 = 3 * u * u * t; val w2 = 3 * u * t * t; val w3 = t * t * t
+    return doubleArrayOf(w0 * b[0] + w1 * b[2] + w2 * b[4] + w3 * b[6], w0 * b[1] + w1 * b[3] + w2 * b[5] + w3 * b[7])
 }
 
 fun radiusOf(e: SketchEntity): Double = when (e) {

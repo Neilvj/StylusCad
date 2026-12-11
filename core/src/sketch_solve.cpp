@@ -116,6 +116,10 @@ SketchResult solveSketch(std::vector<double>& params,
             case SketchConstraint::DistanceY:
                 if (valid(a, 2) && valid(b, 2)) sys.addConstraintDifference(&work[std::size_t(a) + 1], &work[std::size_t(b) + 1], value, tag);
                 break;
+            case SketchConstraint::LineAngle:
+                if (valid(a, 2) && valid(b, 2) && valid(c, 2) && valid(d, 2))
+                    sys.addConstraintL2LAngle(line(a, b), line(c, d), value, tag);
+                break;
             case SketchConstraint::PointLineDistance:
                 if (valid(a, 2) && valid(b, 2) && valid(c, 2))
                     sys.addConstraintP2LDistance(point(a), line(b, c), value, tag);

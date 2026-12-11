@@ -45,6 +45,10 @@ private sealed class Loop {
                         val t = k / 16.0
                         pts += e.pointAt(if (forward) t else 1 - t)
                     }
+                } else if (e is SketchEntity.Spline) {
+                    val along = e.sample()
+                    val inner = along.subList(1, along.size - 1)
+                    pts += if (s.from === e.points.first()) inner else inner.asReversed()
                 }
             }
             pts
@@ -70,7 +74,7 @@ private fun Sketch.loops(): List<Loop> {
 
     // Loops of lines and arcs: connected groups where every spot joins exactly
     // two of them. Ends on the same spot count as joined even as separate points.
-    val edges = entities.filter { (it is SketchEntity.Line || it is SketchEntity.Arc) && !it.construction }
+    val edges = entities.filter { (it is SketchEntity.Line || it is SketchEntity.Arc || it is SketchEntity.Spline) && !it.construction }
     val canon = HashMap<SketchPoint, SketchPoint>()
     val reps = ArrayList<SketchPoint>()
     for (x in edges) for (p in x.ends) if (p !in canon) {
@@ -93,7 +97,9 @@ private fun Sketch.loops(): List<Loop> {
         val groupSpots = group.flatMap { it.ends }.map(::spot).toSet()
         if (groupSpots.any { p -> byPoint.getValue(p).count { it in group } != 2 }) continue
         // Two arcs (or an arc and a line) can close a loop; a lone line can't.
-        if (group.size < 2 || (group.size == 2 && group.all { it is SketchEntity.Line })) continue
+        // A lone spline closed on itself is a shape too.
+        val selfClosed = group.size == 1 && (group.first() as? SketchEntity.Spline)?.closed == true
+        if (!selfClosed && (group.size < 2 || (group.size == 2 && group.all { it is SketchEntity.Line }))) continue
 
         // Trace the loop in order, with each entity's own end points.
         val steps = ArrayList<Loop.Step>()
@@ -135,17 +141,26 @@ fun Sketch.profileData(): Pair<DoubleArray, Int> {
             when (loop) {
                 is Loop.Path -> {
                     data += 2.0
-                    data += loop.steps.size.toDouble()
+                    data += loop.steps.sumOf { st -> (st.entity as? SketchEntity.Spline)?.let { it.points.size - 1 } ?: 1 }.toDouble()
                     data += loop.steps[0].from.x; data += loop.steps[0].from.y
                     for (s in loop.steps) {
                         val e = s.entity
                         if (e is SketchEntity.Arc) {
                             val mid = e.pointAt(0.5)
                             data += 1.0; data += mid[0]; data += mid[1]
+                            data += s.to.x; data += s.to.y
+                        } else if (e is SketchEntity.Spline) {
+                            // Kind 2: cubic piece (control 1, control 2, end), walked in the loop's direction.
+                            val forward = s.from === e.points.first()
+                            val pieces = if (forward) e.beziers() else e.beziers().asReversed()
+                            for (b in pieces) {
+                                if (forward) { data += 2.0; data += b[2]; data += b[3]; data += b[4]; data += b[5]; data += b[6]; data += b[7] }
+                                else { data += 2.0; data += b[4]; data += b[5]; data += b[2]; data += b[3]; data += b[0]; data += b[1] }
+                            }
                         } else {
                             data += 0.0
+                            data += s.to.x; data += s.to.y
                         }
-                        data += s.to.x; data += s.to.y
                     }
                 }
                 is Loop.Circle -> {
@@ -156,4 +171,33 @@ fun Sketch.profileData(): Pair<DoubleArray, Int> {
         }
     }
     return data.toDoubleArray() to outers.size
+}
+
+/**
+ * Loose ends that keep a shape from closing: spots where only one piece of
+ * a chain of two or more ends (construction geometry ignored). Shown so it's
+ * clear why a shape won't shade or extrude.
+ */
+fun Sketch.openEnds(): List<DoubleArray> {
+    val edges = entities.filter { (it is SketchEntity.Line || it is SketchEntity.Arc || (it is SketchEntity.Spline && !it.closed)) && !it.construction }
+    if (edges.isEmpty()) return emptyList()
+    // Spots by position, so ends on the same place count as joined.
+    val reps = ArrayList<SketchPoint>()
+    fun spot(p: SketchPoint) = reps.firstOrNull { hypot(it.x - p.x, it.y - p.y) < 1e-6 } ?: p.also { reps += it }
+    val byPoint = HashMap<SketchPoint, MutableList<SketchEntity>>()
+    for (e in edges) for (p in e.ends) byPoint.getOrPut(spot(p)) { mutableListOf() } += e
+    // Chain sizes, to leave single lines alone.
+    val chainSize = HashMap<SketchEntity, Int>()
+    for (first in edges) {
+        if (first in chainSize) continue
+        val group = HashSet<SketchEntity>()
+        val stack = ArrayDeque(listOf(first))
+        while (stack.isNotEmpty()) {
+            val e = stack.removeLast()
+            if (!group.add(e)) continue
+            for (p in e.ends) byPoint[spot(p)]?.forEach { if (it !in group) stack.addLast(it) }
+        }
+        for (e in group) chainSize[e] = group.size
+    }
+    return byPoint.filter { (_, list) -> list.size == 1 && chainSize.getValue(list[0]) >= 2 }.keys.map { doubleArrayOf(it.x, it.y) }
 }

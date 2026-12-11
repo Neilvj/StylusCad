@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.styluscad.viewport.CameraState
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -16,6 +17,7 @@ import kotlin.math.roundToLong
 
 enum class SketchTool(val label: String, val draws: Boolean) {
     Line("Line", true), Arc("Arc", true), Circle("Circle", true), Rectangle("Rectangle", true),
+    Polygon("Polygon", true), Spline("Spline", true),
     Select("Select", false), Dimension("Dimension", false), Constraint("Constraint", false),
     Trim("Trim", false), Offset("Offset", false), Fillet("Fillet", false), Project("Project", false),
 }
@@ -25,11 +27,53 @@ enum class RectMode(val label: String) { Corners("2 corners"), Center("Centre") 
 enum class CircleMode(val label: String) { Center("Centre"), TwoPoint("2 point"), ThreePoint("3 point") }
 enum class ArcMode(val label: String) { ThreePoint("3 point"), Tangent("Tangent") }
 
-/** A spot the pen would snap to, shown with a small symbol: kind 0 point, 1 midpoint, 2 arc middle, 3 shape centre. */
-data class SnapHint(val u: Double, val v: Double, val kind: Int)
+/**
+ * A spot the pen would snap to, shown with a small symbol: kind 0 point,
+ * 1 midpoint, 2 arc middle, 3 shape centre, 4 crossing, 5 tangent,
+ * 6 perpendicular, 7 on a line's extension (guide drawn from fromU/fromV).
+ */
+data class SnapHint(val u: Double, val v: Double, val kind: Int, val fromU: Double = Double.NaN, val fromV: Double = Double.NaN)
 
-/** A new point placed halfway between [a] and [b] stays there (line middles, rectangle centres). */
-data class MidTie(val a: SketchPoint, val b: SketchPoint)
+/** What keeps a snapped new point where it was snapped. [from] is the line's other end, if any. */
+sealed interface SnapTie {
+    fun apply(s: Sketch, p: SketchPoint, from: SketchPoint?)
+}
+
+/** Halfway between [a] and [b] (line middles, rectangle centres). */
+data class MidTie(val a: SketchPoint, val b: SketchPoint) : SnapTie {
+    override fun apply(s: Sketch, p: SketchPoint, from: SketchPoint?) {
+        s.constraints += Constraint(ConstraintType.Midpoint, p, a, c = b)
+    }
+}
+
+/** On each of [on]: a crossing (two pieces) or a line's extension (one line). */
+data class OnTie(val on: List<SketchEntity>) : SnapTie {
+    override fun apply(s: Sketch, p: SketchPoint, from: SketchPoint?) {
+        for (e in on) when (e) {
+            is SketchEntity.Line -> s.constraints += Constraint(ConstraintType.PointOnLine, p, e.start, c = e.end)
+            is SketchEntity.Circle -> s.constraints += Constraint(ConstraintType.PointOnCircle, p, e.center, circle = e)
+            is SketchEntity.Arc -> s.constraints += Constraint(ConstraintType.PointOnCircle, p, e.center, circle = e)
+            is SketchEntity.Spline -> {}
+        }
+    }
+}
+
+/** The new line touches [round] (a circle or arc) at this point. */
+data class TangentTie(val round: SketchEntity) : SnapTie {
+    override fun apply(s: Sketch, p: SketchPoint, from: SketchPoint?) {
+        val c = centerOf(round) ?: return
+        s.constraints += Constraint(ConstraintType.PointOnCircle, p, c, circle = round)
+        if (from != null) s.constraints += Constraint(ConstraintType.Tangent, from, p, circle = round, c = c)
+    }
+}
+
+/** The new line meets [line] at a right angle, ending on it. */
+data class PerpendicularTie(val line: SketchEntity.Line) : SnapTie {
+    override fun apply(s: Sketch, p: SketchPoint, from: SketchPoint?) {
+        s.constraints += Constraint(ConstraintType.PointOnLine, p, line.start, c = line.end)
+        if (from != null) s.constraints += Constraint(ConstraintType.Perpendicular, from, p, c = line.start, d = line.end)
+    }
+}
 
 /** Constraints the user can add by tapping geometry. */
 enum class ConstraintTool(val label: String, val hint: String) {
@@ -43,12 +87,14 @@ enum class ConstraintTool(val label: String, val hint: String) {
     Midpoint("Midpoint", "Tap a point, then a line"),
     Concentric("Concentric", "Tap two circles or arcs"),
     Fix("Fix", "Tap a point to lock it where it is"),
+    LineAngle("Angle between", "Tap two lines"),
+    PointLine("Point to line", "Tap a point, then a line"),
     HorizontalDistance("Horizontal distance", "Tap two points, lines or circles"),
     VerticalDistance("Vertical distance", "Tap two points, lines or circles"),
 }
 
 /** What a dimension box measures. */
-enum class DimKind { Length, Angle, Diameter, Radius, Horizontal, Vertical }
+enum class DimKind { Length, Angle, Diameter, Radius, Horizontal, Vertical, LineAngle, PointLine }
 
 /**
  * A dimension box: either an existing dimension constraint, or a pending
@@ -61,10 +107,29 @@ data class DimTarget(
     /** Horizontal/vertical distance between two points (entity is then null). */
     val a: SketchPoint? = null,
     val b: SketchPoint? = null,
+    /** Angle between: the second line. */
+    val other: SketchEntity? = null,
 ) {
-    val key get() = if (entity != null) "${System.identityHashCode(entity)}-$kind-$role"
+    val key get() = if (entity != null) "${System.identityHashCode(entity)}-$kind-$role-${System.identityHashCode(other)}-${System.identityHashCode(a)}"
         else "${System.identityHashCode(a)}-${System.identityHashCode(b)}-$kind"
     val isPair get() = kind == DimKind.Horizontal || kind == DimKind.Vertical
+    /** Shown in degrees. */
+    val isAngle get() = kind == DimKind.Angle || kind == DimKind.LineAngle
+}
+
+/** Signed angle (degrees, -180..180) from line [l1]'s direction to [l2]'s. */
+fun angleBetween(l1: SketchEntity.Line, l2: SketchEntity.Line): Double {
+    var d = l2.angleDeg - l1.angleDeg
+    while (d > 180) d -= 360
+    while (d <= -180) d += 360
+    return d
+}
+
+/** Distance from point [p] to the endless line through [l]. */
+fun pointLineDistance(p: SketchPoint, l: SketchEntity.Line): Double {
+    val len = l.length
+    if (len < 1e-12) return hypot(p.x - l.start.x, p.y - l.start.y)
+    return abs((l.end.x - l.start.x) * (l.start.y - p.y) - (l.start.x - p.x) * (l.end.y - l.start.y)) / len
 }
 
 /** A tapped point or entity of the sketch, and where the tap fell (sketch u, v). */
@@ -80,12 +145,14 @@ data class Draft(
     val snapStart: SketchPoint? = null,
     val snapEnd: SketchPoint? = null,
     /** Midpoints of lines the start/end snapped to (the point is tied there). */
-    val midStart: MidTie? = null,
-    val midEnd: MidTie? = null,
+    val midStart: SnapTie? = null,
+    val midEnd: SnapTie? = null,
     /** Tangent arc: the line it carries on from. */
     val tangentFrom: SketchEntity.Line? = null,
     /** Arc: the stroke's point furthest from the line start-end (the arc goes through it). */
     val midX: Double = 0.0, val midY: Double = 0.0, val bulge: Double = 0.0,
+    /** Spline: the stroke as drawn (sketch u, v). */
+    val path: List<DoubleArray> = emptyList(),
 )
 
 /**
@@ -133,6 +200,8 @@ class SketchController {
     var projectHandler: ((Float, Float) -> Unit)? = null
 
     var rectMode by mutableStateOf(RectMode.Corners)
+    /** Polygon tool: number of sides (3–12). */
+    var polygonSides by mutableStateOf(6)
     var circleMode by mutableStateOf(CircleMode.Center)
     var arcMode by mutableStateOf(ArcMode.ThreePoint)
     /** The snap the pen is near (point or midpoint), shown while drawing or hovering. */
@@ -265,13 +334,15 @@ class SketchController {
                     if (tangentFrom == null) { message = "Start a tangent arc on the free end of a line."; return }
                 }
                 showSnap(hit)
-                draft = Draft(tool, hit.x, hit.y, hit.x, hit.y, snapStart = hit.point, midStart = hit.mid, tangentFrom = tangentFrom)
+                draft = Draft(tool, hit.x, hit.y, hit.x, hit.y, snapStart = hit.point, midStart = hit.mid, tangentFrom = tangentFrom,
+                    path = if (tool == SketchTool.Spline) listOf(doubleArrayOf(hit.x, hit.y)) else emptyList())
             }
             MotionEvent.ACTION_MOVE -> {
                 val d = draft ?: return
                 val hit = snap(s, sx, sy, cam) ?: return
                 showSnap(hit)
                 var next = d.copy(endX = hit.x, endY = hit.y, snapEnd = hit.point, midEnd = hit.mid)
+                if (d.tool == SketchTool.Spline) planePoint(s, sx, sy, cam)?.let { raw -> next = next.copy(path = d.path + listOf(raw)) }
                 val throughThree = (d.tool == SketchTool.Arc && arcMode == ArcMode.ThreePoint) ||
                     (d.tool == SketchTool.Circle && circleMode == CircleMode.ThreePoint)
                 if (throughThree) {
@@ -322,17 +393,17 @@ class SketchController {
         }
 
         val before = s.copy()
-        fun pointAt(snapped: SketchPoint?, x: Double, y: Double, mid: MidTie? = null): SketchPoint =
+        fun pointAt(snapped: SketchPoint?, x: Double, y: Double, mid: SnapTie? = null, from: SketchPoint? = null): SketchPoint =
             snapped ?: s.addPoint(x, y).also { p ->
-                // Snapped to a middle or centre: keep it there.
-                if (mid != null) s.constraints += Constraint(ConstraintType.Midpoint, p, mid.a, c = mid.b)
+                // Snapped to a middle, centre, crossing, tangent…: keep it there.
+                mid?.apply(s, p, from)
             }
         val newPending = ArrayList<DimTarget>()
 
         when (d.tool) {
             SketchTool.Line -> {
                 val a = pointAt(d.snapStart, d.startX, d.startY, d.midStart)
-                val b = pointAt(d.snapEnd, d.endX, d.endY, d.midEnd)
+                val b = pointAt(d.snapEnd, d.endX, d.endY, d.midEnd, from = a)
                 if (a === b) return
                 val line = SketchEntity.Line(a, b)
                 s.entities += line
@@ -371,6 +442,41 @@ class SketchController {
                 s.constraints += Constraint(ConstraintType.Vertical, c3, c0, owner = left)
                 newPending += DimTarget(DimKind.Length, bottom, "width")
                 newPending += DimTarget(DimKind.Length, right, "height")
+            }
+            SketchTool.Polygon -> {
+                // Regular polygon: centre, then a corner. Its corners sit on a helper
+                // circle and its sides are equal, so it stays regular when sized.
+                val n = polygonSides.coerceIn(3, 12)
+                val center = pointAt(d.snapStart, d.startX, d.startY, d.midStart)
+                val start = kotlin.math.atan2(d.endY - d.startY, d.endX - d.startX)
+                val ring = SketchEntity.Circle(center, size).also { it.construction = true }
+                s.entities += ring
+                val corners = (0 until n).map { k ->
+                    val a = start + 2 * PI * k / n
+                    s.addPoint(d.startX + size * kotlin.math.cos(a), d.startY + size * kotlin.math.sin(a))
+                }
+                val sides = (0 until n).map { k -> SketchEntity.Line(corners[k], corners[(k + 1) % n]) }
+                s.entities += sides
+                corners.forEach { s.constraints += Constraint(ConstraintType.PointOnCircle, it, center, circle = ring) }
+                for (k in 1 until n) s.constraints += Constraint(ConstraintType.EqualLength, sides[0].start, sides[0].end, c = sides[k].start, d = sides[k].end)
+                newPending += DimTarget(DimKind.Diameter, ring)
+            }
+            SketchTool.Spline -> {
+                // A smooth curve through the stroke: a few fit points picked from it.
+                val tolerance = cam.mmPerPixelAt(s.toWorld(d.startX, d.startY)) * 10
+                val raw = d.path + listOf(doubleArrayOf(d.endX, d.endY))
+                val kept = simplifyStroke(raw, tolerance).toMutableList()
+                // Not more than 12 fit points; long gentle strokes get fewer.
+                while (kept.size > 12) kept.removeAt((1 until kept.size - 1).minByOrNull { i ->
+                    chordDistance(kept[i - 1][0], kept[i - 1][1], kept[i + 1][0], kept[i + 1][1], kept[i][0], kept[i][1])
+                }!!)
+                if (kept.size < 3) kept.add(1, raw[raw.size / 2])
+                val first = pointAt(d.snapStart, d.startX, d.startY, d.midStart)
+                val closes = d.snapEnd != null && d.snapEnd === first
+                val last = if (closes) first else pointAt(d.snapEnd, d.endX, d.endY, d.midEnd)
+                val inner = kept.subList(1, kept.size - 1).map { s.addPoint(it[0], it[1]) }
+                s.entities += SketchEntity.Spline(listOf(first) + inner + listOf(last))
+                message = "Spline drawn. Drag its points to shape it; constrain or dimension the points."
             }
             SketchTool.Circle -> {
                 val circle: SketchEntity.Circle
@@ -446,10 +552,17 @@ class SketchController {
     // ---- Dimensions ----
 
     /** Current value shown in a box: mm, degrees, or diameter mm. */
-    fun measured(t: DimTarget): Double = when (val e = t.entity) {
+    fun measured(t: DimTarget): Double = if (t.kind == DimKind.LineAngle) {
+        val l1 = t.entity as? SketchEntity.Line; val l2 = t.other as? SketchEntity.Line
+        if (l1 == null || l2 == null) 0.0 else abs(angleBetween(l1, l2))
+    } else if (t.kind == DimKind.PointLine) {
+        val l = t.entity as? SketchEntity.Line; val p = t.a
+        if (l == null || p == null) 0.0 else pointLineDistance(p, l)
+    } else when (val e = t.entity) {
         is SketchEntity.Line -> if (t.kind == DimKind.Angle) e.angleDeg else e.length
         is SketchEntity.Circle -> e.radius * 2
         is SketchEntity.Arc -> if (t.kind == DimKind.Diameter) e.radius * 2 else e.radius
+        is SketchEntity.Spline -> 0.0
         null -> {
             val a = t.a; val b = t.b
             if (a == null || b == null) 0.0 else if (t.kind == DimKind.Horizontal) abs(b.x - a.x) else abs(b.y - a.y)
@@ -463,6 +576,9 @@ class SketchController {
             when (c.type) {
                 ConstraintType.DistanceX -> DimTarget(DimKind.Horizontal, null, a = c.a, b = c.b)
                 ConstraintType.DistanceY -> DimTarget(DimKind.Vertical, null, a = c.a, b = c.b)
+                ConstraintType.LineAngle -> DimTarget(DimKind.LineAngle, c.owner!!,
+                    other = s.entities.firstOrNull { it is SketchEntity.Line && it.start === c.c && it.end === c.d })
+                ConstraintType.PointLineDistance -> DimTarget(DimKind.PointLine, c.owner!!, a = c.a)
                 ConstraintType.Angle -> DimTarget(DimKind.Angle, c.owner!!)
                 ConstraintType.Radius -> DimTarget(if (c.owner is SketchEntity.Arc) DimKind.Radius else DimKind.Diameter, c.owner!!)
                 else -> DimTarget(DimKind.Length, c.owner!!)
@@ -499,7 +615,14 @@ class SketchController {
             DimKind.Diameter, DimKind.Radius -> ConstraintType.Radius
             DimKind.Horizontal -> ConstraintType.DistanceX
             DimKind.Vertical -> ConstraintType.DistanceY
+            DimKind.LineAngle -> ConstraintType.LineAngle
+            DimKind.PointLine -> ConstraintType.PointLineDistance
         }
+        if (t.kind == DimKind.LineAngle) {
+            val o = t.other as? SketchEntity.Line ?: return null
+            return s.constraints.firstOrNull { it.type == type && it.owner === t.entity && it.c === o.start && it.d === o.end }
+        }
+        if (t.kind == DimKind.PointLine) return s.constraints.firstOrNull { it.type == type && it.owner === t.entity && it.a === t.a }
         if (t.isPair) return s.constraints.firstOrNull {
             it.type == type && ((it.a === t.a && it.b === t.b) || (it.a === t.b && it.b === t.a))
         }
@@ -510,7 +633,8 @@ class SketchController {
     fun setDimension(t: DimTarget, value: Double, expr: String? = null): Boolean {
         val s = sketch ?: return false
         if (t.isPair && value < 0) { message = "Type the distance as a positive number."; return false }
-        if (!t.isPair && t.kind != DimKind.Angle && value <= 0) {
+        if (t.kind == DimKind.LineAngle && (value <= 0 || value >= 180)) { message = "Type an angle between 0 and 180°."; return false }
+        if (!t.isPair && !t.isAngle && value <= 0) {
             message = if (t.kind == DimKind.Diameter) "A diameter has to be above zero."
             else if (t.kind == DimKind.Radius) "A radius has to be above zero."
             else "A length has to be above zero. To go the other way, type a negative angle instead."
@@ -518,7 +642,17 @@ class SketchController {
         }
         val before = s.copy()
         val existing = findDimension(t)
-        if (existing != null && existing.isPairDistance) {
+        if (t.kind == DimKind.LineAngle) {
+            // Keep the turn direction the lines have now.
+            val l1 = t.entity as SketchEntity.Line; val l2 = t.other as SketchEntity.Line
+            val signed = if (angleBetween(l1, l2) < 0) -value else value
+            if (existing != null) existing.value = signed
+            else s.constraints += Constraint(ConstraintType.LineAngle, l1.start, l1.end, c = l2.start, d = l2.end, value = signed, owner = l1)
+        } else if (t.kind == DimKind.PointLine) {
+            val l = t.entity as SketchEntity.Line
+            if (existing != null) existing.value = value
+            else s.constraints += Constraint(ConstraintType.PointLineDistance, t.a!!, l.start, c = l.end, value = value, owner = l)
+        } else if (existing != null && existing.isPairDistance) {
             // Keep the points on the side they are now.
             val now = if (existing.type == ConstraintType.DistanceX) existing.b!!.x - existing.a.x else existing.b!!.y - existing.a.y
             existing.value = if (now < 0) -value else value
@@ -540,6 +674,7 @@ class SketchController {
                 is SketchEntity.Circle -> Constraint(ConstraintType.Radius, e.center, circle = e, value = value / 2, owner = e)
                 is SketchEntity.Arc -> Constraint(ConstraintType.Radius, e.center, circle = e,
                     value = if (t.kind == DimKind.Diameter) value / 2 else value, owner = e)
+                is SketchEntity.Spline -> return false
             }
         }
         findDimension(t)?.let { it.expr = expr; it.exprHalf = expr != null && t.kind == DimKind.Diameter }
@@ -612,7 +747,7 @@ class SketchController {
                 changed()
             }
             SketchTool.Constraint -> {
-                val wantPoints = (constraintTool in setOf(ConstraintTool.Coincident, ConstraintTool.Midpoint, ConstraintTool.Fix) &&
+                val wantPoints = (constraintTool in setOf(ConstraintTool.Coincident, ConstraintTool.Midpoint, ConstraintTool.Fix, ConstraintTool.PointLine) &&
                     (picks.isEmpty() || constraintTool == ConstraintTool.Coincident)) ||
                     constraintTool == ConstraintTool.HorizontalDistance || constraintTool == ConstraintTool.VerticalDistance
                 val hit = pickAt(s, sx, sy, cam, wantPoints) ?: run { message = constraintTool.hint; return }
@@ -633,6 +768,29 @@ class SketchController {
         fun wrong() { message = constraintTool.hint; picks.clear() }
         fun add(c: Constraint) { s.constraints += c }
         when (constraintTool) {
+            ConstraintTool.LineAngle -> {
+                val lines = picks.mapNotNull { it.entity as? SketchEntity.Line }
+                if (lines.size != picks.size) { picks.clear(); message = "Tap two lines."; return }
+                if (picks.size < 2) { message = "Now tap the second line."; return }
+                picks.clear()
+                if (lines[0] === lines[1]) return wrong()
+                dimensionAngleBetween(lines[0], lines[1])
+                return
+            }
+            ConstraintTool.PointLine -> {
+                if (picks.size < 2) {
+                    if (picks[0].point == null) { picks.clear(); message = "First tap a point (an end, corner or centre)."; return }
+                    message = "Now tap the line."; return
+                }
+                val p = picks[0].point; val l = picks[1].entity as? SketchEntity.Line
+                picks.clear()
+                if (p == null || l == null || p === l.start || p === l.end) { message = "Tap a point, then a line it isn't part of."; return }
+                val t = DimTarget(DimKind.PointLine, l, a = p)
+                if (pending.none { it.key == t.key }) pending += t
+                editing = t
+                message = "Type the distance from the point to the line."
+                return
+            }
             ConstraintTool.HorizontalDistance, ConstraintTool.VerticalDistance -> {
                 if (picks.size < 2) { message = "Now tap the second point, line or circle."; return }
                 val horizontal = constraintTool == ConstraintTool.HorizontalDistance
@@ -642,6 +800,7 @@ class SketchController {
                     is SketchEntity.Circle -> e.center
                     is SketchEntity.Arc -> e.center
                     is SketchEntity.Line -> listOf(e.start, e.end).minByOrNull { hypot(it.x - p.u, it.y - p.v) }
+                    is SketchEntity.Spline -> e.points.minByOrNull { hypot(it.x - p.u, it.y - p.v) }
                     null -> null
                 }
                 val a = refOf(picks[0]); val b = refOf(picks[1])
@@ -902,6 +1061,7 @@ class SketchController {
                 is SketchEntity.Line -> (0..8).map { pointOf(e, it / 8.0) }
                 is SketchEntity.Circle -> (0 until 24).map { pointOf(e, it * 2 * Math.PI / 24) }
                 is SketchEntity.Arc -> (0..12).map { e.pointAt(it / 12.0) }
+                is SketchEntity.Spline -> e.sample(4)
             }
             if (window) samples.all(::inside) else samples.any(::inside)
         }
@@ -917,6 +1077,7 @@ class SketchController {
             is SketchEntity.Line -> { pending += DimTarget(DimKind.Length, e); pending += DimTarget(DimKind.Angle, e) }
             is SketchEntity.Circle -> pending += DimTarget(DimKind.Diameter, e)
             is SketchEntity.Arc -> pending += DimTarget(DimKind.Radius, e)
+            is SketchEntity.Spline -> { message = "A spline is shaped by its points: dimension or constrain those."; return }
         }
         message = "Tap the box to type the value."
         changed()
@@ -980,12 +1141,24 @@ class SketchController {
      * Horizontal or vertical distance between the two selected pieces: from
      * circle/arc centres, or the line ends nearest each other.
      */
+    /** Angle between two lines, ready to type. */
+    fun dimensionAngleBetween(l1: SketchEntity.Line, l2: SketchEntity.Line) {
+        val t = DimTarget(DimKind.LineAngle, l1, other = l2)
+        if (pending.none { it.key == t.key }) pending += t
+        selected = null
+        selection.clear()
+        editing = t
+        message = "Type the angle between the lines."
+        changed()
+    }
+
     fun distanceBetweenSelected(horizontal: Boolean) {
         if (selection.size != 2) { message = "Select two pieces first."; return }
         fun refs(e: SketchEntity): List<SketchPoint> = when (e) {
             is SketchEntity.Line -> listOf(e.start, e.end)
             is SketchEntity.Circle -> listOf(e.center)
             is SketchEntity.Arc -> listOf(e.center)
+            is SketchEntity.Spline -> e.points
         }
         val (e1, e2) = selection.toList()
         val pair = refs(e1).flatMap { p -> refs(e2).map { q -> p to q } }
@@ -1031,14 +1204,75 @@ class SketchController {
 
     // ---- Snapping ----
 
-    private class Hit(val x: Double, val y: Double, val point: SketchPoint?, val mid: MidTie? = null, val kind: Int = -1)
+    private class Hit(val x: Double, val y: Double, val point: SketchPoint?, val mid: SnapTie? = null, val kind: Int = -1,
+                      val fromU: Double = Double.NaN, val fromV: Double = Double.NaN)
 
     private fun showSnap(hit: Hit) {
         snapHint = when {
             hit.point != null -> SnapHint(hit.x, hit.y, 0)
-            hit.kind > 0 -> SnapHint(hit.x, hit.y, hit.kind)
+            hit.kind > 0 -> SnapHint(hit.x, hit.y, hit.kind, hit.fromU, hit.fromV)
             else -> null
         }
+    }
+
+    /**
+     * Snaps that depend on more than one piece or on the line being drawn:
+     * crossings, tangent and perpendicular (while drawing a line), and a
+     * line's extension past its ends. [near] keeps it to pieces close to the pen.
+     */
+    private fun extraSnaps(s: Sketch, sx: Float, sy: Float, cam: CameraState, uv: DoubleArray, near: Double): Hit? {
+        fun screenDist(u: Double, v: Double): Float =
+            cam.project(s.toWorld(u, v))?.let { hypot(it[0] - sx, it[1] - sy) } ?: Float.MAX_VALUE
+        val close = s.entities.filter { distanceTo(it, uv[0], uv[1]) < near }.take(30)
+        var best: Hit? = null
+        var bestDist = 16f
+        fun offer(h: Hit) { val d = screenDist(h.x, h.y); if (d < bestDist) { bestDist = d; best = h } }
+
+        // Crossings of two pieces.
+        for (i in close.indices) for (j in i + 1 until close.size) {
+            for (p in intersections(close[i], close[j])) offer(Hit(p[0], p[1], null, OnTie(listOf(close[i], close[j])), 4))
+        }
+        // Drawing a line: tangent to a circle/arc, or square onto another line.
+        val d = draft
+        if (d != null && d.tool == SketchTool.Line) {
+            val fx = d.startX; val fy = d.startY
+            for (e in close) when (e) {
+                is SketchEntity.Circle, is SketchEntity.Arc -> {
+                    val c = centerOf(e)!!; val r = radiusOf(e)
+                    val dx = fx - c.x; val dy = fy - c.y; val dist = hypot(dx, dy)
+                    if (dist <= r + 1e-9) continue
+                    val base = kotlin.math.atan2(dy, dx); val spread = kotlin.math.acos(r / dist)
+                    for (a in listOf(base + spread, base - spread)) {
+                        val tx = c.x + r * kotlin.math.cos(a); val ty = c.y + r * kotlin.math.sin(a)
+                        if (e is SketchEntity.Arc && paramOf(e, tx, ty) == null) continue
+                        offer(Hit(tx, ty, null, TangentTie(e), 5))
+                    }
+                }
+                is SketchEntity.Line -> {
+                    val t = paramOf(e, fx, fy) ?: continue
+                    if (t < 0 || t > 1) continue
+                    val foot = pointOf(e, t)
+                    if (hypot(foot[0] - fx, foot[1] - fy) < 1e-6) continue
+                    offer(Hit(foot[0], foot[1], null, PerpendicularTie(e), 6))
+                }
+                else -> {}
+            }
+        }
+        if (best != null) return best
+        // Along a line's extension, past its end (a gentler 10 px pull).
+        var extDist = 10f
+        for (e in close.filterIsInstance<SketchEntity.Line>()) {
+            val t = paramOf(e, uv[0], uv[1]) ?: continue
+            if (t in 0.0..1.0 || t < -3 || t > 4) continue
+            val p = pointOf(e, t)
+            val dd = screenDist(p[0], p[1])
+            if (dd < extDist) {
+                extDist = dd
+                val end = if (t > 1) e.end else e.start
+                best = Hit(p[0], p[1], null, OnTie(listOf(e)), 7, end.x, end.y)
+            }
+        }
+        return best
     }
 
     /** A middle or centre the pen can snap to. */
@@ -1114,6 +1348,11 @@ class SketchController {
         guideMarks = marks
 
         best?.let { return Hit(it.x, it.y, it) }
+        if (uv != null && reach != null) {
+            // A crossing beats a middle when both are close; then tangent, perpendicular, extension.
+            val extra = extraSnaps(s, sx, sy, cam, uv, reach)
+            if (extra != null && (bestGuide == null || extra.kind == 4)) return extra
+        }
         bestGuide?.let { g -> return Hit(g.u, g.v, null, g.tie, g.kind) }
 
         if (uv == null) return null
@@ -1138,6 +1377,22 @@ class SketchController {
         if (t <= 0) return null
         val local = doubleArrayOf(origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t)
         return s.fromLocal(local)
+    }
+
+    /** The stroke's corner points (Douglas–Peucker): drops points within [tolerance] of the line between kept ones. */
+    private fun simplifyStroke(pts: List<DoubleArray>, tolerance: Double): List<DoubleArray> {
+        if (pts.size < 3) return pts
+        val keep = BooleanArray(pts.size); keep[0] = true; keep[pts.size - 1] = true
+        fun run(a: Int, b: Int) {
+            var far = -1; var farD = tolerance
+            for (i in a + 1 until b) {
+                val d = chordDistance(pts[a][0], pts[a][1], pts[b][0], pts[b][1], pts[i][0], pts[i][1])
+                if (d > farD) { farD = d; far = i }
+            }
+            if (far >= 0) { keep[far] = true; run(a, far); run(far, b) }
+        }
+        run(0, pts.size - 1)
+        return pts.filterIndexed { i, _ -> keep[i] }
     }
 
     private fun chordDistance(ax: Double, ay: Double, bx: Double, by: Double, px: Double, py: Double): Double {

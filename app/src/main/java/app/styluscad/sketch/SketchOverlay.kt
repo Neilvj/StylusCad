@@ -88,6 +88,9 @@ fun SketchOverlay(
         if (snapSpot != null) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
     }
 
+    // Loose ends that keep a shape from closing (worked out only when the sketch changes).
+    val openEnds = androidx.compose.runtime.remember(active, version) { active?.openEnds().orEmpty() }
+
     Box(modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
             for (s in controller.finished) {
@@ -109,6 +112,10 @@ fun SketchOverlay(
                     cam.project(active.toWorld(p.x, p.y))?.let { drawCircle(mark, radius = 9f, center = Offset(it[0], it[1])) }
                 }
                 drawConstraintMarks(active, cam, colors.muted, measurer)
+                // Open ends: a red ring, so it's clear why a shape doesn't shade or extrude.
+                if (draft == null) for (q in openEnds) cam.project(active.toWorld(q[0], q[1]))?.let {
+                    drawCircle(Color(0xFFE5534B), radius = 7f, center = Offset(it[0], it[1]), style = Stroke(2.5f))
+                }
                 // Middles and centres near the pen, faint; the one it snaps to, bold.
                 // Square: point · triangle: middle of a line or arc · ring with a cross: centre.
                 val snapColor = Color(0xFF2EA8FF)
@@ -122,6 +129,21 @@ fun SketchOverlay(
                             drawLine(color, c - Offset(5f * scale, 0f), c + Offset(5f * scale, 0f), width)
                             drawLine(color, c - Offset(0f, 5f * scale), c + Offset(0f, 5f * scale), width)
                         }
+                        4 -> { // crossing: an X
+                            drawLine(color, c - Offset(8f, 8f) * scale, c + Offset(8f, 8f) * scale, width)
+                            drawLine(color, c + Offset(-8f, 8f) * scale, c + Offset(8f, -8f) * scale, width)
+                        }
+                        5 -> { // tangent: a small circle with a line along its top
+                            drawCircle(color, radius = 7f * scale, center = c + Offset(0f, 7f * scale), style = Stroke(width))
+                            drawLine(color, c - Offset(11f * scale, 0f), c + Offset(11f * scale, 0f), width)
+                        }
+                        6 -> { // perpendicular: ⊥
+                            drawLine(color, c + Offset(-10f, 9f) * scale, c + Offset(10f, 9f) * scale, width)
+                            drawLine(color, c + Offset(0f, 9f) * scale, c + Offset(0f, -10f) * scale, width)
+                        }
+                        7 -> drawPath(androidx.compose.ui.graphics.Path().apply { // extension: a small diamond
+                            moveTo(c.x, c.y - 9f * scale); lineTo(c.x + 9f * scale, c.y); lineTo(c.x, c.y + 9f * scale); lineTo(c.x - 9f * scale, c.y); close()
+                        }, color, style = Stroke(width))
                         else -> drawRect(color, c - Offset(8f, 8f), androidx.compose.ui.geometry.Size(16f, 16f), style = Stroke(width))
                     }
                 }
@@ -129,7 +151,13 @@ fun SketchOverlay(
                     cam.project(active.toWorld(g.u, g.v))?.let { q -> snapMark(g.kind, Offset(q[0], q[1]), snapColor.copy(alpha = 0.45f), 1.5f, 0.75f) }
                 }
                 controller.snapHint?.let { h ->
-                    cam.project(active.toWorld(h.u, h.v))?.let { q -> snapMark(h.kind, Offset(q[0], q[1]), snapColor, 2.5f, 1f) }
+                    cam.project(active.toWorld(h.u, h.v))?.let { q ->
+                        // Extension: a dashed guide from the line's end out to the pen.
+                        if (h.kind == 7 && !h.fromU.isNaN()) cam.project(active.toWorld(h.fromU, h.fromV))?.let { f ->
+                            drawLine(snapColor, Offset(f[0], f[1]), Offset(q[0], q[1]), 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+                        }
+                        snapMark(h.kind, Offset(q[0], q[1]), snapColor, 2.5f, 1f)
+                    }
                 }
                 // Previews: the piece Trim would cut (red), the Offset copy (dashed).
                 controller.trimPreview?.let { pts ->
@@ -143,6 +171,7 @@ fun SketchOverlay(
                             is SketchEntity.Line -> listOf(doubleArrayOf(e.start.x, e.start.y), doubleArrayOf(e.end.x, e.end.y))
                             is SketchEntity.Circle -> circlePoints(e.center.x, e.center.y, e.radius) + listOf(circlePoints(e.center.x, e.center.y, e.radius).first())
                             is SketchEntity.Arc -> (0..32).map { e.pointAt(it / 32.0) }
+                            is SketchEntity.Spline -> e.sample()
                         }
                         drawPolyline(pts.mapNotNull { p -> cam.project(copy.toWorld(p[0], p[1]))?.let { Offset(it[0], it[1]) } },
                             Color(0xFFFF9F43), closed = false, dash = dash, width = 3f)
@@ -174,6 +203,7 @@ fun SketchOverlay(
                                 else -> append("  ·  ").append(formatValue(Math.toDegrees(kotlin.math.atan2(dy, dx)))).append("°")
                             }
                         }
+                        SketchTool.Polygon -> "${controller.polygonSides} sides · ⌀ ${app.styluscad.model.Values.lengthLabel(hypot(dx, dy) * 2)}"
                         SketchTool.Rectangle -> {
                             val k = if (controller.rectMode == RectMode.Center) 2 else 1
                             "${app.styluscad.model.Values.fmtLength(kotlin.math.abs(dx) * k)} × ${app.styluscad.model.Values.lengthLabel(kotlin.math.abs(dy) * k)}"
@@ -249,6 +279,34 @@ fun SketchOverlay(
                                 if (pa != null && la != null) drawLine(color, pa, la, 1.2f, pathEffect = dash)
                                 if (pb != null && lb != null) drawLine(color, pb, lb, 1.2f, pathEffect = dash)
                                 if (la != null && lb != null) measure(la, lb, color)
+                            }
+                        }
+                        target.kind == DimKind.PointLine -> {
+                            // Square from the point to the line, extended dashed if it lands past an end.
+                            val l = target.entity as? SketchEntity.Line ?: continue; val p = target.a ?: continue
+                            val tt = paramOf(l, p.x, p.y) ?: continue
+                            val f = pointOf(l, tt)
+                            val pp = scr(p.x, p.y) ?: continue; val pf = scr(f[0], f[1]) ?: continue
+                            measure(pp, pf, color)
+                            if (tt < 0 || tt > 1) {
+                                val end = if (tt > 1) l.end else l.start
+                                scr(end.x, end.y)?.let { drawLine(color, it, pf, 1.2f, pathEffect = dash) }
+                            }
+                        }
+                        target.kind == DimKind.LineAngle -> {
+                            // An arc between the lines, through the value box.
+                            val g = angleGeometry(target) ?: continue
+                            val (x, u1, u2) = g
+                            val ref = dimRef(target)
+                            val bx = ref[0] + off[0]; val by = ref[1] + off[1]
+                            val r = hypot(bx - x[0], by - x[1]).coerceAtLeast(1e-6)
+                            val a1 = kotlin.math.atan2(u1[1], u1[0]); var a2 = kotlin.math.atan2(u2[1], u2[0])
+                            while (a2 - a1 > PI) a2 -= 2 * PI
+                            while (a2 - a1 < -PI) a2 += 2 * PI
+                            val arc = (0..32).mapNotNull { k -> val a = a1 + (a2 - a1) * k / 32; scr(x[0] + r * cos(a), x[1] + r * sin(a)) }
+                            if (arc.size >= 2) {
+                                for (k in 0 until arc.size - 1) drawLine(color, arc[k], arc[k + 1], 1.6f)
+                                arrow(arc.first(), arc[1], color); arrow(arc.last(), arc[arc.size - 2], color)
                             }
                         }
                         target.kind == DimKind.Length && target.entity is SketchEntity.Line -> {
@@ -336,6 +394,7 @@ private fun DrawScope.drawEntity(s: Sketch, e: SketchEntity, cam: CameraState, c
             val n = (e.sweep / (2 * PI) * 72).toInt().coerceAtLeast(4)
             drawPolyline((0..n).map { e.pointAt(it.toDouble() / n) }.mapNotNull { scr(it[0], it[1]) }, color, closed = false, dash = dash, width = w)
         }
+        is SketchEntity.Spline -> drawPolyline(e.sample().mapNotNull { scr(it[0], it[1]) }, color, closed = false, dash = dash, width = w)
     }
 }
 
@@ -399,6 +458,15 @@ private fun DrawScope.drawDraft(s: Sketch, d: Draft, cam: CameraState, color: Co
     fun scr(x: Double, y: Double) = cam.project(s.toWorld(x, y))?.let { Offset(it[0], it[1]) }
     val dash = PathEffect.dashPathEffect(floatArrayOf(14f, 8f))
     when (d.tool) {
+        SketchTool.Spline -> drawPolyline((d.path + listOf(doubleArrayOf(d.endX, d.endY))).mapNotNull { scr(it[0], it[1]) }, color, closed = false, dash = dash)
+        SketchTool.Polygon -> {
+            val n = controller.polygonSides.coerceIn(3, 12)
+            val r = hypot(d.endX - d.startX, d.endY - d.startY)
+            val a0 = kotlin.math.atan2(d.endY - d.startY, d.endX - d.startX)
+            val corners = (0 until n).mapNotNull { k -> val a = a0 + 2 * PI * k / n; scr(d.startX + r * cos(a), d.startY + r * sin(a)) }
+            drawPolyline(corners, color, closed = true, dash = dash)
+            scr(d.startX, d.startY)?.let { drawCircle(color, radius = 4f, center = it) }
+        }
         SketchTool.Line -> {
             val a = scr(d.startX, d.startY) ?: return
             val b = scr(d.endX, d.endY) ?: return
@@ -485,8 +553,35 @@ private fun DrawScope.drawPolyline(pts: List<Offset>, color: Color, closed: Bool
 }
 
 /** Screen point where a dimension box sits, beside what it measures. */
+/** Angle between two lines: where they meet (or between them if parallel) and the unit directions towards each. */
+private fun angleGeometry(t: DimTarget): Triple<DoubleArray, DoubleArray, DoubleArray>? {
+    val l1 = t.entity as? SketchEntity.Line ?: return null
+    val l2 = t.other as? SketchEntity.Line ?: return null
+    val m1 = doubleArrayOf((l1.start.x + l1.end.x) / 2, (l1.start.y + l1.end.y) / 2)
+    val m2 = doubleArrayOf((l2.start.x + l2.end.x) / 2, (l2.start.y + l2.end.y) / 2)
+    val d1x = l1.end.x - l1.start.x; val d1y = l1.end.y - l1.start.y
+    val d2x = l2.end.x - l2.start.x; val d2y = l2.end.y - l2.start.y
+    val den = d1x * d2y - d1y * d2x
+    val x = if (kotlin.math.abs(den) < 1e-9) doubleArrayOf((m1[0] + m2[0]) / 2, (m1[1] + m2[1]) / 2) else {
+        val u = ((l2.start.x - l1.start.x) * d2y - (l2.start.y - l1.start.y) * d2x) / den
+        doubleArrayOf(l1.start.x + d1x * u, l1.start.y + d1y * u)
+    }
+    fun towards(m: DoubleArray, dx: Double, dy: Double): DoubleArray {
+        val len = hypot(dx, dy).coerceAtLeast(1e-12)
+        var ux = dx / len; var uy = dy / len
+        if ((m[0] - x[0]) * ux + (m[1] - x[1]) * uy < 0) { ux = -ux; uy = -uy }
+        return doubleArrayOf(ux, uy)
+    }
+    val u1 = towards(m1, d1x, d1y); val u2 = towards(m2, d2x, d2y)
+    return Triple(x, u1, u2)
+}
+
 private fun labelAnchor(s: Sketch, t: DimTarget, cam: CameraState): Offset? {
     fun scr(x: Double, y: Double) = cam.project(s.toWorld(x, y))?.let { Offset(it[0], it[1]) }
+    if (t.kind == DimKind.LineAngle || t.kind == DimKind.PointLine) {
+        val ref = dimRef(t)
+        return scr(ref[0], ref[1])?.let { if (t.kind == DimKind.PointLine) it + Offset(34f, 0f) else it }
+    }
     if (t.isPair) {
         val ref = dimRef(t)
         val at = scr(ref[0], ref[1]) ?: return null
@@ -516,11 +611,30 @@ private fun labelAnchor(s: Sketch, t: DimTarget, cam: CameraState): Offset? {
             val edge = scr(m[0], m[1]) ?: return null
             edge + (edge - c) * 0.25f
         }
+        is SketchEntity.Spline -> pointOf(e, 0.5).let { m -> scr(m[0], m[1])?.plus(Offset(0f, -26f)) }
     }
 }
 
 /** The spot on the measured piece a dimension hangs from (sketch u, v). */
-private fun dimRef(t: DimTarget): DoubleArray = when (val e = t.entity) {
+private fun dimRef(t: DimTarget): DoubleArray = if (t.kind == DimKind.LineAngle) {
+    // Out along the line between the two lines, a third of the shorter one's length from where they meet.
+    val g = angleGeometry(t)
+    val l1 = t.entity as? SketchEntity.Line; val l2 = t.other as? SketchEntity.Line
+    if (g == null || l1 == null || l2 == null) doubleArrayOf(0.0, 0.0) else {
+        val (x, u1, u2) = g
+        var bx = u1[0] + u2[0]; var by = u1[1] + u2[1]
+        val bl = hypot(bx, by)
+        if (bl < 1e-9) { bx = -u1[1]; by = u1[0] } else { bx /= bl; by /= bl }
+        val r = 0.35 * minOf(l1.length, l2.length).coerceAtLeast(1.0)
+        doubleArrayOf(x[0] + bx * r, x[1] + by * r)
+    }
+} else if (t.kind == DimKind.PointLine) {
+    val l = t.entity as? SketchEntity.Line; val p = t.a
+    if (l == null || p == null) doubleArrayOf(0.0, 0.0) else {
+        val f = pointOf(l, paramOf(l, p.x, p.y) ?: 0.0)
+        doubleArrayOf((p.x + f[0]) / 2, (p.y + f[1]) / 2)
+    }
+} else when (val e = t.entity) {
     // The middle of the measuring line, level with the higher point (horizontal) or the further-right one (vertical).
     null -> {
         val a = t.a!!; val b = t.b!!
@@ -530,6 +644,7 @@ private fun dimRef(t: DimTarget): DoubleArray = when (val e = t.entity) {
     is SketchEntity.Line -> doubleArrayOf((e.start.x + e.end.x) / 2, (e.start.y + e.end.y) / 2)
     is SketchEntity.Circle -> doubleArrayOf(e.center.x + e.radius * 0.707, e.center.y + e.radius * 0.707)
     is SketchEntity.Arc -> e.pointAt(0.5)
+    is SketchEntity.Spline -> pointOf(e, 0.5)
 }
 
 /** The box's usual spot moved by a sketch offset, so it stays put when zooming or orbiting. */
@@ -561,11 +676,11 @@ private fun DimensionBox(
 ) {
     val editing = controller.editing?.key == target.key
     val isSet = controller.isSet(target)
-    val angle = target.kind == DimKind.Angle
+    val angle = target.isAngle
     val shown = if (angle) formatValue(controller.measured(target)) else app.styluscad.model.Values.fmtLength(controller.measured(target))
     val expr = controller.dimensionExpr(target)
-    val unit = when (target.kind) { DimKind.Angle -> "°"; else -> "" }
-    val prefix = when (target.kind) { DimKind.Diameter -> "⌀ "; DimKind.Radius -> "R "; DimKind.Horizontal -> "↔ "; DimKind.Vertical -> "↕ "; else -> "" }
+    val unit = if (target.isAngle) "°" else ""
+    val prefix = when (target.kind) { DimKind.Diameter -> "⌀ "; DimKind.Radius -> "R "; DimKind.Horizontal -> "↔ "; DimKind.Vertical -> "↕ "; DimKind.LineAngle -> "∠ "; else -> "" }
     var size by remember { mutableStateOf(IntSize.Zero) }
     val shape = RoundedCornerShape(8.dp)
 
@@ -615,9 +730,11 @@ private fun DimensionBox(
                 DimKind.Radius -> "Radius"
                 DimKind.Horizontal -> "Horizontal distance"
                 DimKind.Vertical -> "Vertical distance"
+                DimKind.LineAngle -> "Angle between"
+                DimKind.PointLine -> "Point to line"
             },
             text = text,
-            unit = if (target.kind == DimKind.Angle) "°" else app.styluscad.model.Design.unit.label,
+            unit = if (target.isAngle) "°" else app.styluscad.model.Design.unit.label,
             allowNegative = true,
             colors = colors,
             onKey = ::press,

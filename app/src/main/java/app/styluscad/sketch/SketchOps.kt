@@ -48,12 +48,34 @@ fun paramOf(e: SketchEntity, x: Double, y: Double): Double? = when (e) {
             else -> null
         }
     }
+    is SketchEntity.Spline -> {
+        // Along the sampled curve: 0 at the first fit point, 1 at the last.
+        val pts = e.sample()
+        var best = 0.0; var bestD = Double.MAX_VALUE
+        for (i in 0 until pts.size - 1) {
+            val a = pts[i]; val b = pts[i + 1]
+            val dx = b[0] - a[0]; val dy = b[1] - a[1]; val l2 = dx * dx + dy * dy
+            val u = if (l2 < EPS) 0.0 else (((x - a[0]) * dx + (y - a[1]) * dy) / l2).coerceIn(0.0, 1.0)
+            val d = hypot(x - (a[0] + dx * u), y - (a[1] + dy * u))
+            if (d < bestD) { bestD = d; best = (i + u) / (pts.size - 1) }
+        }
+        best
+    }
 }
+
+/** The spline as short straight pieces (for picking, crossings and snapping). */
+private fun polyline(e: SketchEntity.Spline): List<SketchEntity.Line> =
+    e.sample().zipWithNext { a, b -> SketchEntity.Line(SketchPoint(a[0], a[1]), SketchPoint(b[0], b[1])) }
 
 fun pointOf(e: SketchEntity, t: Double): DoubleArray = when (e) {
     is SketchEntity.Line -> doubleArrayOf(e.start.x + (e.end.x - e.start.x) * t, e.start.y + (e.end.y - e.start.y) * t)
     is SketchEntity.Circle -> doubleArrayOf(e.center.x + e.radius * cos(t), e.center.y + e.radius * sin(t))
     is SketchEntity.Arc -> e.pointAt(t)
+    is SketchEntity.Spline -> {
+        val pts = e.sample()
+        val f = (t.coerceIn(0.0, 1.0) * (pts.size - 1)); val i = f.toInt().coerceAtMost(pts.size - 2); val u = f - i
+        doubleArrayOf(pts[i][0] + (pts[i + 1][0] - pts[i][0]) * u, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * u)
+    }
 }
 
 /** Shortest distance from a point to an entity (sketch mm). */
@@ -69,10 +91,14 @@ fun distanceTo(e: SketchEntity, x: Double, y: Double): Double = when (e) {
         if (t != null) abs(hypot(x - e.center.x, y - e.center.y) - e.radius)
         else minOf(hypot(x - e.start.x, y - e.start.y), hypot(x - e.end.x, y - e.end.y))
     }
+    is SketchEntity.Spline -> polyline(e).minOf { distanceTo(it, x, y) }
 }
 
 /** Crossing points of two entities (on both of them). */
 fun intersections(a: SketchEntity, b: SketchEntity): List<DoubleArray> {
+    // Splines: crossings of their short straight pieces (close enough for snapping).
+    if (a is SketchEntity.Spline) return polyline(a).flatMap { intersections(it, b) }
+    if (b is SketchEntity.Spline) return polyline(b).flatMap { intersections(a, it) }
     val raw: List<DoubleArray> = when {
         a is SketchEntity.Line && b is SketchEntity.Line -> lineLine(a, b)
         a is SketchEntity.Line -> lineCircle(a.start.x, a.start.y, a.end.x, a.end.y, centerOf(b)!!, radiusOf(b))
@@ -83,6 +109,7 @@ fun intersections(a: SketchEntity, b: SketchEntity): List<DoubleArray> {
         is SketchEntity.Line -> (paramOf(e, p[0], p[1]) ?: -1.0) in -1e-9..(1 + 1e-9)
         is SketchEntity.Arc -> paramOf(e, p[0], p[1]) != null
         is SketchEntity.Circle -> true
+        is SketchEntity.Spline -> false
     }
     return raw.filter { on(a, it) && on(b, it) }
 }
@@ -146,6 +173,7 @@ fun circleCircleAt(x1: Double, y1: Double, r1: Double, x2: Double, y2: Double, r
  * null if nothing would be removed. Used to preview the trim.
  */
 fun Sketch.trimPiece(e: SketchEntity, x: Double, y: Double, tolerance: Double): List<DoubleArray>? {
+    if (e is SketchEntity.Spline) return null
     val ts = ArrayList<Double>()
     for (o in entities) {
         if (o === e) continue
@@ -178,6 +206,7 @@ fun Sketch.trimPiece(e: SketchEntity, x: Double, y: Double, tolerance: Double): 
  * nearest crossings with other geometry. Returns an error, or null when done.
  */
 fun Sketch.trim(e: SketchEntity, x: Double, y: Double, tolerance: Double): String? {
+    if (e is SketchEntity.Spline) return "Trim doesn't work on splines yet. Move or delete its points instead."
     // Cut places along e: crossings with other entities, and other entities' ends lying on e.
     data class Cut(val t: Double, val at: DoubleArray, val by: SketchEntity?)
     val cuts = ArrayList<Cut>()
@@ -200,7 +229,7 @@ fun Sketch.trim(e: SketchEntity, x: Double, y: Double, tolerance: Double): Strin
             is SketchEntity.Line -> constraints += Constraint(ConstraintType.PointOnLine, p, o.start, c = o.end)
             is SketchEntity.Circle -> constraints += Constraint(ConstraintType.PointOnCircle, p, o.center, circle = o)
             is SketchEntity.Arc -> constraints += Constraint(ConstraintType.PointOnCircle, p, o.center, circle = o)
-            null -> {}
+            is SketchEntity.Spline, null -> {}
         }
         return p
     }
@@ -260,7 +289,7 @@ fun Sketch.trim(e: SketchEntity, x: Double, y: Double, tolerance: Double): Strin
  */
 internal fun Sketch.chainOf(e: SketchEntity): Pair<List<Triple<SketchEntity, SketchPoint, SketchPoint>>, Boolean> {
     if (e is SketchEntity.Circle) return listOf(Triple(e, e.center, e.center)) to true
-    val edges = entities.filter { it is SketchEntity.Line || it is SketchEntity.Arc }
+    val edges = entities.filter { it is SketchEntity.Line || it is SketchEntity.Arc || it is SketchEntity.Spline }
     // One representative point per spot.
     val canon = HashMap<SketchPoint, SketchPoint>()
     val reps = ArrayList<SketchPoint>()
@@ -334,6 +363,7 @@ fun Sketch.offset(e: SketchEntity, distance: Double, keepCorners: Boolean = true
     }
     val (steps, closed) = chainOf(e)
     if (steps.isEmpty()) return "Nothing to offset."
+    if (steps.any { it.first is SketchEntity.Spline }) return "Offset doesn't work on shapes with splines yet."
 
     // Orientation of a closed loop: positive area = anticlockwise.
     var area = 0.0
@@ -388,7 +418,7 @@ fun Sketch.offset(e: SketchEntity, distance: Double, keepCorners: Boolean = true
             }
         }
     }
-    val offs = allOffs.filterNotNull()
+    val offs = allOffs.filterNotNull().toMutableList()
     if (offs.isEmpty() || (closed && offs.size < 2)) return "That offset is more than the shape allows. Try a smaller distance."
 
     // Joints between neighbouring offsets.
@@ -405,16 +435,28 @@ fun Sketch.offset(e: SketchEntity, distance: Double, keepCorners: Boolean = true
         return candidates.minByOrNull { hypot(it[0] - original.x, it[1] - original.y) } ?: guess
     }
 
-    val n = offs.size
     // Where each step starts (and the open end), worked out before anything is added.
-    val at = ArrayList<DoubleArray>()
-    for (k in 0 until n) {
-        at += when {
-            k == 0 && !closed -> offs[0].p0
-            else -> join(offs[(k - 1 + n) % n], offs[k], steps[offs[k].step].second)
-        }
+    fun startsOf(): List<DoubleArray> = offs.indices.map { k ->
+        if (k == 0 && !closed) offs[0].p0 else join(offs[(k - 1 + offs.size) % offs.size], offs[k], steps[offs[k].step].second)
     }
-    val endAt = if (closed) at[0] else offs[n - 1].p1
+    fun endOf(at: List<DoubleArray>) = if (closed) at[0] else offs.last().p1
+    // Short straight pieces that vanish in a big offset (they'd turn round) are
+    // left out, and their neighbours joined directly, as CAD programs do.
+    while (true) {
+        val at = startsOf(); val endAt = endOf(at)
+        val gone = offs.indices.firstOrNull { k ->
+            val (src, from, to) = steps[offs[k].step]
+            if (src is SketchEntity.Arc) return@firstOrNull false
+            val a0 = at[k]; val a1 = if (k == offs.size - 1) endAt else at[k + 1]
+            (to.x - from.x) * (a1[0] - a0[0]) + (to.y - from.y) * (a1[1] - a0[1]) <= 1e-9
+        } ?: break
+        val left = offs.size - 1
+        if ((closed && left < 3) || (!closed && left < 1)) break
+        offs.removeAt(gone)
+    }
+    val n = offs.size
+    val at = startsOf()
+    val endAt = endOf(at)
     // Too far: a piece turns round or vanishes when the shape can't shrink that much.
     val tooFar = "That offset is more than the shape allows. Try a smaller distance."
     for (k in 0 until n) {
@@ -468,6 +510,7 @@ private fun Sketch.copyPieces(items: List<SketchEntity>, flips: Boolean, m: (Ske
             is SketchEntity.Circle -> SketchEntity.Circle(m(e.center), e.radius).also { entities += it }
             is SketchEntity.Arc -> (if (flips) SketchEntity.Arc(m(e.center), m(e.end), m(e.start), e.radius)
                 else SketchEntity.Arc(m(e.center), m(e.start), m(e.end), e.radius)).also { addArc(it) }
+            is SketchEntity.Spline -> SketchEntity.Spline(e.points.map { m(it) }).also { entities += it }
         }
         n.construction = e.construction
     }

@@ -373,6 +373,7 @@ object ProjectFile {
                     is SketchEntity.Circle -> JSONObject().put("type", "circle").put("c", pi(e.center)).put("r", e.radius)
                     is SketchEntity.Arc -> JSONObject().put("type", "arc").put("c", pi(e.center))
                         .put("a", pi(e.start)).put("b", pi(e.end)).put("r", e.radius)
+                    is SketchEntity.Spline -> JSONObject().put("type", "spline").put("p", JSONArray(e.points.map { pi(it) }))
                 }.put("construction", e.construction)
             }))
             .put("constraints", JSONArray(s.constraints.map { c ->
@@ -408,6 +409,7 @@ object ProjectFile {
             s.entities += when (e.getString("type")) {
                 "circle" -> SketchEntity.Circle(s.points[e.getInt("c")], e.getDouble("r"))
                 "arc" -> SketchEntity.Arc(s.points[e.getInt("c")], s.points[e.getInt("a")], s.points[e.getInt("b")], e.getDouble("r"))
+                "spline" -> e.getJSONArray("p").let { a -> SketchEntity.Spline((0 until a.length()).map { s.points[a.getInt(it)] }) }
                 else -> SketchEntity.Line(s.points[e.getInt("a")], s.points[e.getInt("b")])
             }.also { it.construction = e.optBoolean("construction", false) }
         }

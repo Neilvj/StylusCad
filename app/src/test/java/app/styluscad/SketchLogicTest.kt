@@ -10,6 +10,8 @@ import app.styluscad.sketch.SketchPoint
 import app.styluscad.sketch.closedOutlines
 import app.styluscad.sketch.filletCorner
 import app.styluscad.sketch.offset
+import app.styluscad.sketch.openEnds
+import app.styluscad.sketch.profileData
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -130,5 +132,46 @@ class SketchLogicTest {
         val made = s.entities.drop(before)
         assertEquals(0, made.count { it is SketchEntity.Arc })
         assertEquals(4, made.count { it is SketchEntity.Line })
+    }
+
+    @Test fun shortEdgeThatVanishesIsLeftOut() {
+        // 20 x 10 with a 1 mm chamfer on one corner: offset 3 mm in, the chamfer disappears.
+        val s = Sketch(SketchPlane.XY)
+        val c = listOf(s.addPoint(0.0, 0.0), s.addPoint(20.0, 0.0), s.addPoint(20.0, 9.0), s.addPoint(19.0, 10.0), s.addPoint(0.0, 10.0))
+        for (i in c.indices) s.entities += SketchEntity.Line(c[i], c[(i + 1) % c.size])
+        val before = s.entities.size
+        assertNull(s.offset(s.entities[0], -3.0))
+        assertEquals(4, s.entities.drop(before).size)
+        assertEquals(2, s.closedOutlines().size)
+    }
+
+    // ---- Splines and open ends ----
+
+    @Test fun closedSplineIsAShape() {
+        val s = Sketch(SketchPlane.XY)
+        val p = listOf(s.addPoint(0.0, 0.0), s.addPoint(10.0, 0.0), s.addPoint(10.0, 10.0), s.addPoint(0.0, 10.0))
+        s.entities += SketchEntity.Spline(p + listOf(p[0]))
+        assertEquals(1, s.closedOutlines().size)
+        assertEquals(0, s.openEnds().size)
+    }
+
+    @Test fun splineAndLineCloseTogether() {
+        val s = Sketch(SketchPlane.XY)
+        val a = s.addPoint(0.0, 0.0); val m = s.addPoint(5.0, 6.0); val b = s.addPoint(10.0, 0.0)
+        s.entities += SketchEntity.Spline(listOf(a, m, b))
+        s.entities += SketchEntity.Line(b, a)
+        assertEquals(1, s.closedOutlines().size)
+        val (data, regions) = s.profileData()
+        assertEquals(1, regions)
+        assert(data.isNotEmpty())
+    }
+
+    @Test fun openEndsAreFound() {
+        val (s, _) = rectangle(20.0, 10.0)
+        s.entities.removeAt(3) // three sides left: two loose ends
+        assertEquals(2, s.openEnds().size)
+        val single = Sketch(SketchPlane.XY)
+        single.entities += SketchEntity.Line(single.addPoint(0.0, 0.0), single.addPoint(5.0, 0.0))
+        assertEquals(0, single.openEnds().size) // a lone line isn't flagged
     }
 }

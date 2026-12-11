@@ -407,6 +407,7 @@ enum class SketchConstraint : int {
     PointLineDistance = 17,  // point a from line b-c, value mm
     DistanceX = 18,  // b.x - a.x = value mm (horizontal distance)
     DistanceY = 19,  // b.y - a.y = value mm (vertical distance)
+    LineAngle = 20,  // angle from line a-b to line c-d, value radians
 };
 
 struct SketchResult {

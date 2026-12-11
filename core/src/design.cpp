@@ -18,6 +18,8 @@
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <TopoDS_Solid.hxx>
 #include <GC_MakeArcOfCircle.hxx>
+#include <Geom_BezierCurve.hxx>
+#include <TColgp_Array1OfPnt.hxx>
 #include <gp_Ax1.hxx>
 #include <map>
 #include <BRepBndLib.hxx>
@@ -276,13 +278,22 @@ std::vector<TopoDS_Face> buildFaces(const PlaneFrame& f, const std::vector<doubl
                 if (!poly.IsDone()) { error = "A sketch outline couldn't be closed."; return {}; }
                 wires.push_back(poly.Wire());
             } else if (type == 2) {
-                // Path: start point, then segments (0 = line to, 1 = arc through mid to).
+                // Path: start point, then segments (0 = line to, 1 = arc through mid to,
+                // 2 = cubic curve with two control points to; splines come as these).
                 const int segments = int(next());
                 double pu = next(), pv = next();
                 BRepBuilderAPI_MakeWire wire;
                 for (int k = 0; k < segments; ++k) {
                     const int kind = int(next());
-                    if (kind == 1) {
+                    if (kind == 2) {
+                        const double au = next(), av = next(), bu = next(), bv = next(), eu = next(), ev = next();
+                        TColgp_Array1OfPnt poles(1, 4);
+                        poles(1) = f.point(pu, pv); poles(2) = f.point(au, av); poles(3) = f.point(bu, bv); poles(4) = f.point(eu, ev);
+                        if (std::hypot(eu - pu, ev - pv) < 1e-9) { pu = eu; pv = ev; continue; }
+                        Handle(Geom_BezierCurve) curve = new Geom_BezierCurve(poles);
+                        wire.Add(BRepBuilderAPI_MakeEdge(curve).Edge());
+                        pu = eu; pv = ev;
+                    } else if (kind == 1) {
                         const double mu = next(), mv = next(), eu = next(), ev = next();
                         GC_MakeArcOfCircle arc(f.point(pu, pv), f.point(mu, mv), f.point(eu, ev));
                         if (!arc.IsDone()) { error = "An arc in the sketch couldn't be built."; return {}; }

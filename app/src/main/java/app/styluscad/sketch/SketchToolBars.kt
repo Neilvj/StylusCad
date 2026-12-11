@@ -89,7 +89,7 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
         val sel = chosen.last()
         Column(modifier.then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val what = if (chosen.size > 1) "${chosen.size} pieces" else when (sel) {
-                is SketchEntity.Line -> "Line"; is SketchEntity.Circle -> "Circle"; is SketchEntity.Arc -> "Arc"
+                is SketchEntity.Line -> "Line"; is SketchEntity.Circle -> "Circle"; is SketchEntity.Arc -> "Arc"; is SketchEntity.Spline -> "Spline"
             }
             Text("$what selected · tap to add or drop pieces, tap empty space to clear", color = colors.muted, fontSize = 12.sp,
                 modifier = Modifier.padding(start = 4.dp))
@@ -97,6 +97,9 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
                 Chip("Select shape", false, colors) { controller.selectShapes() }
                 Chip("Select all", false, colors) { controller.selectAll() }
                 if (chosen.size == 1) Chip("Dimension", false, colors) { controller.showDimensions(sel); controller.selected = null }
+                if (chosen.size == 2 && chosen.all { it is SketchEntity.Line }) Chip("Angle between", false, colors) {
+                    controller.dimensionAngleBetween(chosen[0] as SketchEntity.Line, chosen[1] as SketchEntity.Line)
+                }
                 if (chosen.size == 2) {
                     Chip("Horizontal distance", false, colors) { controller.distanceBetweenSelected(horizontal = true) }
                     Chip("Vertical distance", false, colors) { controller.distanceBetweenSelected(horizontal = false) }
@@ -156,6 +159,9 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
             if (controller.rectMode == RectMode.Center) "Drag from the centre to a corner." else "Drag from one corner to the opposite one.") { l ->
             controller.rectMode = RectMode.entries.first { it.label == l }
         }
+        SketchTool.Polygon -> ModeBar((3..8).map { "$it" } + listOf("10", "12"), "${controller.polygonSides}", colors, modifier.then(panel),
+            "Sides. Drag from the centre to a corner; the sides stay equal.") { l -> controller.polygonSides = l.toInt() }
+        SketchTool.Spline -> Hint("Draw the curve in one stroke; a smooth spline is fitted through it. End on the start point to close it.", colors, modifier.then(panel))
         SketchTool.Project -> Hint("Tap an edge, face or corner of a part: it's copied onto the sketch, fixed in place.", colors, modifier.then(panel))
         SketchTool.Fillet -> {
             if (controller.filletTarget == null) {

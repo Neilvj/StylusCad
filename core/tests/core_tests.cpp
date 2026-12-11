@@ -315,6 +315,15 @@ int main() {
         const int again = scad::designUndoTo(mark, shown);
         report(back == 1 && again == 0 && scad::designComponents()[0].bodies == 4, "Undo to mark, bodies",
                scad::designComponents()[0].bodies, "");
+
+        // Spline piece in a profile: a 10 x 10 square whose top bulges up (cubic curve).
+        {
+            scad::designClear(shown);
+            const std::vector<double> bulge = {1, 1, 2, 4, 0, 0, 0, 10, 0, 0, 10, 10, 2, 7, 13, 3, 13, 0, 10, 0, 0, 0};
+            const std::string e = scad::designExtrude(0, bulge, 10, 0, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+            const double v = scad::designComponentVolume(scad::designComponents()[0].id);
+            report(e.empty() && v > 1150 && v < 1300, "Spline profile volume", v, e);
+        }
     }
 
     // ---- New sketch constraints ----
@@ -356,6 +365,25 @@ int main() {
         r = scad::solveSketch(params, cons, vals);
         ok = r.status == 0 && std::abs(params[2] - 10) < 1e-6 && std::abs(params[3] + 5) < 1e-6 && r.degreesOfFreedom == 0;
         std::printf("[%s] Horizontal/vertical distance: (%.3f, %.3f)\n", ok ? "PASS" : "FAIL", params[2], params[3]);
+        if (!ok) ++failures;
+
+        // Angle between two lines: line 1 fixed along +X; line 2 from the origin, length fixed, at 30 degrees to it.
+        params = {0, 0, 10, 0, 0, 0, 5, 5};
+        cons = {7, 0, 0, 0, 0, 8, 0, 0, 0, 0, 7, 2, 0, 0, 0, 8, 2, 0, 0, 0, 7, 4, 0, 0, 0, 8, 4, 0, 0, 0,
+                4, 4, 6, 0, 0, 20, 0, 2, 4, 6};
+        vals = {0, 0, 10, 0, 0, 0, 10, 3.14159265358979 / 6};
+        r = scad::solveSketch(params, cons, vals);
+        ok = r.status == 0 && std::abs(params[6] - 8.660254) < 1e-4 && std::abs(params[7] - 5) < 1e-4;
+        std::printf("[%s] Angle between lines: end (%.3f, %.3f)\n", ok ? "PASS" : "FAIL", params[6], params[7]);
+        if (!ok) ++failures;
+
+        // Point to line distance: line along X fixed, point x fixed at 3, 4 mm from the line.
+        params = {0, 0, 10, 0, 3, 9};
+        cons = {7, 0, 0, 0, 0, 8, 0, 0, 0, 0, 7, 2, 0, 0, 0, 8, 2, 0, 0, 0, 7, 4, 0, 0, 0, 17, 4, 0, 2, 0};
+        vals = {0, 0, 10, 0, 3, 4};
+        r = scad::solveSketch(params, cons, vals);
+        ok = r.status == 0 && std::abs(std::abs(params[5]) - 4) < 1e-6;
+        std::printf("[%s] Point to line distance: y %.3f\n", ok ? "PASS" : "FAIL", params[5]);
         if (!ok) ++failures;
     }
 
