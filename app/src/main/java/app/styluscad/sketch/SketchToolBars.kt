@@ -97,6 +97,10 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
                 Chip("Select shape", false, colors) { controller.selectShapes() }
                 Chip("Select all", false, colors) { controller.selectAll() }
                 if (chosen.size == 1) Chip("Dimension", false, colors) { controller.showDimensions(sel); controller.selected = null }
+                if (chosen.size == 2) {
+                    Chip("Horizontal distance", false, colors) { controller.distanceBetweenSelected(horizontal = true) }
+                    Chip("Vertical distance", false, colors) { controller.distanceBetweenSelected(horizontal = false) }
+                }
                 if (chosen.any { it is SketchEntity.Line }) {
                     Chip("Horizontal", false, colors) { controller.constrainSelected(ConstraintTool.Horizontal) }
                     Chip("Vertical", false, colors) { controller.constrainSelected(ConstraintTool.Vertical) }

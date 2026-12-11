@@ -77,6 +77,7 @@ enum class ConstraintType(val code: Int, val label: String) {
     PointOnCircle(9, "On circle"), Parallel(10, "Parallel"), Perpendicular(11, "Perpendicular"),
     EqualLength(12, "Equal"), EqualRadius(13, "Equal"), Tangent(14, "Tangent"), PointOnLine(15, "On line"),
     Midpoint(16, "Midpoint"), PointLineDistance(17, "Distance"),
+    DistanceX(18, "Horizontal distance"), DistanceY(19, "Vertical distance"),
 }
 
 /**
@@ -107,7 +108,9 @@ class Constraint(
     /** The text gave a diameter; the constraint keeps the radius. */
     var exprHalf = false
 
-    val isDimension get() = type == ConstraintType.Distance || type == ConstraintType.Angle || type == ConstraintType.Radius
+    val isPairDistance get() = type == ConstraintType.DistanceX || type == ConstraintType.DistanceY
+    val isDimension get() = type == ConstraintType.Distance || type == ConstraintType.Angle || type == ConstraintType.Radius ||
+        type == ConstraintType.DistanceX || type == ConstraintType.DistanceY
 
     val points: List<SketchPoint> get() = listOfNotNull(a, b, c, d)
 

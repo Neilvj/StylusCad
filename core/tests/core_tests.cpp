@@ -339,6 +339,15 @@ int main() {
         ok = r.status == 0 && std::abs(params[5] - 10) < 1e-6 && std::abs(params[6] - 10) < 1e-6;
         std::printf("[%s] Arc points on circle: end y %.3f, radius %.3f\n", ok ? "PASS" : "FAIL", params[5], params[6]);
         if (!ok) ++failures;
+
+        // Horizontal and vertical distance between two points: (0,0) fixed, other point 10 right, 5 down.
+        params = {0, 0, 3, 7};
+        cons = {7, 0, 0, 0, 0, 8, 0, 0, 0, 0, 18, 0, 2, 0, 0, 19, 0, 2, 0, 0};
+        vals = {0, 0, 10, -5};
+        r = scad::solveSketch(params, cons, vals);
+        ok = r.status == 0 && std::abs(params[2] - 10) < 1e-6 && std::abs(params[3] + 5) < 1e-6 && r.degreesOfFreedom == 0;
+        std::printf("[%s] Horizontal/vertical distance: (%.3f, %.3f)\n", ok ? "PASS" : "FAIL", params[2], params[3]);
+        if (!ok) ++failures;
     }
 
     // ---- Project, combine, draft, press/pull, split, section ----

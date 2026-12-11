@@ -209,7 +209,31 @@ fun SketchOverlay(
         if (active != null && draft == null) {
             // Leaders from moved boxes back to what they measure.
             Canvas(Modifier.fillMaxSize()) {
+                // Horizontal/vertical distances: a measuring line with extension lines to both points.
                 for (target in controller.dimensionTargets()) {
+                    if (!target.isPair) continue
+                    val a = target.a ?: continue; val b = target.b ?: continue
+                    val off = controller.labelOffset(target)
+                    val ref = dimRef(target)
+                    fun scr(x: Double, y: Double) = cam.project(active.toWorld(x, y))?.let { Offset(it[0], it[1]) }
+                    val color = if (controller.isSet(target)) colors.text.copy(alpha = 0.7f) else Color(0xFF2EA8FF)
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))
+                    if (target.kind == DimKind.Horizontal) {
+                        val y = ref[1] + off[1]
+                        val pa = scr(a.x, a.y); val pb = scr(b.x, b.y); val la = scr(a.x, y); val lb = scr(b.x, y)
+                        if (pa != null && la != null) drawLine(color, pa, la, 1.2f, pathEffect = dash)
+                        if (pb != null && lb != null) drawLine(color, pb, lb, 1.2f, pathEffect = dash)
+                        if (la != null && lb != null) drawLine(color, la, lb, 1.8f)
+                    } else {
+                        val x = ref[0] + off[0]
+                        val pa = scr(a.x, a.y); val pb = scr(b.x, b.y); val la = scr(x, a.y); val lb = scr(x, b.y)
+                        if (pa != null && la != null) drawLine(color, pa, la, 1.2f, pathEffect = dash)
+                        if (pb != null && lb != null) drawLine(color, pb, lb, 1.2f, pathEffect = dash)
+                        if (la != null && lb != null) drawLine(color, la, lb, 1.8f)
+                    }
+                }
+                for (target in controller.dimensionTargets()) {
+                    if (target.isPair) continue
                     val off = controller.labelOffset(target)
                     if (off[0] == 0.0 && off[1] == 0.0) continue
                     val base = labelAnchor(active, target, cam) ?: continue
@@ -398,7 +422,14 @@ private fun DrawScope.drawPolyline(pts: List<Offset>, color: Color, closed: Bool
 /** Screen point where a dimension box sits, beside what it measures. */
 private fun labelAnchor(s: Sketch, t: DimTarget, cam: CameraState): Offset? {
     fun scr(x: Double, y: Double) = cam.project(s.toWorld(x, y))?.let { Offset(it[0], it[1]) }
+    if (t.isPair) {
+        val ref = dimRef(t)
+        val at = scr(ref[0], ref[1]) ?: return null
+        // Beside the measuring line: above it (horizontal) or to its right (vertical).
+        return if (t.kind == DimKind.Horizontal) at - Offset(0f, 26f) else at + Offset(40f, 0f)
+    }
     return when (val e = t.entity) {
+        null -> null
         is SketchEntity.Line -> {
             val a = scr(e.start.x, e.start.y) ?: return null
             val b = scr(e.end.x, e.end.y) ?: return null
@@ -425,6 +456,12 @@ private fun labelAnchor(s: Sketch, t: DimTarget, cam: CameraState): Offset? {
 
 /** The spot on the measured piece a dimension hangs from (sketch u, v). */
 private fun dimRef(t: DimTarget): DoubleArray = when (val e = t.entity) {
+    // The middle of the measuring line, level with the higher point (horizontal) or the further-right one (vertical).
+    null -> {
+        val a = t.a!!; val b = t.b!!
+        if (t.kind == DimKind.Horizontal) doubleArrayOf((a.x + b.x) / 2, maxOf(a.y, b.y))
+        else doubleArrayOf(maxOf(a.x, b.x), (a.y + b.y) / 2)
+    }
     is SketchEntity.Line -> doubleArrayOf((e.start.x + e.end.x) / 2, (e.start.y + e.end.y) / 2)
     is SketchEntity.Circle -> doubleArrayOf(e.center.x + e.radius * 0.707, e.center.y + e.radius * 0.707)
     is SketchEntity.Arc -> e.pointAt(0.5)
@@ -463,7 +500,7 @@ private fun DimensionBox(
     val shown = if (angle) formatValue(controller.measured(target)) else app.styluscad.model.Values.fmtLength(controller.measured(target))
     val expr = controller.dimensionExpr(target)
     val unit = when (target.kind) { DimKind.Angle -> "°"; else -> "" }
-    val prefix = when (target.kind) { DimKind.Diameter -> "⌀ "; DimKind.Radius -> "R "; else -> "" }
+    val prefix = when (target.kind) { DimKind.Diameter -> "⌀ "; DimKind.Radius -> "R "; DimKind.Horizontal -> "↔ "; DimKind.Vertical -> "↕ "; else -> "" }
     var size by remember { mutableStateOf(IntSize.Zero) }
     val shape = RoundedCornerShape(8.dp)
 
@@ -511,6 +548,8 @@ private fun DimensionBox(
                 DimKind.Angle -> "Angle"
                 DimKind.Diameter -> "Diameter"
                 DimKind.Radius -> "Radius"
+                DimKind.Horizontal -> "Horizontal distance"
+                DimKind.Vertical -> "Vertical distance"
             },
             text = text,
             unit = if (target.kind == DimKind.Angle) "°" else app.styluscad.model.Design.unit.label,

@@ -110,6 +110,12 @@ SketchResult solveSketch(std::vector<double>& params,
             case SketchConstraint::Midpoint:
                 if (valid(a, 2) && valid(b, 2) && valid(c, 2)) sys.addConstraintP2PSymmetric(point(b), point(c), point(a), tag);
                 break;
+            case SketchConstraint::DistanceX:
+                if (valid(a, 2) && valid(b, 2)) sys.addConstraintDifference(&work[std::size_t(a)], &work[std::size_t(b)], value, tag);
+                break;
+            case SketchConstraint::DistanceY:
+                if (valid(a, 2) && valid(b, 2)) sys.addConstraintDifference(&work[std::size_t(a) + 1], &work[std::size_t(b) + 1], value, tag);
+                break;
             case SketchConstraint::PointLineDistance:
                 if (valid(a, 2) && valid(b, 2) && valid(c, 2))
                     sys.addConstraintP2LDistance(point(a), line(b, c), value, tag);

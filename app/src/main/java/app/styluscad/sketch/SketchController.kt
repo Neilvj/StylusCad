@@ -43,17 +43,28 @@ enum class ConstraintTool(val label: String, val hint: String) {
     Midpoint("Midpoint", "Tap a point, then a line"),
     Concentric("Concentric", "Tap two circles or arcs"),
     Fix("Fix", "Tap a point to lock it where it is"),
+    HorizontalDistance("Horizontal distance", "Tap two points, lines or circles"),
+    VerticalDistance("Vertical distance", "Tap two points, lines or circles"),
 }
 
 /** What a dimension box measures. */
-enum class DimKind { Length, Angle, Diameter, Radius }
+enum class DimKind { Length, Angle, Diameter, Radius, Horizontal, Vertical }
 
 /**
  * A dimension box: either an existing dimension constraint, or a pending
  * one showing the measured value of a shape just drawn, ready to be typed.
  */
-data class DimTarget(val kind: DimKind, val entity: SketchEntity, val role: String = "") {
-    val key get() = "${System.identityHashCode(entity)}-$kind-$role"
+data class DimTarget(
+    val kind: DimKind,
+    val entity: SketchEntity?,
+    val role: String = "",
+    /** Horizontal/vertical distance between two points (entity is then null). */
+    val a: SketchPoint? = null,
+    val b: SketchPoint? = null,
+) {
+    val key get() = if (entity != null) "${System.identityHashCode(entity)}-$kind-$role"
+        else "${System.identityHashCode(a)}-${System.identityHashCode(b)}-$kind"
+    val isPair get() = kind == DimKind.Horizontal || kind == DimKind.Vertical
 }
 
 /** A tapped point or entity of the sketch, and where the tap fell (sketch u, v). */
@@ -439,21 +450,26 @@ class SketchController {
         is SketchEntity.Line -> if (t.kind == DimKind.Angle) e.angleDeg else e.length
         is SketchEntity.Circle -> e.radius * 2
         is SketchEntity.Arc -> if (t.kind == DimKind.Diameter) e.radius * 2 else e.radius
+        null -> {
+            val a = t.a; val b = t.b
+            if (a == null || b == null) 0.0 else if (t.kind == DimKind.Horizontal) abs(b.x - a.x) else abs(b.y - a.y)
+        }
     }
 
     /** All boxes to show: dimensions already set, then pending ones. */
     fun dimensionTargets(): List<DimTarget> {
         val s = sketch ?: return emptyList()
-        val set = s.constraints.filter { it.isDimension && it.owner != null }.map { c ->
-            val kind = when (c.type) {
-                ConstraintType.Angle -> DimKind.Angle
-                ConstraintType.Radius -> if (c.owner is SketchEntity.Arc) DimKind.Radius else DimKind.Diameter
-                else -> DimKind.Length
+        val set = s.constraints.filter { it.isDimension && (it.owner != null || it.type == ConstraintType.DistanceX || it.type == ConstraintType.DistanceY) }.map { c ->
+            when (c.type) {
+                ConstraintType.DistanceX -> DimTarget(DimKind.Horizontal, null, a = c.a, b = c.b)
+                ConstraintType.DistanceY -> DimTarget(DimKind.Vertical, null, a = c.a, b = c.b)
+                ConstraintType.Angle -> DimTarget(DimKind.Angle, c.owner!!)
+                ConstraintType.Radius -> DimTarget(if (c.owner is SketchEntity.Arc) DimKind.Radius else DimKind.Diameter, c.owner!!)
+                else -> DimTarget(DimKind.Length, c.owner!!)
             }
-            DimTarget(kind, c.owner!!)
         }
-        val setKeys = set.map { it.entity to it.kind }.toSet()
-        return set + pending.filter { (it.entity to it.kind) !in setKeys }
+        val setKeys = set.map { it.key }.toSet()
+        return set + pending.filter { it.key !in setKeys }
     }
 
     fun isSet(t: DimTarget): Boolean = findDimension(t) != null
@@ -481,6 +497,11 @@ class SketchController {
             DimKind.Length -> ConstraintType.Distance
             DimKind.Angle -> ConstraintType.Angle
             DimKind.Diameter, DimKind.Radius -> ConstraintType.Radius
+            DimKind.Horizontal -> ConstraintType.DistanceX
+            DimKind.Vertical -> ConstraintType.DistanceY
+        }
+        if (t.isPair) return s.constraints.firstOrNull {
+            it.type == type && ((it.a === t.a && it.b === t.b) || (it.a === t.b && it.b === t.a))
         }
         return s.constraints.firstOrNull { it.owner === t.entity && it.type == type }
     }
@@ -488,7 +509,8 @@ class SketchController {
     /** Applies a typed value. Returns false (and explains) when it can't. */
     fun setDimension(t: DimTarget, value: Double, expr: String? = null): Boolean {
         val s = sketch ?: return false
-        if (t.kind != DimKind.Angle && value <= 0) {
+        if (t.isPair && value < 0) { message = "Type the distance as a positive number."; return false }
+        if (!t.isPair && t.kind != DimKind.Angle && value <= 0) {
             message = if (t.kind == DimKind.Diameter) "A diameter has to be above zero."
             else if (t.kind == DimKind.Radius) "A radius has to be above zero."
             else "A length has to be above zero. To go the other way, type a negative angle instead."
@@ -496,10 +518,20 @@ class SketchController {
         }
         val before = s.copy()
         val existing = findDimension(t)
-        if (existing != null) {
+        if (existing != null && existing.isPairDistance) {
+            // Keep the points on the side they are now.
+            val now = if (existing.type == ConstraintType.DistanceX) existing.b!!.x - existing.a.x else existing.b!!.y - existing.a.y
+            existing.value = if (now < 0) -value else value
+        } else if (existing != null) {
             existing.value = if (t.kind == DimKind.Diameter) value / 2 else value
+        } else if (t.isPair) {
+            val a = t.a!!; val b = t.b!!
+            val horizontal = t.kind == DimKind.Horizontal
+            val now = if (horizontal) b.x - a.x else b.y - a.y
+            s.constraints += Constraint(if (horizontal) ConstraintType.DistanceX else ConstraintType.DistanceY, a, b,
+                value = if (now < 0) -value else value)
         } else {
-            s.constraints += when (val e = t.entity) {
+            s.constraints += when (val e = t.entity!!) {
                 is SketchEntity.Line -> if (t.kind == DimKind.Angle) {
                     Constraint(ConstraintType.Angle, e.start, e.end, value = value, owner = e)
                 } else {
@@ -523,7 +555,7 @@ class SketchController {
         }
         undoStack.addLast(before)
         redoStack.clear()
-        pending.removeAll { it.entity === t.entity && it.kind == t.kind }
+        pending.removeAll { it.key == t.key }
         message = null
         changed()
         return true
@@ -580,8 +612,9 @@ class SketchController {
                 changed()
             }
             SketchTool.Constraint -> {
-                val wantPoints = constraintTool in setOf(ConstraintTool.Coincident, ConstraintTool.Midpoint, ConstraintTool.Fix) &&
-                    (picks.isEmpty() || constraintTool == ConstraintTool.Coincident)
+                val wantPoints = (constraintTool in setOf(ConstraintTool.Coincident, ConstraintTool.Midpoint, ConstraintTool.Fix) &&
+                    (picks.isEmpty() || constraintTool == ConstraintTool.Coincident)) ||
+                    constraintTool == ConstraintTool.HorizontalDistance || constraintTool == ConstraintTool.VerticalDistance
                 val hit = pickAt(s, sx, sy, cam, wantPoints) ?: run { message = constraintTool.hint; return }
                 picks += hit
                 tryConstraint(s)
@@ -600,6 +633,26 @@ class SketchController {
         fun wrong() { message = constraintTool.hint; picks.clear() }
         fun add(c: Constraint) { s.constraints += c }
         when (constraintTool) {
+            ConstraintTool.HorizontalDistance, ConstraintTool.VerticalDistance -> {
+                if (picks.size < 2) { message = "Now tap the second point, line or circle."; return }
+                val horizontal = constraintTool == ConstraintTool.HorizontalDistance
+                // The point each pick measures from: the point itself, a circle's centre,
+                // or a line's nearer end (any point of a line running across the measure).
+                fun refOf(p: Pick): SketchPoint? = p.point ?: when (val e = p.entity) {
+                    is SketchEntity.Circle -> e.center
+                    is SketchEntity.Arc -> e.center
+                    is SketchEntity.Line -> listOf(e.start, e.end).minByOrNull { hypot(it.x - p.u, it.y - p.v) }
+                    null -> null
+                }
+                val a = refOf(picks[0]); val b = refOf(picks[1])
+                picks.clear()
+                if (a == null || b == null || a === b) return wrong()
+                val t = DimTarget(if (horizontal) DimKind.Horizontal else DimKind.Vertical, null, a = a, b = b)
+                if (pending.none { it.key == t.key }) pending += t
+                editing = t
+                message = "Type the ${if (horizontal) "horizontal" else "vertical"} distance."
+                return
+            }
             ConstraintTool.Horizontal, ConstraintTool.Vertical -> {
                 val l = lines.firstOrNull() ?: return wrong()
                 add(Constraint(if (constraintTool == ConstraintTool.Horizontal) ConstraintType.Horizontal else ConstraintType.Vertical,
@@ -923,6 +976,30 @@ class SketchController {
     }
 
     /** Removes every constraint and dimension on the selected entity. */
+    /**
+     * Horizontal or vertical distance between the two selected pieces: from
+     * circle/arc centres, or the line ends nearest each other.
+     */
+    fun distanceBetweenSelected(horizontal: Boolean) {
+        if (selection.size != 2) { message = "Select two pieces first."; return }
+        fun refs(e: SketchEntity): List<SketchPoint> = when (e) {
+            is SketchEntity.Line -> listOf(e.start, e.end)
+            is SketchEntity.Circle -> listOf(e.center)
+            is SketchEntity.Arc -> listOf(e.center)
+        }
+        val (e1, e2) = selection.toList()
+        val pair = refs(e1).flatMap { p -> refs(e2).map { q -> p to q } }
+            .filter { it.first !== it.second }
+            .minByOrNull { (p, q) -> hypot(p.x - q.x, p.y - q.y) } ?: run { message = "Those two share a point; pick other pieces."; return }
+        val t = DimTarget(if (horizontal) DimKind.Horizontal else DimKind.Vertical, null, a = pair.first, b = pair.second)
+        if (pending.none { it.key == t.key }) pending += t
+        selected = null
+        selection.clear()
+        editing = t
+        message = "Type the ${if (horizontal) "horizontal" else "vertical"} distance."
+        changed()
+    }
+
     fun clearSelectedConstraints() {
         val s = sketch ?: return
         val chosen = selection.toList()
@@ -930,7 +1007,7 @@ class SketchController {
         val before = s.copy()
         val mine = chosen.flatMap { it.allPoints }.toSet()
         s.constraints.removeAll { c -> !c.internal && (c.owner in chosen || c.circle in chosen || c.circle2 in chosen ||
-            (c.points.isNotEmpty() && c.points.all { it in mine })) }
+            (c.points.isNotEmpty() && c.points.all { it in mine }) || (c.isPairDistance && (c.a in mine || c.b in mine))) }
         settle(s, before, null)
         message = "Constraints removed from the selection."
     }

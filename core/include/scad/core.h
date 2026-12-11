@@ -399,6 +399,8 @@ enum class SketchConstraint : int {
     PointOnLine = 15,    // point a on the (endless) line b-c
     Midpoint = 16,       // point a halfway between points b and c
     PointLineDistance = 17,  // point a from line b-c, value mm
+    DistanceX = 18,  // b.x - a.x = value mm (horizontal distance)
+    DistanceY = 19,  // b.y - a.y = value mm (vertical distance)
 };
 
 struct SketchResult {
