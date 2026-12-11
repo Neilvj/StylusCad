@@ -516,7 +516,16 @@ private fun CadScreen(loadError: String?) {
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null || loadError != null) return@rememberLauncherForActivityResult
         val name = displayName(context, uri) ?: "model"
-        if (name.substringAfterLast('.', "").lowercase() == ProjectFile.EXTENSION) {
+        val ext0 = name.substringAfterLast('.', "").lowercase()
+        // A project, by its ending or (if a file app renamed it) by what's inside: a zip with project.json.
+        val looksLikeProject = ext0 == ProjectFile.EXTENSION || (ext0 !in setOf("step", "stp", "stl", "obj", "3mf", "brep", "iges", "igs") &&
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { java.util.zip.ZipInputStream(it).use { z ->
+                    generateSequence { z.nextEntry }.take(50).any { e -> e.name == "project.json" }
+                } } == true
+            }.getOrDefault(false))
+        if (looksLikeProject) {
+            CrashLog.note("Open project: $name")
             openProject(uri, name)
             return@rememberLauncherForActivityResult
         }
@@ -581,8 +590,11 @@ private fun CadScreen(loadError: String?) {
     }
     // Export: one dialog for format, name and place.
     var exportAsk by remember { mutableStateOf<ExportFormat?>(null) }
+    // Save as: the same window, with the editable project format first.
+    var saveAsMode by remember { mutableStateOf(false) }
     fun startExport(format: ExportFormat? = null) {
         menuOpen = false
+        saveAsMode = false
         exportAsk = format ?: ExportFormat.entries.firstOrNull { it.name == app.styluscad.model.LastValues.number("export:format", "") }
             ?: ExportFormat.Step
     }
@@ -1819,7 +1831,7 @@ private fun CadScreen(loadError: String?) {
                     }
                 },
                 onSave = { saveProject(askWhere = false) },
-                onSaveAs = { saveProject(askWhere = true) },
+                onSaveAs = { menuOpen = false; if (sketcher.active) sketcher.message = "Finish the sketch before saving." else { saveAsMode = true; exportAsk = ExportFormat.Step } },
                 onNewDesign = { menuOpen = false; if (printMode) exitPrint(); guardUnsaved { newDesignOpen = true } },
                 printMode = printMode,
                 onPrintMode = { on -> if (on && !printMode) enterPrint() else if (!on && printMode) exitPrint() },
@@ -2269,21 +2281,24 @@ private fun CadScreen(loadError: String?) {
             )
         }
         exportAsk?.let { first ->
-            var format by remember { mutableStateOf(first) }
+            val projectLabel = "Project"
+            val labels = (if (saveAsMode) listOf(projectLabel) else emptyList()) + ExportFormat.entries.map { it.label }
+            var chosen by remember { mutableStateOf(if (saveAsMode) projectLabel else first.label) }
+            val asProject = chosen == projectLabel
+            val format = ExportFormat.entries.firstOrNull { it.label == chosen } ?: first
+            val ending = if (asProject) ProjectFile.EXTENSION else format.extension
             var name by remember { mutableStateOf(modelName.substringBeforeLast('.').ifBlank { "Design" }) }
             var choose by remember { mutableStateOf(false) }
             // Letters of any language, digits, space and . _ - only.
-            val clean = name.trim().removeSuffix(".${format.extension}").filter { it.isLetterOrDigit() || it in " ._-" }.trim()
+            val clean = name.trim().removeSuffix(".$ending").filter { it.isLetterOrDigit() || it in " ._-" }.trim()
             AlertDialog(
                 onDismissRequest = { exportAsk = null },
-                title = { Text("Export") },
+                title = { Text(if (saveAsMode) "Save as" else "Export") },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         app.styluscad.feature.Label("Format", sketchColors)
-                        app.styluscad.feature.Segmented(ExportFormat.entries.map { it.label }, format.label, sketchColors) { l ->
-                            format = ExportFormat.entries.first { it.label == l }
-                        }
-                        Text(when (format) {
+                        app.styluscad.feature.Segmented(labels, chosen, sketchColors) { chosen = it }
+                        Text(if (asProject) "Stylus CAD project (.stcad): everything stays editable — timeline, sketches, parameters. Opens only in Stylus CAD." else when (format) {
                             ExportFormat.Step -> "STEP: exact solid, for Fusion and other CAD."
                             ExportFormat.Stl -> "STL: triangle mesh, for any slicer."
                             ExportFormat.ThreeMf -> "3MF: mesh with units, for modern slicers."
@@ -2291,7 +2306,7 @@ private fun CadScreen(loadError: String?) {
                         }, fontSize = 12.sp)
                         app.styluscad.feature.Label("Name", sketchColors)
                         androidx.compose.material3.OutlinedTextField(name, { name = it.take(60) }, singleLine = true,
-                            suffix = { Text(".${format.extension}") }, modifier = Modifier.fillMaxWidth())
+                            suffix = { Text(".$ending") }, modifier = Modifier.fillMaxWidth())
                         app.styluscad.feature.Label("Where", sketchColors)
                         val here = app.styluscad.model.AppSettings.saveLocationLabel()
                         app.styluscad.feature.Segmented(listOf(here, "Choose…"), if (choose) "Choose…" else here, sketchColors) { choose = it == "Choose…" }
@@ -2300,7 +2315,17 @@ private fun CadScreen(loadError: String?) {
                     }
                 },
                 confirmButton = {
-                    TextButton(enabled = clean.isNotEmpty(), onClick = { doExport(format, clean, choose) }) { Text("Export") }
+                    TextButton(enabled = clean.isNotEmpty(), onClick = {
+                        if (asProject) {
+                            exportAsk = null
+                            val file = "$clean.${ProjectFile.EXTENSION}"
+                            if (choose) saveProjectAs.launch(file)
+                            else scope.launch {
+                                val made = withContext(Dispatchers.IO) { app.styluscad.model.AppSettings.createFile(context, file) }
+                                if (made != null) saveProjectTo(made, app.styluscad.model.AppSettings.saveLocationLabel()) else saveProjectAs.launch(file)
+                            }
+                        } else doExport(format, clean, choose)
+                    }) { Text(if (asProject) "Save" else "Export") }
                 },
                 dismissButton = { TextButton(onClick = { exportAsk = null }) { Text("Cancel") } },
             )
@@ -2453,7 +2478,7 @@ private fun TopBar(
                     DropdownMenuItem(text = { Text("Open… (project, STEP, STL)") }, onClick = onOpenFile)
                     DropdownMenuItem(text = { Text("Insert component… (project, STEP)") }, onClick = onInsert)
                     DropdownMenuItem(text = { Text("Save project") }, onClick = onSave)
-                    DropdownMenuItem(text = { Text("Save project as…") }, onClick = onSaveAs)
+                    DropdownMenuItem(text = { Text("Save as…") }, onClick = onSaveAs)
                     DropdownMenuItem(text = { Text("Export…") }, onClick = onExport)
                     DropdownMenuItem(text = { Text("Settings…") }, onClick = onSettings)
                     DropdownMenuItem(text = { Text("Show test bracket") }, onClick = onTestPart)
