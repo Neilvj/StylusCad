@@ -109,7 +109,7 @@ object ProjectFile {
                         val entry = "timeline/g${geometry.size + 1}.brep"
                         geometry[entry] = File(path)
                         entry
-                    }?.put("suppressed", f.suppressed)
+                    }?.put("suppressed", f.suppressed)?.also { o -> f.customName?.let { o.put("name", it) } }
                 }))
                 .put("marker", data.marker)
                 .put("print", data.print?.let { ps ->
@@ -235,7 +235,7 @@ object ProjectFile {
             if (featureList != null && featureList.length() > 0) {
                 features = (0 until featureList.length()).mapNotNull { k ->
                     val o = featureList.getJSONObject(k)
-                    featureFromJson(o, sketches, files)?.also { it.suppressed = o.optBoolean("suppressed", false) }
+                    featureFromJson(o, sketches, files)?.also { it.suppressed = o.optBoolean("suppressed", false); it.customName = o.optString("name", "").ifEmpty { null } }
                 }
                 marker = project.optInt("marker", -1).takeIf { it in 0 until features.size } ?: -1
                 NativeCore.beginBatch()

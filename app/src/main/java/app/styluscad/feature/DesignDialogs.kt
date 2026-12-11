@@ -149,6 +149,12 @@ fun SettingsDialog(
                 Label("Theme", colors)
                 Segmented(listOf("Dark", "Light"), if (settings.dark) "Dark" else "Light", colors) { settings.updateDark(it == "Dark") }
 
+                Label("Pen", colors)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Side button undoes the last step", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Switch(settings.penButtonUndo, { settings.updatePenButtonUndo(it) })
+                }
+
                 Label("Autosave", colors)
                 Segmented(settings.autosaveChoices.map { if (it == 0) "Off" else "$it min" },
                     if (settings.autosaveMinutes == 0) "Off" else "${settings.autosaveMinutes} min", colors) { label ->

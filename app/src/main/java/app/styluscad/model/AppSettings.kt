@@ -27,6 +27,9 @@ object AppSettings {
         private set
     var unit by mutableStateOf(LengthUnit.MM)
         private set
+    /** The pen's side button undoes the last step. */
+    var penButtonUndo by mutableStateOf(true)
+        private set
 
     val autosaveChoices = listOf(0, 1, 2, 5, 10)
     private const val SUBFOLDER = "Stylus CAD"
@@ -37,11 +40,13 @@ object AppSettings {
         dark = p.getBoolean("dark", true)
         autosaveMinutes = p.getInt("autosave", 1)
         saveFolder = p.getString("folder", null)
+        penButtonUndo = p.getBoolean("penUndo", true)
         unit = LengthUnit.entries.firstOrNull { it.label == p.getString("unit", null) } ?: LengthUnit.MM
     }
 
     fun updateDark(on: Boolean) { dark = on; prefs?.edit()?.putBoolean("dark", on)?.apply() }
     fun updateAutosave(minutes: Int) { autosaveMinutes = minutes; prefs?.edit()?.putInt("autosave", minutes)?.apply() }
+    fun updatePenButtonUndo(on: Boolean) { penButtonUndo = on; prefs?.edit()?.putBoolean("penUndo", on)?.apply() }
     fun updateUnit(u: LengthUnit) { unit = u; prefs?.edit()?.putString("unit", u.label)?.apply() }
 
     /** Uses a folder the user picked; keeps access to it after restarts. */

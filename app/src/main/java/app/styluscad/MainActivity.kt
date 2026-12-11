@@ -896,7 +896,7 @@ private fun CadScreen(loadError: String?) {
         scope.launch {
             if (editing >= 0) {
                 val old = features[editing] as ExtrudeFeature
-                rebuild(features.toMutableList().also { it[editing] = old.copy(settings = settings.stored()) }, editing, old.checkpoint, backToEnd = true)
+                rebuild(features.toMutableList().also { it[editing] = old.copy(settings = settings.stored()).carry(old) }, editing, old.checkpoint, backToEnd = true)
             } else {
                 val owner = sketchOwner[sketch] ?: activeComponent?.id ?: 1
                 val error = addStep(ExtrudeFeature(sketch, owner, settings.stored(), extrudeCount + 1))
@@ -952,7 +952,7 @@ private fun CadScreen(loadError: String?) {
         scope.launch {
             if (editing >= 0) {
                 val old = features[editing] as MoveFeature
-                rebuild(features.toMutableList().also { it[editing] = old.copy(settings = settings.stored()) }, editing, old.checkpoint, backToEnd = true)
+                rebuild(features.toMutableList().also { it[editing] = old.copy(settings = settings.stored()).carry(old) }, editing, old.checkpoint, backToEnd = true)
             } else {
                 val error = addStep(MoveFeature(id, componentName(id), settings.stored()))
                 if (error.isNotEmpty()) { moveError = error; return@launch }
@@ -1063,7 +1063,7 @@ private fun CadScreen(loadError: String?) {
             val editing = settings.editing
             if (editing >= 0 && features.getOrNull(editing) is JointFeature) {
                 val old = features[editing] as JointFeature
-                rebuild(features.toMutableList().also { it[editing] = old.copy(record = record) }, editing, old.checkpoint, backToEnd = true)
+                rebuild(features.toMutableList().also { it[editing] = old.copy(record = record).carry(old) }, editing, old.checkpoint, backToEnd = true)
             } else {
                 val error = addStep(JointFeature(record, componentName(moving.componentId)))
                 if (error.isNotEmpty()) { jointError = error; return@launch }
@@ -1244,7 +1244,7 @@ private fun CadScreen(loadError: String?) {
         toolJob?.cancel()
         scope.launch {
             if (t.editing >= 0) {
-                rebuild(features.toMutableList().also { it[t.editing] = f }, t.editing, features[t.editing].checkpoint, backToEnd = true)
+                rebuild(features.toMutableList().also { it[t.editing] = f.carry(features[t.editing]) }, t.editing, features[t.editing].checkpoint, backToEnd = true)
             } else {
                 val error = addStep(f)
                 if (error.isNotEmpty()) { toolError = error; return@launch }
@@ -1354,6 +1354,9 @@ private fun CadScreen(loadError: String?) {
 
     // ---- Timeline step menu: change, open sketch, delete ----
     var stepMenu by remember { mutableStateOf(-1) }
+    // Timeline: the step waiting for a delete confirmation, and the one being renamed.
+    var confirmDelete by remember { mutableStateOf(-1) }
+    var renaming by remember { mutableStateOf(-1) }
 
     fun editStep(index: Int) {
         CrashLog.note("Edit step ${features.getOrNull(index)?.label}")
@@ -1734,11 +1737,43 @@ private fun CadScreen(loadError: String?) {
                 val limited = place.heightIn(max = maxH)
                 return if (scrolls) limited.verticalScroll(androidx.compose.foundation.rememberScrollState()) else limited
             }
+            fun canUndoNow() = if (sketcher.active) sketcher.canUndo else designHistory.isNotEmpty() && extrudeSketch == null && !moveOpen &&
+                jointSettings == null && toolState == null && editEndCp == 0 && marker < 0
+            fun undoAction() {
+                if (sketcher.active) sketcher.undo()
+                else scope.launch {
+                    val model = withContext(Dispatchers.Default) {
+                        if (NativeCore.undoDesign()) NativeCore.currentModel() else null
+                    } ?: return@launch
+                    viewer?.setModel(model, fit = false)
+                    designHistory.removeLastOrNull()?.let { snap ->
+                        modelName = snap.name
+                        features = snap.features
+                        marker = snap.marker
+                        sketcher.finished.clear(); sketcher.finished.addAll(snap.finished)
+                        sketcher.hidden.clear(); sketcher.hidden.addAll(snap.hidden)
+                        sketchCount = snap.sketches
+                        extrudeCount = snap.extrudes
+                        designKind = snap.kind
+                        sketchOwner.clear(); sketchOwner.putAll(snap.owners)
+                    }
+                    refreshComponents()
+                }
+            
+            }
+            // The pen's side button: undo (Settings can switch this off).
+            LaunchedEffect(viewer) {
+                viewer?.onStylusButton = {
+                    if (app.styluscad.model.AppSettings.penButtonUndo && !printMode) {
+                        if (canUndoNow()) { CrashLog.note("Pen button: undo"); undoAction() } else sketcher.message = "Nothing to undo right now."
+                    }
+                }
+            }
             TopBar(
                 p = p,
                 dark = dark,
                 fingerDraw = fingerDraw,
-                title = modelName,
+                title = if (isDirty()) "$modelName •" else modelName,
                 menuOpen = menuOpen,
                 onMenu = { menuOpen = true },
                 onMenuDismiss = { menuOpen = false },
@@ -1780,30 +1815,9 @@ private fun CadScreen(loadError: String?) {
                 printMode = printMode,
                 onPrintMode = { on -> if (on && !printMode) enterPrint() else if (!on && printMode) exitPrint() },
                 sketching = sketcher.active,
-                canUndo = if (sketcher.active) sketcher.canUndo else designHistory.isNotEmpty() && extrudeSketch == null && !moveOpen &&
-                    jointSettings == null && toolState == null && editEndCp == 0 && marker < 0,
+                canUndo = canUndoNow(),
                 canRedo = sketcher.active && sketcher.canRedo,
-                onUndo = {
-                    if (sketcher.active) sketcher.undo()
-                    else scope.launch {
-                        val model = withContext(Dispatchers.Default) {
-                            if (NativeCore.undoDesign()) NativeCore.currentModel() else null
-                        } ?: return@launch
-                        viewer?.setModel(model, fit = false)
-                        designHistory.removeLastOrNull()?.let { snap ->
-                            modelName = snap.name
-                            features = snap.features
-                            marker = snap.marker
-                            sketcher.finished.clear(); sketcher.finished.addAll(snap.finished)
-                            sketcher.hidden.clear(); sketcher.hidden.addAll(snap.hidden)
-                            sketchCount = snap.sketches
-                            extrudeCount = snap.extrudes
-                            designKind = snap.kind
-                            sketchOwner.clear(); sketchOwner.putAll(snap.owners)
-                        }
-                        refreshComponents()
-                    }
-                },
+                onUndo = { undoAction() },
                 onRedo = { sketcher.redo() },
                 planeMenuOpen = planeMenuOpen,
                 onSketch = { if (printMode) sketcher.message = "Switch to Design to sketch." else planeMenuOpen = true },
@@ -2042,7 +2056,8 @@ private fun CadScreen(loadError: String?) {
             if (features.isNotEmpty() && !printMode) TimelineBar(
                 p, features, timelineOpen, { timelineOpen = !timelineOpen },
                 menuIndex = stepMenu, onStep = { stepMenu = it }, onDismissMenu = { stepMenu = -1 },
-                onEdit = { editStep(it) }, onDelete = { deleteStep(it) },
+                onEdit = { editStep(it) }, onDelete = { stepMenu = -1; confirmDelete = it },
+                onRename = { stepMenu = -1; renaming = it },
                 marker = marker, onRollBack = { rollBack(it) }, onRollForward = { rollForward() }, onSuppress = { toggleSuppress(it) },
                 modifier = Modifier.align(Alignment.BottomCenter)
                     .padding(bottom = 8.dp, start = if (compact) 8.dp else 140.dp, end = if (compact) 8.dp else 140.dp),
@@ -2210,6 +2225,38 @@ private fun CadScreen(loadError: String?) {
                     }) { Text("Restore") }
                 },
                 dismissButton = { TextButton(onClick = { restoreOffer = null; dropAutosave() }) { Text("Discard") } },
+            )
+        }
+        features.getOrNull(confirmDelete)?.let { step ->
+            AlertDialog(
+                onDismissRequest = { confirmDelete = -1 },
+                title = { Text("Delete \"${step.shownLabel}\"?") },
+                text = { Text("Steps after it that are built on it may fail.") },
+                confirmButton = { TextButton(onClick = { val i = confirmDelete; confirmDelete = -1; deleteStep(i) }) { Text("Delete", color = Color(0xFFE5534B)) } },
+                dismissButton = { TextButton(onClick = { confirmDelete = -1 }) { Text("Cancel") } },
+            )
+        }
+        features.getOrNull(renaming)?.let { step ->
+            var name by remember(renaming) { mutableStateOf(step.customName ?: "") }
+            AlertDialog(
+                onDismissRequest = { renaming = -1 },
+                title = { Text("Rename ${step.label}") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        androidx.compose.material3.OutlinedTextField(name, { name = it.take(40) }, singleLine = true,
+                            placeholder = { Text(step.label) }, modifier = Modifier.fillMaxWidth())
+                        Text("Leave it empty to go back to \"${step.label}\".", fontSize = 12.sp)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val i = renaming; renaming = -1
+                        features.getOrNull(i)?.let { f ->
+                            features = features.toMutableList().also { it[i] = f.renamed(name) }
+                        }
+                    }) { Text("OK") }
+                },
+                dismissButton = { TextButton(onClick = { renaming = -1 }) { Text("Cancel") } },
             )
         }
         unsavedAsk?.let { action ->
@@ -2569,6 +2616,7 @@ private fun TimelineBar(
     onRollBack: (Int) -> Unit,
     onRollForward: () -> Unit,
     onSuppress: (Int) -> Unit,
+    onRename: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val failed = Color(0xFFE5534B)
@@ -2611,7 +2659,7 @@ private fun TimelineBar(
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                             ) {
                                 Text(
-                                    step.label, fontSize = 12.sp,
+                                    step.shownLabel, fontSize = 12.sp,
                                     color = when { bad && !waiting -> failed; waiting || off -> p.muted; else -> p.text },
                                     textDecoration = if (off) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
                                 )
@@ -2624,6 +2672,7 @@ private fun TimelineBar(
                                 }
                                 DropdownMenuItem(text = { Text(if (off) "Switch back on" else "Switch off (suppress)") }, onClick = { onSuppress(i) })
                                 DropdownMenuItem(text = { Text("Roll back to here") }, onClick = { onRollBack(i) })
+                                DropdownMenuItem(text = { Text("Rename…") }, onClick = { onRename(i) })
                                 DropdownMenuItem(text = { Text("Delete step") }, onClick = { onDelete(i) })
                             }
                         }

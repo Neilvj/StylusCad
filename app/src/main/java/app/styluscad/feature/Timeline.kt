@@ -57,11 +57,23 @@ sealed class Feature {
     /** Switched off for now: skipped in rebuilds, kept in the timeline. */
     var suppressed = false
 
-    /** [with], keeping [suppressed]. */
-    fun withState(checkpoint: Int, error: String?): Feature = with(checkpoint, error).also { it.suppressed = suppressed }
+    /** The user's own name for the step (shown in the timeline), or null. */
+    var customName: String? = null
+
+    /** What the timeline shows: the user's name, or the standard label. */
+    val shownLabel: String get() = customName ?: label
+
+    /** Takes over the switched-off state and name of the step this replaces. */
+    fun carry(from: Feature): Feature = also { it.suppressed = from.suppressed; it.customName = from.customName }
+
+    /** [with], keeping [suppressed] and the name. */
+    fun withState(checkpoint: Int, error: String?): Feature = with(checkpoint, error).carry(this)
 
     /** A copy switched off or on. */
-    fun suppressedCopy(on: Boolean): Feature = with(checkpoint, error).also { it.suppressed = on }
+    fun suppressedCopy(on: Boolean): Feature = with(checkpoint, error).carry(this).also { it.suppressed = on }
+
+    /** A copy with another name (blank = the standard label). */
+    fun renamed(name: String?): Feature = with(checkpoint, error).carry(this).also { it.customName = name?.trim()?.ifEmpty { null } }
 }
 
 data class TestPartFeature(override val checkpoint: Int = 0, override val error: String? = null) : Feature() {

@@ -95,6 +95,16 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     var drawInput: ((action: Int, x: Float, y: Float) -> Unit)? = null
     /** The pen hovering over the screen (x, y), or null when it leaves. */
     var hoverInput: ((x: Float?, y: Float?) -> Unit)? = null
+    /** The pen's side button was pressed (hovering or touching). */
+    var onStylusButton: (() -> Unit)? = null
+    private var stylusDown = false
+
+    /** Fires [onStylusButton] once per press of the pen's side button. */
+    private fun checkStylusButton(event: MotionEvent) {
+        val down = event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0
+        if (down && !stylusDown) onStylusButton?.invoke()
+        stylusDown = down
+    }
     /** Called after each model is set, with its triangle count (to offer a coarse mesh for big models). */
     var onModelSet: ((Int) -> Unit)? = null
 
@@ -226,8 +236,9 @@ class ModelViewer(private val surfaceView: SurfaceView) {
             }
         }
         uiHelper.attachTo(surfaceView)
-        surfaceView.setOnTouchListener { _, event -> onTouch(event); true }
+        surfaceView.setOnTouchListener { _, event -> checkStylusButton(event); onTouch(event); true }
         surfaceView.setOnGenericMotionListener { _, event ->
+            checkStylusButton(event)
             val hover = hoverInput
             when {
                 hover == null -> false
