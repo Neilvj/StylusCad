@@ -206,7 +206,7 @@ object ProjectFile {
                 }
             }
             // Units, grid and parameters first: the timeline's values use them.
-            app.styluscad.model.Design.unit = if (project.optString("unit") == "in") app.styluscad.model.LengthUnit.IN else app.styluscad.model.LengthUnit.MM
+            app.styluscad.model.Design.unit = app.styluscad.model.LengthUnit.entries.firstOrNull { it.label == project.optString("unit") } ?: app.styluscad.model.LengthUnit.MM
             app.styluscad.model.Design.gridSnap = project.optBoolean("gridSnap", true)
             app.styluscad.model.Design.gridStep = project.optDouble("gridStep", 0.0)
             app.styluscad.model.Design.parameters.clear()

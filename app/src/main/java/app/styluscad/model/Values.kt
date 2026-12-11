@@ -8,7 +8,9 @@ import androidx.compose.runtime.setValue
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-enum class LengthUnit(val label: String, val mm: Double) { MM("mm", 1.0), IN("in", 25.4) }
+enum class LengthUnit(val label: String, val mm: Double, val title: String) {
+    MM("mm", 1.0, "Millimetres"), CM("cm", 10.0, "Centimetres"), IN("in", 25.4, "Inches")
+}
 
 /**
  * A named value. [text] is stored like any typed value (see [Values]);
@@ -41,11 +43,11 @@ object Design {
  * the current unit. Texts may use + - × ÷ ( ) and parameter names.
  */
 object Values {
-    private val tag = Regex("""^(.*?)\s*\[(mm|in)]\s*$""")
+    private val tag = Regex("""^(.*?)\s*\[(mm|cm|in)]\s*$""")
 
     private fun split(text: String): Pair<String, LengthUnit> {
         val m = tag.find(text) ?: return text to Design.unit
-        return m.groupValues[1] to (if (m.groupValues[2] == "in") LengthUnit.IN else LengthUnit.MM)
+        return m.groupValues[1] to (LengthUnit.entries.firstOrNull { it.label == m.groupValues[2] } ?: LengthUnit.MM)
     }
 
     /** A length text as mm, or null if it isn't a valid value. */
@@ -77,7 +79,7 @@ object Values {
     fun isExpression(text: String) = split(text).first.trim().toDoubleOrNull() == null
 
     fun fmt(v: Double): String {
-        val digits = if (Design.unit == LengthUnit.IN) 10000.0 else 100.0
+        val digits = when (Design.unit) { LengthUnit.IN -> 10000.0; LengthUnit.CM -> 1000.0; else -> 100.0 }
         val rounded = (v * digits).roundToInt() / digits
         return if (rounded == rounded.toLong().toDouble()) rounded.toLong().toString() else rounded.toString()
     }
@@ -91,7 +93,7 @@ object Values {
         val f = Design.unit.mm
         return Regex("""(-?\d+(?:\.\d+)?) mm([²³]?)""").replace(text) { m ->
             val power = when (m.groupValues[2]) { "²" -> 2; "³" -> 3; else -> 1 }
-            "${fmt(m.groupValues[1].toDouble() / f.pow(power))} in${m.groupValues[2]}"
+            "${fmt(m.groupValues[1].toDouble() / f.pow(power))} ${Design.unit.label}${m.groupValues[2]}"
         }
     }
 

@@ -1,5 +1,6 @@
 package app.styluscad.feature
 
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -104,32 +105,41 @@ fun ParametersDialog(colors: SketchColors, onDismiss: () -> Unit, onApply: (List
     )
 }
 
-/** Units, grid snapping and theme. */
+/** App settings: units, grid, theme, autosave and where files are saved. */
 @Composable
-fun SettingsDialog(colors: SketchColors, dark: Boolean, onTheme: (Boolean) -> Unit, onDismiss: () -> Unit) {
+fun SettingsDialog(
+    colors: SketchColors,
+    saveLocation: String,
+    onPickFolder: () -> Unit,
+    onResetFolder: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val settings = app.styluscad.model.AppSettings
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
         title = { Text("Settings") },
         text = {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Label("Units", colors)
-                Segmented(LengthUnit.entries.map { if (it == LengthUnit.MM) "Millimetres" else "Inches" },
-                    if (Design.unit == LengthUnit.MM) "Millimetres" else "Inches", colors) {
-                    Design.unit = if (it == "Inches") LengthUnit.IN else LengthUnit.MM
+                Segmented(LengthUnit.entries.map { it.title }, Design.unit.title, colors) { title ->
+                    val u = LengthUnit.entries.first { it.title == title }
+                    Design.unit = u
                     Design.gridStep = 0.0
+                    settings.updateUnit(u)
                 }
-                Text("Values you've already typed keep their size; only how they're shown changes.", color = colors.muted, fontSize = 12.sp)
+                Text("Values you've already typed keep their size; only how they're shown changes. New designs start in this unit.",
+                    color = colors.muted, fontSize = 12.sp)
 
                 Label("Sketch grid", colors)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Snap pen points to the grid", fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Switch(Design.gridSnap, { Design.gridSnap = it })
                 }
-                val steps: List<Pair<String, Double>> = if (Design.unit == LengthUnit.MM) {
-                    listOf("Auto" to 0.0, "0.5" to 0.5, "1" to 1.0, "5" to 5.0, "10" to 10.0)
-                } else {
-                    listOf("Auto" to 0.0, "1/16" to 25.4 / 16, "1/8" to 25.4 / 8, "1/4" to 6.35, "1" to 25.4)
+                val steps: List<Pair<String, Double>> = when (Design.unit) {
+                    LengthUnit.MM -> listOf("Auto" to 0.0, "0.5" to 0.5, "1" to 1.0, "5" to 5.0, "10" to 10.0)
+                    LengthUnit.CM -> listOf("Auto" to 0.0, "0.1" to 1.0, "0.5" to 5.0, "1" to 10.0, "5" to 50.0)
+                    LengthUnit.IN -> listOf("Auto" to 0.0, "1/16" to 25.4 / 16, "1/8" to 25.4 / 8, "1/4" to 6.35, "1" to 25.4)
                 }
                 Segmented(steps.map { it.first }, steps.firstOrNull { kotlin.math.abs(it.second - Design.gridStep) < 1e-9 }?.first ?: "Auto", colors) { label ->
                     Design.gridStep = steps.first { it.first == label }.second
@@ -137,7 +147,27 @@ fun SettingsDialog(colors: SketchColors, dark: Boolean, onTheme: (Boolean) -> Un
                 Text("Auto follows the zoom. Step in ${Design.unit.label}.", color = colors.muted, fontSize = 12.sp)
 
                 Label("Theme", colors)
-                Segmented(listOf("Dark", "Light"), if (dark) "Dark" else "Light", colors) { onTheme(it == "Dark") }
+                Segmented(listOf("Dark", "Light"), if (settings.dark) "Dark" else "Light", colors) { settings.updateDark(it == "Dark") }
+
+                Label("Autosave", colors)
+                Segmented(settings.autosaveChoices.map { if (it == 0) "Off" else "$it min" },
+                    if (settings.autosaveMinutes == 0) "Off" else "${settings.autosaveMinutes} min", colors) { label ->
+                    settings.updateAutosave(if (label == "Off") 0 else label.removeSuffix(" min").toInt())
+                }
+                Text(
+                    if (settings.autosaveMinutes == 0) "Off: after a crash, unsaved work is lost."
+                    else "Unsaved work is kept inside the app and offered back after a crash. Your own files aren't touched.",
+                    color = colors.muted, fontSize = 12.sp,
+                )
+
+                Label("Save location", colors)
+                Text(saveLocation, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onPickFolder) { Text("Change folder…") }
+                    if (settings.saveFolder != null) TextButton(onClick = onResetFolder) { Text("Use Downloads") }
+                }
+                Text("Projects and exports go here. Pick any folder, on the phone or an SD card. Save project as… still lets you choose each time.",
+                    color = colors.muted, fontSize = 12.sp)
             }
         },
     )

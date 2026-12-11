@@ -148,6 +148,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         CrashLog.init(applicationContext)
         app.styluscad.model.LastValues.init(applicationContext)
+        app.styluscad.model.AppSettings.init(applicationContext)
+        app.styluscad.model.Design.unit = app.styluscad.model.AppSettings.unit
         enableEdgeToEdge()
         Filament.init()
         val loadError = NativeCore.load()
@@ -202,7 +204,7 @@ private val SolidTools = listOf(
 
 @Composable
 private fun CadScreen(loadError: String?) {
-    var dark by remember { mutableStateOf(true) }
+    val dark = app.styluscad.model.AppSettings.dark
     var fingerDraw by remember { mutableStateOf(false) }
     var leftOpen by remember { mutableStateOf(false) }
     var rightOpen by remember { mutableStateOf(false) } // (one toolbox now; kept for older call sites)
@@ -408,7 +410,7 @@ private fun CadScreen(loadError: String?) {
             features = features, marker = marker, print = printSettings,
         )
 
-    fun saveProjectTo(uri: Uri) {
+    fun saveProjectTo(uri: Uri, where: String? = null) {
         val data = ProjectData(
             name = modelName, kind = designKind, timeline = features.map { it.label },
             sketches = sketcher.finished.toList(), hidden = sketcher.hidden.toSet(),
@@ -422,7 +424,7 @@ private fun CadScreen(loadError: String?) {
             if (error.isEmpty()) {
                 projectUri = uri
                 displayName(context, uri)?.let { modelName = it.substringBeforeLast('.') }
-                sketcher.message = "Saved."
+                sketcher.message = where?.let { "Saved to $it." } ?: "Saved."
                 if (data.features == features) markClean()
                 dropAutosave()
                 afterSave?.let { afterSave = null; it() }
@@ -437,15 +439,26 @@ private fun CadScreen(loadError: String?) {
         ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri: Uri? -> if (uri != null) saveProjectTo(uri) else afterSave = null }
 
+    // Settings: a folder to save in (phone or SD card); access is kept after restarts.
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree: Uri? ->
+        if (tree != null) {
+            app.styluscad.model.AppSettings.updateFolder(context, tree)
+            sketcher.message = "Files will be saved in ${app.styluscad.model.AppSettings.saveLocationLabel()}."
+        }
+    }
+
     fun saveProject(askWhere: Boolean) {
         menuOpen = false
         if (sketcher.active) { afterSave = null; sketcher.message = "Finish the sketch before saving."; return }
         val target = projectUri
+        val base = modelName.replace(Regex("[^A-Za-z0-9 _-]"), "").ifBlank { "Design" }
         if (target != null && !askWhere) saveProjectTo(target)
-        else {
-            val base = modelName.replace(Regex("[^A-Za-z0-9 _-]"), "").ifBlank { "Design" }
-            saveProjectAs.launch("$base.${ProjectFile.EXTENSION}")
+        else if (!askWhere) scope.launch {
+            // First save: straight into the save location (Settings), or ask where if that isn't possible.
+            val made = withContext(Dispatchers.IO) { app.styluscad.model.AppSettings.createFile(context, "$base.${ProjectFile.EXTENSION}") }
+            if (made != null) saveProjectTo(made, app.styluscad.model.AppSettings.saveLocationLabel()) else saveProjectAs.launch("$base.${ProjectFile.EXTENSION}")
         }
+        else saveProjectAs.launch("$base.${ProjectFile.EXTENSION}")
     }
 
     // Insert another project or a STEP file as a new component (assemblies).
@@ -527,28 +540,33 @@ private fun CadScreen(loadError: String?) {
     }
     // Export: the user picks where to save, then the core writes the file.
     var exportFormat by remember { mutableStateOf<ExportFormat?>(null) }
-    val saveFile = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/octet-stream")
-    ) { uri: Uri? ->
-        val format = exportFormat ?: return@rememberLauncherForActivityResult
-        exportFormat = null
-        if (uri == null) return@rememberLauncherForActivityResult
+    fun exportTo(format: ExportFormat, uri: Uri, where: String? = null) {
         busy = "Exporting ${format.label}…"
         scope.launch {
             val error = withContext(Dispatchers.IO) { Exporter.export(context, format, uri) }
             busy = null
             if (error.isEmpty()) {
-                sketcher.message = "Exported ${displayName(context, uri) ?: format.label}."
+                sketcher.message = "Exported ${displayName(context, uri) ?: format.label}${where?.let { " to $it" } ?: ""}."
             } else {
                 importError = error
             }
         }
     }
+    // Used only when the save location can't be written (then the user picks a place).
+    val saveFile = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri: Uri? ->
+        val format = exportFormat ?: return@rememberLauncherForActivityResult
+        exportFormat = null
+        if (uri != null) exportTo(format, uri)
+    }
     fun startExport(format: ExportFormat) {
         menuOpen = false
-        exportFormat = format
         val base = modelName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9 _-]"), "").ifBlank { "Design" }
-        saveFile.launch("$base.${format.extension}")
+        scope.launch {
+            val made = withContext(Dispatchers.IO) { app.styluscad.model.AppSettings.createFile(context, "$base.${format.extension}") }
+            if (made != null) exportTo(format, made, app.styluscad.model.AppSettings.saveLocationLabel()) else { exportFormat = format; saveFile.launch("$base.${format.extension}") }
+        }
     }
 
     LaunchedEffect(dark, viewer) { viewer?.setDarkTheme(dark) }
@@ -1794,7 +1812,7 @@ private fun CadScreen(loadError: String?) {
                 },
                 onFinishSketch = { finishSketch() },
                 onFingerDraw = { fingerDraw = !fingerDraw },
-                onTheme = { dark = !dark },
+                onTheme = { app.styluscad.model.AppSettings.updateDark(!dark) },
                 onParameters = { parametersOpen = true },
                 onSettings = { menuOpen = false; settingsOpen = true },
                 compact = compact,
@@ -2138,11 +2156,16 @@ private fun CadScreen(loadError: String?) {
         // Autosave: about every 30 s while there are unsaved changes and nothing is open.
         var autosaved by remember { mutableStateOf<List<Feature>?>(null) }
         LaunchedEffect(Unit) {
+            var lastTry = android.os.SystemClock.uptimeMillis()
             while (true) {
-                delay(30_000)
+                delay(5_000)
+                val minutes = app.styluscad.model.AppSettings.autosaveMinutes
+                if (minutes == 0) { lastTry = android.os.SystemClock.uptimeMillis(); continue }
+                if (android.os.SystemClock.uptimeMillis() - lastTry < minutes * 60_000L) continue
                 val idle = busy == null && !sketcher.active && extrudeSketch == null && !moveOpen && jointSettings == null &&
                     toolState == null && editEndCp == 0 && !printMode && restoreOffer == null
                 if (!idle || !isDirty() || features == autosaved || (features.isEmpty() && sketcher.finished.isEmpty())) continue
+                lastTry = android.os.SystemClock.uptimeMillis()
                 val data = projectData()
                 val error = try {
                     withContext(Dispatchers.IO) {
@@ -2195,7 +2218,9 @@ private fun CadScreen(loadError: String?) {
             Design.parameters.clear(); Design.parameters.addAll(list)
             Design.version++
         }
-        if (settingsOpen) SettingsDialog(sketchColors, dark, onTheme = { dark = it }) { settingsOpen = false }
+        if (settingsOpen) SettingsDialog(sketchColors, app.styluscad.model.AppSettings.saveLocationLabel(),
+            onPickFolder = { pickFolder.launch(null) },
+            onResetFolder = { app.styluscad.model.AppSettings.updateFolder(context, null) }) { settingsOpen = false }
         fitResult?.let { text ->
             AlertDialog(
                 onDismissRequest = { fitResult = null },
@@ -2231,6 +2256,7 @@ private fun CadScreen(loadError: String?) {
                                         features = emptyList()
                                         marker = -1
                                         Design.reset()
+                                        Design.unit = app.styluscad.model.AppSettings.unit
                                         sketchCount = 0
                                         extrudeCount = 0
                                         markClean()
@@ -2319,7 +2345,7 @@ private fun TopBar(
                     ExportFormat.entries.forEach { format ->
                         DropdownMenuItem(text = { Text("Export ${format.label}…") }, onClick = { onExport(format) })
                     }
-                    DropdownMenuItem(text = { Text("Settings… (units, grid)") }, onClick = onSettings)
+                    DropdownMenuItem(text = { Text("Settings…") }, onClick = onSettings)
                     DropdownMenuItem(text = { Text("Show test bracket") }, onClick = onTestPart)
                     DropdownMenuItem(text = { Text("Engine check") }, onClick = onEngineCheck)
                     DropdownMenuItem(text = { Text("Error log…") }, onClick = onErrorLog)
@@ -2363,12 +2389,10 @@ private fun TopBar(
                         DropdownMenuItem(text = { Text("Parameters") }, onClick = { moreOpen = false; onParameters() })
                         DropdownMenuItem(text = { Text(if (fingerDraw) "Finger draw: on" else "Finger draw: off") },
                             onClick = { moreOpen = false; onFingerDraw() })
-                        DropdownMenuItem(text = { Text(if (dark) "Light theme" else "Dark theme") }, onClick = { moreOpen = false; onTheme() })
                     }
                 }
             } else {
                 BarButton(p, "Finger draw", enabled = true, highlighted = fingerDraw, onClick = onFingerDraw)
-                BarButton(p, if (dark) "Light" else "Dark", enabled = true, onClick = onTheme)
                 BarButton(p, "Parameters", enabled = true, onClick = onParameters)
             }
         }
