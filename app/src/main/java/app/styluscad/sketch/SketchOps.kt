@@ -355,27 +355,31 @@ fun Sketch.offset(e: SketchEntity, distance: Double): String? {
     val s = if (closed && area > 0) -distance else distance
 
     // Each step offset: a line (two points) or a circle (centre point + radius).
-    class Off(val entity: SketchEntity, val p0: DoubleArray, val p1: DoubleArray, val radius: Double)
-    val offs = steps.map { (entity, from, to) ->
+    class Off(val entity: SketchEntity, val p0: DoubleArray, val p1: DoubleArray, val radius: Double, val step: Int)
+    val allOffs = steps.mapIndexed { index, (entity, from, to) ->
         when (entity) {
             is SketchEntity.Arc -> {
                 val forward = from === entity.start
                 val r = if (forward) entity.radius - s else entity.radius + s
-                if (r <= 1e-6) return "An arc is too small for that offset."
+                // A rounded corner smaller than the offset disappears: its
+                // neighbours meet in a sharp corner instead (as in Fusion).
+                if (r <= 1e-6) return@mapIndexed null
                 fun along(p: SketchPoint): DoubleArray {
                     val a = atan2(p.y - entity.center.y, p.x - entity.center.x)
                     return doubleArrayOf(entity.center.x + r * cos(a), entity.center.y + r * sin(a))
                 }
-                Off(entity, along(from), along(to), r)
+                Off(entity, along(from), along(to), r, index)
             }
             else -> {
                 val dx = to.x - from.x; val dy = to.y - from.y
                 val len = hypot(dx, dy).coerceAtLeast(1e-12)
                 val nx = -dy / len * s; val ny = dx / len * s
-                Off(entity, doubleArrayOf(from.x + nx, from.y + ny), doubleArrayOf(to.x + nx, to.y + ny), 0.0)
+                Off(entity, doubleArrayOf(from.x + nx, from.y + ny), doubleArrayOf(to.x + nx, to.y + ny), 0.0, index)
             }
         }
     }
+    val offs = allOffs.filterNotNull()
+    if (offs.isEmpty() || (closed && offs.size < 2)) return "That offset is more than the shape allows. Try a smaller distance."
 
     // Joints between neighbouring offsets.
     fun join(a: Off, b: Off, original: SketchPoint): DoubleArray {
@@ -397,7 +401,7 @@ fun Sketch.offset(e: SketchEntity, distance: Double): String? {
     for (k in 0 until n) {
         at += when {
             k == 0 && !closed -> offs[0].p0
-            else -> join(offs[(k - 1 + n) % n], offs[k], steps[k].second)
+            else -> join(offs[(k - 1 + n) % n], offs[k], steps[offs[k].step].second)
         }
     }
     val endAt = if (closed) at[0] else offs[n - 1].p1
@@ -406,7 +410,7 @@ fun Sketch.offset(e: SketchEntity, distance: Double): String? {
     for (k in 0 until n) {
         val a0 = at[k]; val a1 = if (k == n - 1) endAt else at[k + 1]
         if (a0.any { !it.isFinite() } || a1.any { !it.isFinite() }) return tooFar
-        val (src, from, to) = steps[k]
+        val (src, from, to) = steps[offs[k].step]
         if (src !is SketchEntity.Arc) {
             val ox = to.x - from.x; val oy = to.y - from.y
             val nx = a1[0] - a0[0]; val ny = a1[1] - a0[1]
@@ -418,9 +422,9 @@ fun Sketch.offset(e: SketchEntity, distance: Double): String? {
     for (k in 0 until n) {
         val from = jointPoints[k]
         val to = if (k == n - 1) endPoint else jointPoints[k + 1]
-        val src = steps[k].first
+        val src = steps[offs[k].step].first
         if (src is SketchEntity.Arc) {
-            val forward = steps[k].second === src.start
+            val forward = steps[offs[k].step].second === src.start
             addArc(if (forward) SketchEntity.Arc(src.center, from, to, offs[k].radius) else SketchEntity.Arc(src.center, to, from, offs[k].radius))
         } else {
             val line = SketchEntity.Line(from, to)
