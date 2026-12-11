@@ -1,6 +1,7 @@
 // Internal to core/: lets file loading replace the current design.
 #pragma once
 
+#include <mutex>
 #include <functional>
 #include <string>
 
@@ -12,6 +13,9 @@
 #include "scad/core.h"
 
 namespace scad::detail {
+
+// The one lock around the design state (recursive).
+std::recursive_mutex& designMutex();
 
 // A solid design (STEP, test part): can be extruded onto and cut.
 void designSetShape(const TopoDS_Shape& shape, const Model& shown);

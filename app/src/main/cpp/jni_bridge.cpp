@@ -135,6 +135,17 @@ Java_app_styluscad_NativeCore_undoDesign(JNIEnv* /*env*/, jobject /*thiz*/) {
     return JNI_TRUE;
 }
 
+JNIEXPORT jlong JNICALL
+Java_app_styluscad_NativeCore_undoMark(JNIEnv*, jobject) { return jlong(scad::designUndoMark()); }
+
+JNIEXPORT jint JNICALL
+Java_app_styluscad_NativeCore_undoTo(JNIEnv*, jobject, jlong mark) {
+    scad::Model model;
+    const int r = scad::designUndoTo(long(mark), model);
+    if (r == 1) show(std::move(model));
+    return r;
+}
+
 // Returns "" on success (the result is then the model on screen), or an error.
 JNIEXPORT jstring JNICALL
 Java_app_styluscad_NativeCore_extrude(JNIEnv* env, jobject /*thiz*/, jint plane, jdoubleArray jprofile,

@@ -214,6 +214,7 @@ bool directionOf(const TopoDS_Shape& s, gp_Dir& d, bool& isPlane) {
 // ---- Selection ----
 
 SelectResult designSelect(const double origin[3], const double direction[3], double toleranceMm, int kinds) {
+    std::lock_guard lock(detail::designMutex());
     SelectResult r;
     try {
         const gp_Lin ray(gp_Pnt(origin[0], origin[1], origin[2]), gp_Dir(direction[0], direction[1], direction[2]));
@@ -300,6 +301,7 @@ SelectResult designSelect(const double origin[3], const double direction[3], dou
 }
 
 std::vector<float> designRefOutline(const Ref& ref) {
+    std::lock_guard lock(detail::designMutex());
     std::vector<float> out;
     try {
         TopoDS_Shape local;
@@ -337,6 +339,7 @@ std::vector<float> designRefOutline(const Ref& ref) {
 }
 
 Measurement designMeasure(const std::vector<Ref>& refs) {
+    std::lock_guard lock(detail::designMutex());
     Measurement m;
     try {
         std::vector<TopoDS_Shape> world;
@@ -402,6 +405,7 @@ Measurement designMeasure(const std::vector<Ref>& refs) {
 }
 
 double designComponentVolume(int componentId) {
+    std::lock_guard lock(detail::designMutex());
     TopoDS_Shape local;
     gp_Trsf placement;
     if (!detail::designComponentShape(componentId, local, placement) || local.IsNull()) return 0;
@@ -413,6 +417,7 @@ double designComponentVolume(int componentId) {
 // ---- Features ----
 
 std::string designFillet(int componentId, const std::vector<Ref>& edges, double radiusMm, bool commit, Model& out) {
+    std::lock_guard lock(detail::designMutex());
     if (edges.empty()) return "Tap the edges to round.";
     if (radiusMm <= 0) return "Use a radius above zero.";
     return detail::designModifyComponent(componentId, [&](TopoDS_Shape& shape) {
@@ -433,6 +438,7 @@ std::string designFillet(int componentId, const std::vector<Ref>& edges, double 
 }
 
 std::string designChamfer(int componentId, const std::vector<Ref>& edges, double distanceMm, bool commit, Model& out) {
+    std::lock_guard lock(detail::designMutex());
     if (edges.empty()) return "Tap the edges to chamfer.";
     if (distanceMm <= 0) return "Use a distance above zero.";
     return detail::designModifyComponent(componentId, [&](TopoDS_Shape& shape) {
@@ -453,6 +459,7 @@ std::string designChamfer(int componentId, const std::vector<Ref>& edges, double
 }
 
 std::string designShell(int componentId, const std::vector<Ref>& faces, double thicknessMm, bool commit, Model& out) {
+    std::lock_guard lock(detail::designMutex());
     if (thicknessMm <= 0) return "Use a wall thickness above zero.";
     return detail::designModifyComponent(componentId, [&](TopoDS_Shape& shape) {
         return guarded([&]() -> std::string {
@@ -490,6 +497,7 @@ std::string designShell(int componentId, const std::vector<Ref>& faces, double t
 std::string designHole(int componentId, const double point[3], const double normal[3], double diameterMm,
                        double depthMm, double counterboreDiameterMm, double counterboreDepthMm, bool commit,
                        Model& out) {
+    std::lock_guard lock(detail::designMutex());
     if (diameterMm <= 0) return "Use a diameter above zero.";
     return detail::designModifyComponent(componentId, [&](TopoDS_Shape& shape) {
         return guarded([&]() -> std::string {
@@ -518,6 +526,7 @@ std::string designHole(int componentId, const double point[3], const double norm
 
 std::string designPattern(int componentId, const Ref& body, int kind, int axis, int count, double spacing, bool join,
                           bool commit, Model& out) {
+    std::lock_guard lock(detail::designMutex());
     if (count < 2) return "Use a count of 2 or more.";
     if (count > 200) return "Use a count of 200 or fewer.";
     if (kind == 0 && std::abs(spacing) < 1e-9) return "Use a spacing other than zero.";
@@ -565,6 +574,7 @@ std::string designPattern(int componentId, const Ref& body, int kind, int axis, 
 }
 
 std::string designProject(int sketchComponentId, const SketchFrame& frame, const Ref& ref, std::vector<double>& out) {
+    std::lock_guard lock(detail::designMutex());
     return guarded([&]() -> std::string {
         TopoDS_Shape local, dummy;
         gp_Trsf refPlace, sketchPlace;
@@ -621,6 +631,7 @@ std::string designProject(int sketchComponentId, const SketchFrame& frame, const
 }
 
 std::string designDraft(int componentId, const std::vector<Ref>& faces, int axis, double angleDeg, bool commit, Model& out) {
+    std::lock_guard lock(detail::designMutex());
     if (faces.empty()) return "Tap the faces to tilt.";
     if (std::abs(angleDeg) < 1e-6 || std::abs(angleDeg) >= 89) return "Use an angle between 0 and 89 degrees.";
     return detail::designModifyComponent(componentId, [&](TopoDS_Shape& shape) {
@@ -651,6 +662,7 @@ std::string designDraft(int componentId, const std::vector<Ref>& faces, int axis
 }
 
 std::string designPressPull(int componentId, const Ref& face, double distanceMm, bool commit, Model& out) {
+    std::lock_guard lock(detail::designMutex());
     if (std::abs(distanceMm) < 1e-9) return "Use a distance other than zero.";
     return detail::designModifyComponent(componentId, [&](TopoDS_Shape& shape) {
         return guarded([&]() -> std::string {
@@ -677,6 +689,7 @@ std::string designPressPull(int componentId, const Ref& face, double distanceMm,
 }
 
 std::string designSplit(int componentId, const Ref& body, const SketchFrame& plane, bool commit, Model& out) {
+    std::lock_guard lock(detail::designMutex());
     return detail::designModifyComponent(componentId, [&](TopoDS_Shape& shape) {
         return guarded([&]() -> std::string {
             std::vector<TopoDS_Solid> solids = solidsOf(shape);

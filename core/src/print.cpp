@@ -123,6 +123,7 @@ std::vector<Overhang> findOverhangs(const std::vector<TopoDS_Shape>& shapes, Mod
 }  // namespace
 
 void designPrintView(bool on, const double rot[9], double thresholdDeg, Model& out, Model& overhangs, PrintInfo& info) {
+    std::lock_guard lock(detail::designMutex());
     info = PrintInfo();
     if (!on) {
         detail::designSetPrint(false, gp_Trsf());
@@ -161,6 +162,7 @@ void designPrintView(bool on, const double rot[9], double thresholdDeg, Model& o
 }
 
 std::string designPrintSupports(const SupportSettings& s, Model& supports) {
+    std::lock_guard lock(detail::designMutex());
     try {
         if (s.thickness <= 0 || s.spacing <= 0 || s.gap < 0) return "Check the fin values.";
         const std::vector<TopoDS_Shape> parts = turned();
@@ -345,6 +347,9 @@ std::string designPrintSupports(const SupportSettings& s, Model& supports) {
     }
 }
 
-void designPrintClearSupports() { detail::designSetPrintSupports(TopoDS_Shape()); }
+void designPrintClearSupports() {
+    std::lock_guard lock(detail::designMutex());
+    detail::designSetPrintSupports(TopoDS_Shape());
+}
 
 }  // namespace scad

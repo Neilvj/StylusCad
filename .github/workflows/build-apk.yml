@@ -68,6 +68,10 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
 
+      # After the upload, so a failing test never holds back the APK.
+      - name: Sketch logic tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
   # The C++ core on Linux, with every check in core/tests (geometry, solver,
   # extrude, components, joints, export round trips).
   core-tests:

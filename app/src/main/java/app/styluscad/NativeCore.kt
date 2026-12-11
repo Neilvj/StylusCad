@@ -33,6 +33,9 @@ object NativeCore {
 
     /** Steps the design back one change. False when there's nothing to undo. */
     external fun undoDesign(): Boolean
+    /** A point in the engine's undo history; [undoTo] goes back to it (0 nothing to do, 1 done, -1 too far back). */
+    external fun undoMark(): Long
+    external fun undoTo(mark: Long): Int
 
     /**
      * Extrudes sketch profiles (layout in core.h). operation: 0 new body,

@@ -318,17 +318,40 @@ private fun CadScreen(loadError: String?) {
         val name: String, val features: List<Feature>, val finished: List<Sketch>,
         val hidden: List<Sketch>, val sketches: Int, val extrudes: Int,
         val kind: DesignKind, val owners: Map<Sketch, Int>, val marker: Int,
+        // Where the engine's undo history was when this was taken; undo goes back exactly there.
+        val engineMark: Long,
     )
     val designHistory = remember { mutableStateListOf<DesignSnapshot>() }
     fun rememberDesign() {
         designHistory += DesignSnapshot(modelName, features, sketcher.finished.toList(),
-            sketcher.hidden.toList(), sketchCount, extrudeCount, designKind, sketchOwner.toMap(), marker)
+            sketcher.hidden.toList(), sketchCount, extrudeCount, designKind, sketchOwner.toMap(), marker,
+            runCatching { NativeCore.undoMark() }.getOrDefault(-1L))
+        // The engine keeps 30 steps; older app snapshots couldn't be matched anyway.
+        while (designHistory.size > 30) designHistory.removeAt(0)
     }
     /** Next number for a step's label, e.g. Fillet 3. */
     fun nextNumber(kind: Class<out Feature>) = features.count { kind.isInstance(it) } + 1
 
     // Copies of imported/inserted geometry, so the timeline can rebuild them.
     val timelineDir = remember { File(context.filesDir, "timeline").apply { mkdirs() } }
+    /**
+     * Deletes copies of imported geometry that nothing uses any more: not the
+     * open design, nor anything undo could bring back. (Saved projects carry
+     * their own copies, so they don't depend on these files.)
+     */
+    fun cleanTimelineFiles() {
+        fun paths(list: List<Feature>) = list.mapNotNull { (it as? ImportFeature)?.brepPath ?: (it as? InsertFeature)?.brepPath }
+        val keep = (paths(features) + designHistory.flatMap { paths(it.features) }).map { File(it).absolutePath }.toSet()
+        scope.launch(Dispatchers.IO) {
+            // Only files older than a minute, so one being written right now is never touched.
+            val old = System.currentTimeMillis() - 60_000
+            val removed = timelineDir.listFiles()?.count { f -> f.isFile && f.absolutePath !in keep && f.lastModified() < old && f.delete() } ?: 0
+            if (removed > 0) CrashLog.note("Cleaned $removed unused geometry copies")
+        }
+    }
+    // At start nothing is open yet, so leftovers from earlier sessions go.
+    LaunchedEffect(Unit) { cleanTimelineFiles() }
+
     fun keepBrep(componentId: Int): String? {
         val file = File(timelineDir, "g${System.nanoTime()}.brep")
         return if (NativeCore.saveComponentBrep(componentId, file.absolutePath).isEmpty()) file.absolutePath else null
@@ -370,8 +393,19 @@ private fun CadScreen(loadError: String?) {
     // What the design looked like when last saved or opened; anything else is unsaved.
     var savedFeatures by remember { mutableStateOf<List<Feature>?>(emptyList()) }
     var savedSketches by remember { mutableStateOf(0) }
-    fun isDirty() = features != savedFeatures || sketcher.finished.size != savedSketches
-    fun markClean() { savedFeatures = features; savedSketches = sketcher.finished.size }
+    // Everything else saved in the project: units, grid, parameters, print setup, hidden sketches.
+    fun otherSettings(): List<Any> = listOf(app.styluscad.model.Design.unit, app.styluscad.model.Design.gridSnap,
+        app.styluscad.model.Design.gridStep, app.styluscad.model.Design.parameters.toList(), printSettings,
+        sketcher.hidden.toSet(), modelName)
+    var savedOther by remember { mutableStateOf<List<Any>>(emptyList()) }
+    fun isDirty() = features != savedFeatures || sketcher.finished.size != savedSketches ||
+        (savedOther.isNotEmpty() && otherSettings() != savedOther)
+    fun markClean() {
+        savedFeatures = features; savedSketches = sketcher.finished.size; savedOther = otherSettings()
+        cleanTimelineFiles()
+    }
+    // The fresh, empty design counts as saved.
+    LaunchedEffect(Unit) { if (savedOther.isEmpty()) savedOther = otherSettings() }
     val autosaveDir = remember { File(context.filesDir, "autosave").apply { mkdirs() } }
     val autosaveFile = File(autosaveDir, "autosave.${ProjectFile.EXTENSION}")
     val autosaveInfo = File(autosaveDir, "autosave.txt")
@@ -450,6 +484,8 @@ private fun CadScreen(loadError: String?) {
             } else {
                 afterSave = null
                 importError = error
+                // A file made just for this save is removed again, so no empty file is left behind.
+                if (where != null) withContext(Dispatchers.IO) { app.styluscad.model.AppSettings.deleteFile(context, uri) }
             }
         }
     }
@@ -577,6 +613,7 @@ private fun CadScreen(loadError: String?) {
                 sketcher.message = "Exported ${displayName(context, uri) ?: format.label}${where?.let { " to $it" } ?: ""}."
             } else {
                 importError = error
+                if (where != null) withContext(Dispatchers.IO) { app.styluscad.model.AppSettings.deleteFile(context, uri) }
             }
         }
     }
@@ -1763,10 +1800,16 @@ private fun CadScreen(loadError: String?) {
             fun undoAction() {
                 if (sketcher.active) sketcher.undo()
                 else scope.launch {
-                    val model = withContext(Dispatchers.Default) {
-                        if (NativeCore.undoDesign()) NativeCore.currentModel() else null
-                    } ?: return@launch
-                    viewer?.setModel(model, fit = false)
+                    val snap0 = designHistory.lastOrNull() ?: return@launch
+                    // Back to exactly where the engine was when the snapshot was taken.
+                    val result = withContext(Dispatchers.Default) { NativeCore.undoTo(snap0.engineMark) }
+                    if (result < 0) {
+                        designHistory.clear()
+                        sketcher.message = "Can't undo further back than this."
+                        return@launch
+                    }
+                    if (result == 1) withContext(Dispatchers.Default) { NativeCore.currentModel() }?.let { viewer?.setModel(it, fit = false) }
+                    CrashLog.note("Undo")
                     designHistory.removeLastOrNull()?.let { snap ->
                         modelName = snap.name
                         features = snap.features
@@ -2209,7 +2252,7 @@ private fun CadScreen(loadError: String?) {
 
         if (showChecks) EngineChecksDialog(loadError) { showChecks = false }
         // Autosave: about every 30 s while there are unsaved changes and nothing is open.
-        var autosaved by remember { mutableStateOf<List<Feature>?>(null) }
+        var autosaved by remember { mutableStateOf<Pair<List<Feature>, List<Any>>?>(null) }
         LaunchedEffect(Unit) {
             var lastTry = android.os.SystemClock.uptimeMillis()
             while (true) {
@@ -2219,7 +2262,7 @@ private fun CadScreen(loadError: String?) {
                 if (android.os.SystemClock.uptimeMillis() - lastTry < minutes * 60_000L) continue
                 val idle = busy == null && !sketcher.active && extrudeSketch == null && !moveOpen && jointSettings == null &&
                     toolState == null && editEndCp == 0 && !printMode && restoreOffer == null
-                if (!idle || !isDirty() || features == autosaved || (features.isEmpty() && sketcher.finished.isEmpty())) continue
+                if (!idle || !isDirty() || (features to otherSettings()) == autosaved || (features.isEmpty() && sketcher.finished.isEmpty())) continue
                 lastTry = android.os.SystemClock.uptimeMillis()
                 val data = projectData()
                 val error = try {
@@ -2229,7 +2272,7 @@ private fun CadScreen(loadError: String?) {
                 } catch (t: Throwable) { CrashLog.error("autosave", t); "failed" }
                 if (error.isEmpty()) {
                     autosaveInfo.writeText("$modelName\n${java.text.SimpleDateFormat("HH:mm, d MMM", java.util.Locale.getDefault()).format(java.util.Date())}")
-                    autosaved = data.features
+                    autosaved = data.features to otherSettings()
                     CrashLog.note("Autosaved")
                 }
             }
@@ -2273,6 +2316,7 @@ private fun CadScreen(loadError: String?) {
                     TextButton(onClick = {
                         val i = renaming; renaming = -1
                         features.getOrNull(i)?.let { f ->
+                            rememberDesign()
                             features = features.toMutableList().also { it[i] = f.renamed(name) }
                         }
                     }) { Text("OK") }

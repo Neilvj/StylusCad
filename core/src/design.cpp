@@ -72,7 +72,7 @@ struct State {
     Model meshShown;
 };
 
-std::mutex gMutex;
+std::recursive_mutex gMutex;
 State gState = [] {
     State s;
     s.components.push_back(Component{1, "Component 1"});
@@ -80,7 +80,11 @@ State gState = [] {
     s.nextId = 2;
     return s;
 }();
-std::vector<State> gUndo;
+// Each undo entry is numbered, so the app can undo back to a known point
+// (its own history and this one then stay in step).
+struct UndoEntry { long serial; State state; };
+std::vector<UndoEntry> gUndo;
+long gUndoSerial = 0;
 Model gCutTool;  // last cut preview's tool body
 
 constexpr std::size_t kMaxUndo = 30;
@@ -91,7 +95,7 @@ int gNextCheckpoint = 1;
 
 void pushUndo() {
     if (gBatch > 0) return;
-    gUndo.push_back(gState);
+    gUndo.push_back(UndoEntry{++gUndoSerial, gState});
     if (gUndo.size() > kMaxUndo) gUndo.erase(gUndo.begin());
 }
 
@@ -317,6 +321,11 @@ std::vector<TopoDS_Face> buildFaces(const PlaneFrame& f, const std::vector<doubl
 }  // namespace
 
 namespace detail {
+
+// One lock for the whole design, shared with features.cpp and print.cpp.
+// Recursive, so a locked function may call another locked one.
+std::recursive_mutex& designMutex() { return gMutex; }
+
 
 void designSetShape(const TopoDS_Shape& shape, const Model& shown) {
     std::lock_guard lock(gMutex);
@@ -1014,10 +1023,29 @@ std::string designCombine(int targetId, const double targetPoint[3], const std::
 bool designUndo(Model& out) {
     std::lock_guard lock(gMutex);
     if (gUndo.empty()) return false;
-    gState = gUndo.back();
+    gState = gUndo.back().state;
     gUndo.pop_back();
     out = combined(gState);
     return true;
+}
+
+long designUndoMark() {
+    std::lock_guard lock(gMutex);
+    return gUndoSerial;
+}
+
+int designUndoTo(long mark, Model& out) {
+    std::lock_guard lock(gMutex);
+    // Nothing changed in the engine since the mark (e.g. a rename): nothing to do.
+    if (gUndo.empty() || gUndo.back().serial <= mark) return 0;
+    // The state at the mark is in the entry pushed right after it; if that has
+    // been dropped (history limit), going back that far isn't possible.
+    auto first = std::find_if(gUndo.begin(), gUndo.end(), [&](const UndoEntry& e) { return e.serial > mark; });
+    if (first == gUndo.end() || first->serial != mark + 1) return -1;
+    gState = first->state;
+    gUndo.erase(first, gUndo.end());
+    out = combined(gState);
+    return 1;
 }
 
 }  // namespace scad

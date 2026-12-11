@@ -373,6 +373,12 @@ double designComponentVolume(int componentId);
 // Steps back one committed change. False when there's nothing to undo.
 bool designUndo(Model& out);
 
+// A number for "now" in the undo history; designUndoTo(mark) goes back to it.
+long designUndoMark();
+// Returns 0 if nothing in the engine changed since the mark, 1 if it went back
+// (out = the model), -1 if that point is no longer in the history.
+int designUndoTo(long mark, Model& out);
+
 // ---- Sketch solving ----
 //
 // The sketch itself lives in Kotlin; this just solves it. Geometry is a flat

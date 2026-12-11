@@ -306,6 +306,15 @@ int main() {
         scad::designEndBatch();
         scad::designUndo(shown);
         report(scad::designComponents()[0].bodies == 4, "Batch undo, bodies", scad::designComponents()[0].bodies, "");
+
+        // Undo to a mark: two commits after the mark go back together; nothing more after that.
+        const long mark = scad::designUndoMark();
+        scad::designExtrude(0, cube, 10, 20, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+        scad::designExtrude(0, cube, 10, 40, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+        const int back = scad::designUndoTo(mark, shown);
+        const int again = scad::designUndoTo(mark, shown);
+        report(back == 1 && again == 0 && scad::designComponents()[0].bodies == 4, "Undo to mark, bodies",
+               scad::designComponents()[0].bodies, "");
     }
 
     // ---- New sketch constraints ----

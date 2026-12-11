@@ -82,6 +82,11 @@ kotlin {
     jvmToolchain(17)
 }
 
+android {
+    // Android calls in plain unit tests return defaults instead of failing.
+    testOptions { unitTests.isReturnDefaultValues = true }
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.08.00")
     implementation(composeBom)
@@ -95,4 +100,7 @@ dependencies {
     implementation("com.google.android.filament:filament-android:1.72.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // Unit tests of the sketch logic (run on the build machine, no device).
+    testImplementation("junit:junit:4.13.2")
 }

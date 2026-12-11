@@ -77,6 +77,14 @@ object AppSettings {
         }.getOrDefault("Chosen folder")
     }
 
+    /** Removes a file this app made (used when writing it failed). */
+    fun deleteFile(context: Context, uri: Uri) {
+        runCatching {
+            if (DocumentsContract.isDocumentUri(context, uri)) DocumentsContract.deleteDocument(context.contentResolver, uri)
+            else context.contentResolver.delete(uri, null, null)
+        }
+    }
+
     /**
      * Makes a new file in the save location. Returns its link, or null when
      * that isn't possible (folder gone, or Android 9 for Downloads) - then
