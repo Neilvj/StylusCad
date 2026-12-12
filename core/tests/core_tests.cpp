@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "scad/core.h"
+#include "../src/design_state.h"
 
 int main() {
     struct Named {
@@ -201,6 +202,63 @@ int main() {
             if (!ok) ++failures;
         };
         auto near = [](double a, double b, double tol = 0.05) { return std::abs(a - b) < tol; };
+
+        // Sweep a 2 x 2 square up a 20 mm path (XZ plane): an 80 mm3 bar.
+        {
+            scad::designClear(shown);
+            const int sid = scad::designComponents()[0].id;
+            const std::vector<double> small = {1, 1, 0, 4, -1, -1, 1, -1, 1, 1, -1, 1};
+            const std::vector<double> path = {0, 0, 1, 0, 0, 20};
+            const std::string e = scad::designSweep(scad::standardSketchFrame(0), small, scad::standardSketchFrame(1), path,
+                                                    scad::ExtrudeOperation::NewBody, true, shown);
+            report(e.empty() && near(scad::designComponentVolume(sid), 80, 0.5), "Sweep bar volume", scad::designComponentVolume(sid), e);
+        }
+        // Loft a 10 x 10 square at z 0 to a 4 x 4 square at z 10: a frustum of 520 mm3.
+        {
+            scad::designClear(shown);
+            const int lid = scad::designComponents()[0].id;
+            const std::vector<double> big = {1, 1, 0, 4, -5, -5, 5, -5, 5, 5, -5, 5};
+            const std::vector<double> top = {1, 1, 0, 4, -2, -2, 2, -2, 2, 2, -2, 2};
+            scad::SketchFrame up = scad::standardSketchFrame(0);
+            up.o[2] = 10;
+            const std::string e = scad::designLoft({scad::standardSketchFrame(0), up}, {big, top}, scad::ExtrudeOperation::NewBody, true, shown);
+            report(e.empty() && near(scad::designComponentVolume(lid), 520, 1), "Loft frustum volume", scad::designComponentVolume(lid), e);
+        }
+        // Mirror a 10 mm cube (x 0..10) through YZ, joined: one 2000 mm3 body.
+        {
+            scad::designClear(shown);
+            const int mid = scad::designComponents()[0].id;
+            const std::vector<double> sq = {1, 1, 0, 4, 0, 0, 10, 0, 10, 10, 0, 10};
+            scad::designExtrude(0, sq, 10, 0, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+            scad::Ref body{};
+            body.componentId = mid; body.point[0] = 5; body.point[1] = 5; body.point[2] = 5;
+            const std::string e = scad::designMirror(mid, body, scad::standardSketchFrame(2), true, true, shown);
+            report(e.empty() && near(scad::designComponentVolume(mid), 2000, 1) && scad::designComponents()[0].bodies == 1,
+                   "Mirror joined volume", scad::designComponentVolume(mid), e);
+        }
+        // A fillet too big for its edge: the message suggests a size that works.
+        {
+            scad::designClear(shown);
+            const int fid = scad::designComponents()[0].id;
+            const std::vector<double> sq = {1, 1, 0, 4, 0, 0, 10, 0, 10, 10, 0, 10};
+            scad::designExtrude(0, sq, 10, 0, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+            std::vector<scad::Ref> edges(2);
+            edges[0].componentId = fid; edges[0].kind = scad::RefKind::Edge; edges[0].point[0] = 5;
+            edges[1].componentId = fid; edges[1].kind = scad::RefKind::Edge; edges[1].point[0] = 5; edges[1].point[2] = 10;
+            const std::string e = scad::designFillet(fid, edges, 8, false, shown);
+            report(e.find("About") != std::string::npos, "Fillet too big gives a size", 0, e);
+        }
+        // An STL-style cube mesh made solid: 1000 mm3 with 6 faces.
+        {
+            scad::Model m;
+            const float c[8][3] = {{0,0,0},{10,0,0},{10,10,0},{0,10,0},{0,0,10},{10,0,10},{10,10,10},{0,10,10}};
+            for (auto& p : c) for (float f : {p[0], p[1], p[2], 0.f, 0.f, 1.f, 0.f}) m.mesh.vertices.push_back(f);
+            m.mesh.indices = {0,2,1, 0,3,2, 4,5,6, 4,6,7, 0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7};
+            scad::detail::designSetMesh(m);
+            const std::string e = scad::designMeshToSolid(shown);
+            const double v = scad::designComponentVolume(scad::designComponents()[0].id);
+            report(e.empty() && near(std::abs(v), 1000, 1), "Mesh to solid volume", v, e);
+        }
 
         // Revolve a 10x10 square at radius 10..20 round Z: a ring.
         scad::designClear(shown);

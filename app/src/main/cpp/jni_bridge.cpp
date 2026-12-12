@@ -653,6 +653,46 @@ Java_app_styluscad_NativeCore_split(JNIEnv* env, jobject, jint id, jdoubleArray 
     return finish(env, scad::designSplit(id, refs[0], frameOf(doubles(env, plane)), commit, model), model);
 }
 
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_mirror(JNIEnv* env, jobject, jint id, jdoubleArray body, jdoubleArray plane, jboolean join, jboolean commit) {
+    const auto refs = refsOf(doubles(env, body));
+    if (refs.empty()) return toJava(env, "Tap the body to mirror.");
+    scad::Model model;
+    return finish(env, scad::designMirror(id, refs[0], frameOf(doubles(env, plane)), join, commit, model), model);
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_sweep(JNIEnv* env, jobject, jdoubleArray frame, jdoubleArray profile, jdoubleArray pathFrame,
+                                    jdoubleArray path, jint operation, jboolean commit) {
+    scad::Model model;
+    const std::string error = scad::designSweep(frameOf(doubles(env, frame)), doubles(env, profile), frameOf(doubles(env, pathFrame)),
+                                                doubles(env, path), scad::ExtrudeOperation(operation), commit, model);
+    return finish(env, error, model);
+}
+
+// frames: 9 numbers per section; profiles: one array per section.
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_loft(JNIEnv* env, jobject, jdoubleArray jframes, jobjectArray jprofiles, jint operation, jboolean commit) {
+    const std::vector<double> all = doubles(env, jframes);
+    std::vector<scad::SketchFrame> frames;
+    std::vector<std::vector<double>> profiles;
+    const jsize n = env->GetArrayLength(jprofiles);
+    for (jsize k = 0; k < n && std::size_t(9 * k + 9) <= all.size(); ++k) {
+        frames.push_back(frameOf(std::vector<double>(all.begin() + 9 * k, all.begin() + 9 * k + 9)));
+        auto arr = static_cast<jdoubleArray>(env->GetObjectArrayElement(jprofiles, k));
+        profiles.push_back(doubles(env, arr));
+        env->DeleteLocalRef(arr);
+    }
+    scad::Model model;
+    return finish(env, scad::designLoft(frames, profiles, scad::ExtrudeOperation(operation), commit, model), model);
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_styluscad_NativeCore_meshToSolid(JNIEnv* env, jobject) {
+    scad::Model model;
+    return finish(env, scad::designMeshToSolid(model), model);
+}
+
 JNIEXPORT void JNICALL
 Java_app_styluscad_NativeCore_setSection(JNIEnv*, jobject, jboolean on, jint axis, jdouble offset, jboolean flip) {
     scad::Model model;

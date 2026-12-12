@@ -34,6 +34,9 @@ enum class SolidTool(val label: String, val selectKinds: Int) {
     PressPull("Press/pull", 1),
     Draft("Draft", 1),
     Split("Split", 1),
+    Mirror("Mirror", 1),
+    Sweep("Sweep", 0),
+    Loft("Loft", 0),
     Plane("Plane", 1),
     Measure("Measure", 7),
 }
@@ -78,6 +81,10 @@ data class ToolState(
     val planeBase: DoubleArray? = null,
     /** Split: construction planes to offer, by name. */
     val planeNames: List<String> = emptyList(),
+    /** Sweep (profile, then path) and Loft (sections in order): the sketches tapped. */
+    val sketches: List<app.styluscad.sketch.Sketch> = emptyList(),
+    /** Sweep: the tapped piece of the path sketch (its chain is the path). */
+    val pathPiece: Int = -1,
 ) {
     /** A field's value: mm for lengths (unit "mm"), plain otherwise. */
     fun value(i: Int): Double? = fields.getOrNull(i)?.let {
@@ -102,13 +109,15 @@ data class ToolState(
         SolidTool.Combine -> listOf("Operation" to listOf("Join", "Cut", "Intersect"), "Tools" to listOf("Use up", "Keep"))
         SolidTool.Draft -> listOf("Pull" to listOf("X", "Y", "Z"))
         SolidTool.Split -> listOf("Plane" to (listOf("XY", "XZ", "YZ") + planeNames))
+        SolidTool.Mirror -> listOf("Plane" to (listOf("XY", "XZ", "YZ") + planeNames), "Result" to listOf("New body", "Join"))
+        SolidTool.Sweep, SolidTool.Loft -> listOf("Result" to listOf("New body", "Join", "Cut"))
         SolidTool.Plane -> listOf("Base" to listOf("XY", "XZ", "YZ", "Face"))
         else -> emptyList()
     }
 
     /** Fields that apply with the current options. */
     val shownFields: List<Int> get() = when (tool) {
-        SolidTool.Split -> if (option("Plane") in listOf("XY", "XZ", "YZ")) listOf(0) else emptyList()
+        SolidTool.Split, SolidTool.Mirror -> if (option("Plane") in listOf("XY", "XZ", "YZ")) listOf(0) else emptyList()
         SolidTool.Hole -> buildList {
             add(0)
             if (option("Depth") != "Through all") add(1)
@@ -129,6 +138,14 @@ data class ToolState(
         SolidTool.PressPull -> if (refs.isEmpty()) "Tap a flat face. Positive pulls out, negative pushes in." else "Face chosen · tap another to change"
         SolidTool.Draft -> if (refs.isEmpty()) "Tap the side faces to tilt (they must run along the pull direction)." else "${refs.size} face(s)"
         SolidTool.Split -> if (refs.isEmpty()) "Tap the body to split." else "Body chosen · tap another to change"
+        SolidTool.Mirror -> if (refs.isEmpty()) "Tap the body to mirror." else "Body chosen · tap another to change"
+        SolidTool.Sweep -> when {
+            sketches.isEmpty() -> "Tap the profile sketch (a closed shape)."
+            sketches.size == 1 -> "Now tap the path: a line, arc or spline in another sketch."
+            else -> "Profile ${sketches[0].label} along ${sketches[1].label} · tap again to start over"
+        }
+        SolidTool.Loft -> if (sketches.size < 2) "Tap the sketches to loft through, in order (${sketches.size} so far)."
+            else "${sketches.size} sections: ${sketches.joinToString(" → ") { it.label }} · tap one again to drop it"
         SolidTool.Plane -> if (option("Base") == "Face" && planeBase == null) "Tap a flat face to start from." else null
     }
 
@@ -156,6 +173,8 @@ data class ToolState(
             SolidTool.PressPull -> ToolState(tool, listOf(f(tool, "Distance", "5", "mm")), componentId = componentId)
             SolidTool.Draft -> ToolState(tool, listOf(f(tool, "Angle", "3", "°")), options = mapOf("Pull" to "Z"), componentId = componentId)
             SolidTool.Split -> ToolState(tool, listOf(f(tool, "Offset", "0", "mm")), options = mapOf("Plane" to "XY"), componentId = componentId)
+            SolidTool.Mirror -> ToolState(tool, listOf(f(tool, "Offset", "0", "mm")), options = mapOf("Plane" to "YZ", "Result" to "New body"), componentId = componentId)
+            SolidTool.Sweep, SolidTool.Loft -> ToolState(tool, emptyList(), options = mapOf("Result" to "New body"), componentId = componentId)
             SolidTool.Plane -> ToolState(tool, listOf(f(tool, "Offset", "10", "mm"), f(tool, "Tilt", "0", "°")),
                 options = mapOf("Base" to "XY"), componentId = componentId)
         }

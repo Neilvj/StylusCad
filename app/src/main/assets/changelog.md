@@ -1,5 +1,13 @@
 # Stylus CAD patch notes
 
+## 12 Dec 2026 — 3D modelling
+- New: Sweep. Tap a profile sketch (closed shape), then a line, arc or spline in another sketch as the path. New body, join or cut.
+- New: Loft. Tap two or more sketches on separate planes, in order; a smooth solid passes through each shape. New body, join or cut.
+- New: Mirror a body through XY, XZ, YZ or one of your planes, as a new body or joined on.
+- New: opened STL meshes can be made into editable solids (offered after opening; up to 40,000 triangles). Flat areas become whole faces.
+- Fixed: when a fillet or chamfer fails, the message now says the largest size that works, or which edges can't be done and what to try.
+- Fixed: fillets and chamfers that came out broken (invalid) are no longer accepted.
+
 ## 12 Dec 2026 — Splines and rounded corners
 - New: Trim works on splines. The piece between crossings is cut away; the rest keeps its shape through its remaining points.
 - New: Offset works on splines and shapes that include them, open or closed.

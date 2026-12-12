@@ -18,6 +18,16 @@
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <TopoDS_Solid.hxx>
 #include <GC_MakeArcOfCircle.hxx>
+#include <BRepOffsetAPI_MakePipe.hxx>
+#include <BRepOffsetAPI_ThruSections.hxx>
+#include <BRepBuilderAPI_Sewing.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
+#include <ShapeFix_Solid.hxx>
+#include <TopoDS_Shell.hxx>
 #include <Geom_BezierCurve.hxx>
 #include <TColgp_Array1OfPnt.hxx>
 #include <gp_Ax1.hxx>
@@ -699,6 +709,151 @@ std::string designRevolve(const SketchFrame& frame, const std::vector<double>& p
             builder.Add(tool, revol.Shape());
         }
         return applyTool(current, tool, operation, commit, out);
+    } catch (const Standard_Failure& e) {
+        return std::string("Open CASCADE error: ") + e.GetMessageString();
+    } catch (const std::exception& e) {
+        return std::string("Error: ") + e.what();
+    }
+}
+
+namespace {
+
+// An open path from [start u, start v, count, segments...] (see designSweep).
+TopoDS_Wire pathWire(const PlaneFrame& f, const std::vector<double>& data, std::string& error) {
+    if (data.size() < 3) { error = "The path is empty."; return {}; }
+    std::size_t i = 0;
+    auto next = [&]() { if (i >= data.size()) throw std::runtime_error("path data ended early"); return data[i++]; };
+    double pu = next(), pv = next();
+    const int count = int(next());
+    BRepBuilderAPI_MakeWire wire;
+    for (int k = 0; k < count; ++k) {
+        const int kind = int(next());
+        if (kind == 2) {
+            const double au = next(), av = next(), bu = next(), bv = next(), eu = next(), ev = next();
+            TColgp_Array1OfPnt poles(1, 4);
+            poles(1) = f.point(pu, pv); poles(2) = f.point(au, av); poles(3) = f.point(bu, bv); poles(4) = f.point(eu, ev);
+            if (std::hypot(eu - pu, ev - pv) > 1e-9) wire.Add(BRepBuilderAPI_MakeEdge(Handle(Geom_BezierCurve)(new Geom_BezierCurve(poles))).Edge());
+            pu = eu; pv = ev;
+        } else if (kind == 1) {
+            const double mu = next(), mv = next(), eu = next(), ev = next();
+            Handle(Geom_TrimmedCurve) arc = GC_MakeArcOfCircle(f.point(pu, pv), f.point(mu, mv), f.point(eu, ev)).Value();
+            wire.Add(BRepBuilderAPI_MakeEdge(arc).Edge());
+            pu = eu; pv = ev;
+        } else {
+            const double eu = next(), ev = next();
+            if (std::hypot(eu - pu, ev - pv) > 1e-9) wire.Add(BRepBuilderAPI_MakeEdge(f.point(pu, pv), f.point(eu, ev)).Edge());
+            pu = eu; pv = ev;
+        }
+    }
+    if (!wire.IsDone()) { error = "The path's pieces don't join up."; return {}; }
+    return wire.Wire();
+}
+
+}  // namespace
+
+std::string designSweep(const SketchFrame& frame, const std::vector<double>& profile, const SketchFrame& pathFrame,
+                        const std::vector<double>& path, ExtrudeOperation operation, bool commit, Model& out) {
+    try {
+        State current;
+        { std::lock_guard lock(gMutex); current = gState; }
+        if (std::string e = checkTarget(current, operation, "Sweep"); !e.empty()) return e;
+        std::string error;
+        const std::vector<TopoDS_Face> faces = buildFaces(frameFrom(frame), profile, error);
+        if (!error.empty()) return error;
+        if (faces.empty()) return "The profile sketch has no closed shapes to sweep.";
+        const TopoDS_Wire wire = pathWire(frameFrom(pathFrame), path, error);
+        if (!error.empty()) return error;
+        BRep_Builder builder;
+        TopoDS_Compound tool;
+        builder.MakeCompound(tool);
+        for (const TopoDS_Face& face : faces) {
+            BRepOffsetAPI_MakePipe pipe(wire, face);
+            pipe.Build();
+            if (!pipe.IsDone() || pipe.Shape().IsNull())
+                return "The sweep couldn't be built. Start the path on the profile, and keep its bends wider than the profile.";
+            builder.Add(tool, pipe.Shape());
+        }
+        if (!BRepCheck_Analyzer(tool).IsValid())
+            return "The sweep folds into itself. Use gentler bends in the path, or a smaller profile.";
+        return applyTool(current, tool, operation, commit, out);
+    } catch (const Standard_Failure& e) {
+        return std::string("Open CASCADE error: ") + e.GetMessageString();
+    } catch (const std::exception& e) {
+        return std::string("Error: ") + e.what();
+    }
+}
+
+std::string designLoft(const std::vector<SketchFrame>& frames, const std::vector<std::vector<double>>& profiles,
+                       ExtrudeOperation operation, bool commit, Model& out) {
+    try {
+        State current;
+        { std::lock_guard lock(gMutex); current = gState; }
+        if (std::string e = checkTarget(current, operation, "Loft"); !e.empty()) return e;
+        if (frames.size() < 2 || frames.size() != profiles.size()) return "Pick two or more sketches to loft between.";
+        BRepOffsetAPI_ThruSections loft(Standard_True, Standard_False);
+        for (std::size_t k = 0; k < frames.size(); ++k) {
+            std::string error;
+            const std::vector<TopoDS_Face> faces = buildFaces(frameFrom(frames[k]), profiles[k], error);
+            if (!error.empty()) return error;
+            if (faces.empty()) return "Sketch " + std::to_string(k + 1) + " has no closed shape.";
+            loft.AddWire(BRepTools::OuterWire(faces.front()));
+        }
+        loft.CheckCompatibility(Standard_True);
+        loft.Build();
+        if (!loft.IsDone() || loft.Shape().IsNull())
+            return "The loft couldn't be built. The sketches should sit on separate planes, one after another.";
+        return applyTool(current, loft.Shape(), operation, commit, out);
+    } catch (const Standard_Failure& e) {
+        return std::string("Open CASCADE error: ") + e.GetMessageString();
+    } catch (const std::exception& e) {
+        return std::string("Error: ") + e.what();
+    }
+}
+
+std::string designMeshToSolid(Model& out) {
+    try {
+        Model mesh;
+        {
+            std::lock_guard lock(gMutex);
+            if (!gState.meshOnly) return "This design is already solid.";
+            mesh = gState.meshShown;
+        }
+        const auto& v = mesh.mesh.vertices; const auto& ix = mesh.mesh.indices;
+        const std::size_t triangles = ix.size() / 3;
+        if (triangles == 0) return "The mesh is empty.";
+        if (triangles > 40000) return "The mesh has " + std::to_string(triangles) +
+            " triangles; up to 40000 can be made solid on a phone. Reduce it first (e.g. Meshmixer's Reduce).";
+        const int F = Mesh::kFloatsPerVertex;
+        auto pt = [&](std::uint32_t i) { return gp_Pnt(v[i * F], v[i * F + 1], v[i * F + 2]); };
+        BRepBuilderAPI_Sewing sewing(1e-3);
+        for (std::size_t t = 0; t < triangles; ++t) {
+            const gp_Pnt a = pt(ix[3 * t]), b = pt(ix[3 * t + 1]), c = pt(ix[3 * t + 2]);
+            if (a.Distance(b) < 1e-7 || b.Distance(c) < 1e-7 || c.Distance(a) < 1e-7) continue;
+            BRepBuilderAPI_MakePolygon poly(a, b, c, Standard_True);
+            BRepBuilderAPI_MakeFace face(poly.Wire(), Standard_True);
+            if (face.IsDone()) sewing.Add(face.Face());
+        }
+        sewing.Perform();
+        TopoDS_Shape sewn = sewing.SewedShape();
+        BRepBuilderAPI_MakeSolid solid;
+        int shells = 0;
+        for (TopExp_Explorer it(sewn, TopAbs_SHELL); it.More(); it.Next()) { solid.Add(TopoDS::Shell(it.Current())); ++shells; }
+        if (shells == 0) return "The mesh couldn't be closed into a solid. It may have holes; repair it first.";
+        ShapeFix_Solid fix(solid.Solid());
+        fix.Perform();
+        // Merge the many flat triangles into whole faces, so faces can be picked and edited.
+        ShapeUpgrade_UnifySameDomain unify(fix.Solid(), Standard_True, Standard_True, Standard_False);
+        unify.Build();
+        const TopoDS_Shape result = unify.Shape();
+        if (!BRepCheck_Analyzer(result).IsValid())
+            return "The mesh couldn't be made into a clean solid. It may have holes or overlaps; repair it first.";
+        std::lock_guard lock(gMutex);
+        pushUndo();
+        gState = freshState("Imported");
+        gState.components.front().shape = result;
+        gState.components.front().shown = tessellated(result);
+        out = combined(gState);
+        return {};
     } catch (const Standard_Failure& e) {
         return std::string("Open CASCADE error: ") + e.GetMessageString();
     } catch (const std::exception& e) {

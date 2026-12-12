@@ -482,6 +482,13 @@ object ProjectFile {
                 .put("distance", f.distanceText).put("number", f.number)
             is DraftFeature -> JSONObject().put("type", "draft").put("component", f.componentId).put("faces", refsJson(f.faces))
                 .put("axis", f.axis).put("angle", f.angleText).put("number", f.number)
+            is MirrorFeature -> JSONObject().put("type", "mirror").put("component", f.componentId).put("body", refsJson(listOf(f.body)))
+                .put("base", f.base).put("offset", f.offsetText).put("frame", f.frame?.let { JSONArray(it.toList()) } ?: JSONObject.NULL)
+                .put("join", f.join).put("number", f.number)
+            is SweepFeature -> JSONObject().put("type", "sweep").put("sketch", sk(f.sketch)).put("path", sk(f.path))
+                .put("pathPiece", f.pathPiece).put("component", f.componentId).put("operation", f.operation.name).put("number", f.number)
+            is LoftFeature -> JSONObject().put("type", "loft").put("sections", JSONArray(f.sections.map { sk(it) }))
+                .put("component", f.componentId).put("operation", f.operation.name).put("number", f.number)
             is SplitFeature -> JSONObject().put("type", "split").put("component", f.componentId).put("body", refsJson(listOf(f.body)))
                 .put("base", f.base).put("offset", f.offsetText).put("frame", f.frame?.let { JSONArray(it.toList()) } ?: JSONObject.NULL)
                 .put("number", f.number)
@@ -528,6 +535,15 @@ object ProjectFile {
                 o.optInt("operation"), o.optBoolean("keepTools"), n)
             "pressPull" -> refsFrom(o.optJSONArray("face")).firstOrNull()?.let { PressPullFeature(id, it, o.optString("distance", "5 [mm]"), n) }
             "draft" -> DraftFeature(id, refsFrom(o.optJSONArray("faces")), o.optInt("axis", 2), o.optString("angle", "3"), n)
+            "mirror" -> refsFrom(o.optJSONArray("body")).firstOrNull()?.let {
+                MirrorFeature(id, it, o.optString("base", "YZ"), o.optString("offset", "0 [mm]"),
+                    if (o.isNull("frame")) null else doublesOf(o.optJSONArray("frame")), o.optBoolean("join"), n)
+            }
+            "sweep" -> sk()?.let { profile ->
+                sketches.getOrNull(o.optInt("path", -1))?.let { path -> SweepFeature(profile, path, o.optInt("pathPiece", 0), id, op(), n) }
+            }
+            "loft" -> o.optJSONArray("sections")?.let { a -> (0 until a.length()).mapNotNull { sketches.getOrNull(a.getInt(it)) } }
+                ?.takeIf { it.size >= 2 }?.let { LoftFeature(it, id, op(), n) }
             "split" -> refsFrom(o.optJSONArray("body")).firstOrNull()?.let {
                 SplitFeature(id, it, o.optString("base", "XY"), o.optString("offset", "0 [mm]"),
                     if (o.isNull("frame")) null else doublesOf(o.optJSONArray("frame")), n)

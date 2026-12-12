@@ -4,6 +4,7 @@ import app.styluscad.NativeCore
 import app.styluscad.model.Values
 import app.styluscad.sketch.Sketch
 import app.styluscad.sketch.profileData
+import app.styluscad.sketch.pathData
 
 /**
  * A face, edge or corner of a component, found again by a point on it
@@ -354,6 +355,55 @@ data class SplitFeature(
             Frames.shifted(f, Values.length(offsetText) ?: return "The offset isn't a value.", 0.0)
         } ?: frame ?: return "The split plane is missing."
         return NativeCore.split(componentId, body.encode(), plane, commit)
+    }
+}
+
+/** A mirrored copy of a body through a plane, as a new body or joined to it. */
+data class MirrorFeature(
+    val componentId: Int, val body: Ref, val base: String, val offsetText: String, val frame: DoubleArray?, val join: Boolean, val number: Int,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "Mirror $number"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean): String {
+        val plane = Frames.standard(base)?.let { f ->
+            Frames.shifted(f, Values.length(offsetText) ?: return "The offset isn't a value.", 0.0)
+        } ?: frame ?: return "The mirror plane is missing."
+        return NativeCore.mirror(componentId, body.encode(), plane, join, commit)
+    }
+}
+
+/** A profile sketch's closed shapes moved along a path in another sketch. */
+data class SweepFeature(
+    override val sketch: Sketch, val path: Sketch, val pathPiece: Int, val componentId: Int, val operation: ExtrudeOp, val number: Int,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val label get() = "Sweep $number"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean): String {
+        NativeCore.setActiveComponent(componentId)
+        val (profile, regions) = sketch.profileData()
+        if (regions == 0) return "The profile sketch has no closed shapes any more."
+        val piece = path.entities.getOrNull(pathPiece) ?: return "The path is gone from its sketch."
+        val data = path.pathData(piece) ?: return "The path can't be a circle; use lines, arcs or a spline."
+        return NativeCore.sweep(sketch.frame, profile, path.frame, data, operation.code, commit)
+    }
+}
+
+/** A smooth solid through the closed shapes of two or more sketches, in order. */
+data class LoftFeature(
+    val sections: List<Sketch>, val componentId: Int, val operation: ExtrudeOp, val number: Int,
+    override val checkpoint: Int = 0, override val error: String? = null,
+) : Feature() {
+    override val sketch: Sketch get() = sections.first()
+    override val label get() = "Loft $number"
+    override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
+    override fun apply(commit: Boolean): String {
+        NativeCore.setActiveComponent(componentId)
+        if (sections.size < 2) return "A loft needs two or more sketches."
+        val profiles = sections.map { s -> s.profileData().also { if (it.second == 0) return "${s.label} has no closed shape any more." }.first }
+        val frames = sections.flatMap { it.frame.toList() }.toDoubleArray()
+        return NativeCore.loft(frames, profiles.toTypedArray(), operation.code, commit)
     }
 }
 

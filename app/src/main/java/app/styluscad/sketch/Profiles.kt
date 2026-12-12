@@ -201,3 +201,36 @@ fun Sketch.openEnds(): List<DoubleArray> {
     }
     return byPoint.filter { (_, list) -> list.size == 1 && chainSize.getValue(list[0]) >= 2 }.keys.map { doubleArrayOf(it.x, it.y) }
 }
+
+/**
+ * A path for Sweep: the chain of pieces joined to [e], as [start u, start v,
+ * segment count, segments...] with segment kinds 0 line, 1 arc through mid, 2 cubic.
+ */
+fun Sketch.pathData(e: SketchEntity): DoubleArray? {
+    if (e is SketchEntity.Circle) return null
+    val (steps, _) = chainOf(e)
+    if (steps.isEmpty()) return null
+    val data = ArrayList<Double>()
+    val start = steps.first().second
+    data += start.x; data += start.y
+    val countAt = data.size; data += 0.0
+    var count = 0
+    for ((piece, from, to) in steps) when (piece) {
+        is SketchEntity.Arc -> {
+            val m = piece.pointAt(0.5)
+            data += 1.0; data += m[0]; data += m[1]; data += to.x; data += to.y; count++
+        }
+        is SketchEntity.Spline -> {
+            val forward = from === piece.points.first()
+            val pieces = if (forward) piece.beziers() else piece.beziers().asReversed()
+            for (b in pieces) {
+                if (forward) { data += 2.0; data += b[2]; data += b[3]; data += b[4]; data += b[5]; data += b[6]; data += b[7] }
+                else { data += 2.0; data += b[4]; data += b[5]; data += b[2]; data += b[3]; data += b[0]; data += b[1] }
+                count++
+            }
+        }
+        else -> { data += 0.0; data += to.x; data += to.y; count++ }
+    }
+    data[countAt] = count.toDouble()
+    return data.toDoubleArray()
+}

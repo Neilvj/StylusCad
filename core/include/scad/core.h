@@ -110,6 +110,21 @@ std::string designExtrudeOn(const SketchFrame& frame, const std::vector<double>&
 std::string designRevolve(const SketchFrame& frame, const std::vector<double>& profile, const double axis[4],
                           double angleDeg, ExtrudeOperation operation, bool commit, Model& out);
 
+// Sweep: the profile's closed shapes moved along a path. The path is
+// [start u, start v, segment count, segments...] in its own frame, with the
+// same segment kinds as a profile path (0 line, 1 arc through mid, 2 cubic).
+std::string designSweep(const SketchFrame& frame, const std::vector<double>& profile,
+                        const SketchFrame& pathFrame, const std::vector<double>& path,
+                        ExtrudeOperation operation, bool commit, Model& out);
+
+// Loft: a smooth solid through the outer outline of each section's first
+// closed shape, in order (two or more sections).
+std::string designLoft(const std::vector<SketchFrame>& frames, const std::vector<std::vector<double>>& profiles,
+                       ExtrudeOperation operation, bool commit, Model& out);
+
+// An opened STL mesh made into an editable solid (flat faces merged).
+std::string designMeshToSolid(Model& out);
+
 // The extruded tool body of the last Cut preview (empty otherwise), so it
 // can be shown see-through over the result.
 void designLastCutTool(Model& out);
@@ -324,6 +339,9 @@ std::string designPressPull(int componentId, const Ref& face, double distanceMm,
 
 // Splits the body at `body` in two with a plane (component coordinates).
 std::string designSplit(int componentId, const Ref& body, const SketchFrame& plane, bool commit, Model& out);
+
+// Mirror a body through a plane: as a new body, or joined to the original.
+std::string designMirror(int componentId, const Ref& body, const SketchFrame& plane, bool join, bool commit, Model& out);
 
 // Section view (display only): keeps the side below `offset` along the
 // world axis (above when flip). Off shows everything.

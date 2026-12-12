@@ -76,6 +76,9 @@ import app.styluscad.feature.JointFeature
 import app.styluscad.feature.MoveFeature
 import app.styluscad.feature.PatternFeature
 import app.styluscad.feature.RevolveFeature
+import app.styluscad.feature.LoftFeature
+import app.styluscad.feature.SweepFeature
+import app.styluscad.feature.MirrorFeature
 import app.styluscad.feature.Selection
 import app.styluscad.feature.ShellFeature
 import app.styluscad.feature.SketchFeature
@@ -212,14 +215,14 @@ private val SketchGroups = listOf(
     "Select" to listOf("Select"),
 )
 private val SolidGroups = listOf(
-    "Create" to listOf("Extrude", "Revolve", "Plane"),
+    "Create" to listOf("Extrude", "Revolve", "Sweep", "Loft", "Plane"),
     "Modify" to listOf("Fillet", "Chamfer", "Shell", "Hole", "Press/pull", "Draft"),
-    "Combine" to listOf("Pattern", "Combine", "Split"),
+    "Combine" to listOf("Pattern", "Mirror", "Combine", "Split"),
     "Assemble" to listOf("Move", "Joint"),
     "Inspect" to listOf("Measure"),
 )
 private val SolidTools = listOf(
-    "Extrude", "Revolve", "Fillet", "Chamfer", "Shell", "Hole", "Pattern", "Combine", "Press/pull", "Draft", "Split",
+    "Extrude", "Revolve", "Sweep", "Loft", "Fillet", "Chamfer", "Shell", "Hole", "Pattern", "Mirror", "Combine", "Press/pull", "Draft", "Split",
     "Plane", "Move", "Joint", "Measure",
 )
 
@@ -252,6 +255,8 @@ private fun CadScreen(loadError: String?) {
     // Timeline rebuild progress (0..1), shown with the busy message.
     var progress by remember { mutableStateOf<Float?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
+    // After opening an STL: offer to make it an editable solid.
+    var meshOffer by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -604,9 +609,33 @@ private fun CadScreen(loadError: String?) {
                 projectUri = null
                 markClean()
                 dropAutosave()
+                if (NativeCore.designIsMeshOnly()) meshOffer = true
             } else {
                 importError = result.first
             }
+        }
+    }
+
+    /** STL → editable solid: the result becomes the design's first step, like a STEP import. */
+    fun meshToSolid() {
+        meshOffer = false
+        busy = "Making a solid…"
+        scope.launch {
+            val (error, step) = withContext(Dispatchers.Default) {
+                val before = NativeCore.checkpoint()
+                val e = NativeCore.meshToSolid()
+                val kept = if (e.isEmpty()) NativeCore.componentList().firstOrNull()?.let { keepBrep(it.id) } else null
+                e to kept?.let { ImportFeature(modelName.substringBeforeLast('.'), it, before) }
+            }
+            busy = null
+            if (error.isEmpty()) {
+                rememberDesign()
+                features = listOfNotNull(step)
+                refreshComponents()
+                withContext(Dispatchers.Default) { NativeCore.currentModel() }?.let { viewer?.setModel(it, fit = false) }
+                sketcher.message = "The mesh is now a solid you can edit and export as STEP."
+                CrashLog.note("Mesh to solid")
+            } else importError = error
         }
     }
     // Export: the user picks where to save, then the core writes the file.
@@ -804,6 +833,9 @@ private fun CadScreen(loadError: String?) {
         f is SketchFeature && f.sketch === old -> f.copy(sketch = new)
         f is ExtrudeFeature && f.sketch === old -> f.copy(sketch = new)
         f is RevolveFeature && f.sketch === old -> f.copy(sketch = new)
+        f is SweepFeature && (f.sketch === old || f.path === old) ->
+            f.copy(sketch = if (f.sketch === old) new else f.sketch, path = if (f.path === old) new else f.path).carry(f)
+        f is LoftFeature && old in f.sections -> f.copy(sections = f.sections.map { if (it === old) new else it }).carry(f)
         else -> f
     }
 
@@ -1213,6 +1245,34 @@ private fun CadScreen(loadError: String?) {
                     SplitFeature(t.componentId, body, base, "0", Frames.moved(f, from, to), number)
                 }
             }
+            SolidTool.Mirror -> {
+                val body = t.refs.firstOrNull() ?: return null
+                val base = t.option("Plane")
+                val join = t.option("Result") == "Join"
+                val number = (old as? MirrorFeature)?.number ?: nextNumber(MirrorFeature::class.java)
+                if (base in listOf("XY", "XZ", "YZ")) {
+                    t.value(0) ?: return null
+                    MirrorFeature(t.componentId, body, base, t.stored(0), null, join, number)
+                } else {
+                    val plane = features.filterIsInstance<PlaneFeature>().firstOrNull { it.label == base } ?: return null
+                    val f = plane.frame() ?: return null
+                    val from = components.firstOrNull { it.id == plane.componentId }?.placement ?: NativeCore.IDENTITY
+                    val to = components.firstOrNull { it.id == t.componentId }?.placement ?: NativeCore.IDENTITY
+                    MirrorFeature(t.componentId, body, base, "0", Frames.moved(f, from, to), join, number)
+                }
+            }
+            SolidTool.Sweep -> {
+                if (t.sketches.size < 2 || t.pathPiece < 0) return null
+                val op = ExtrudeOp.entries.firstOrNull { it.label == t.option("Result") } ?: ExtrudeOp.NewBody
+                SweepFeature(t.sketches[0], t.sketches[1], t.pathPiece, sketchOwner[t.sketches[0]] ?: t.componentId, op,
+                    (old as? SweepFeature)?.number ?: nextNumber(SweepFeature::class.java))
+            }
+            SolidTool.Loft -> {
+                if (t.sketches.size < 2) return null
+                val op = ExtrudeOp.entries.firstOrNull { it.label == t.option("Result") } ?: ExtrudeOp.NewBody
+                LoftFeature(t.sketches, sketchOwner[t.sketches[0]] ?: t.componentId, op,
+                    (old as? LoftFeature)?.number ?: nextNumber(LoftFeature::class.java))
+            }
             SolidTool.Plane -> {
                 val base = t.option("Base")
                 val frame = if (base == "Face") t.planeBase ?: return null else Frames.standard(base) ?: return null
@@ -1315,6 +1375,8 @@ private fun CadScreen(loadError: String?) {
                 if (error.isNotEmpty()) { toolError = error; return@launch }
                 ToolState.remember(t)
                 if (f is RevolveFeature) sketcher.hidden += f.sketch
+                if (f is SweepFeature) { sketcher.hidden += f.sketch; sketcher.hidden += f.path }
+                if (f is LoftFeature) sketcher.hidden += f.sections
             }
             toolState = null
             highlight = emptyList()
@@ -1322,6 +1384,31 @@ private fun CadScreen(loadError: String?) {
     }
 
     /** A sketch line near a screen point (for the revolve axis): u0, v0, u1, v1. */
+    /** The visible finished sketch, and its piece, nearest a tap (within 30 px). */
+    fun sketchPieceAt(x: Float, y: Float): Pair<Sketch, app.styluscad.sketch.SketchEntity>? {
+        val cam = camera.value ?: return null
+        var best: Pair<Sketch, app.styluscad.sketch.SketchEntity>? = null
+        var bestDist = 30f
+        for (s in sketcher.finished.filter { sketchVisible(it) }) for (e in s.entities) {
+            val pts = when (e) {
+                is app.styluscad.sketch.SketchEntity.Line -> listOf(doubleArrayOf(e.start.x, e.start.y), doubleArrayOf(e.end.x, e.end.y))
+                is app.styluscad.sketch.SketchEntity.Circle -> (0..24).map { k -> val a = 2 * Math.PI * k / 24
+                    doubleArrayOf(e.center.x + e.radius * kotlin.math.cos(a), e.center.y + e.radius * kotlin.math.sin(a)) }
+                is app.styluscad.sketch.SketchEntity.Arc -> (0..16).map { e.pointAt(it / 16.0) }
+                is app.styluscad.sketch.SketchEntity.Spline -> e.sample(4)
+            }.mapNotNull { cam.project(s.toWorld(it[0], it[1])) }
+            for (k in 0 until pts.size - 1) {
+                val a = pts[k]; val b = pts[k + 1]
+                val dx = b[0] - a[0]; val dy = b[1] - a[1]
+                val len2 = (dx * dx + dy * dy).coerceAtLeast(1f)
+                val tt = (((x - a[0]) * dx + (y - a[1]) * dy) / len2).coerceIn(0f, 1f)
+                val d = kotlin.math.hypot(x - (a[0] + dx * tt), y - (a[1] + dy * tt))
+                if (d < bestDist) { bestDist = d; best = s to e }
+            }
+        }
+        return best
+    }
+
     fun sketchLineAt(s: Sketch, x: Float, y: Float): DoubleArray? {
         val cam = camera.value ?: return null
         var best: app.styluscad.sketch.SketchEntity.Line? = null
@@ -1345,6 +1432,24 @@ private fun CadScreen(loadError: String?) {
             val s = revolveSketch ?: return
             val line = sketchLineAt(s, x, y) ?: run { toolError = "Tap closer to a line of the sketch."; return }
             changeTool(t.copy(revolve = t.revolve.copy(axis = 2, line = line)))
+            return
+        }
+        if (t.tool == SolidTool.Sweep || t.tool == SolidTool.Loft) {
+            val (s, piece) = sketchPieceAt(x, y) ?: run { toolError = "Tap on a sketch's lines."; return }
+            toolError = null
+            if (t.tool == SolidTool.Loft) {
+                if (s.profileData().second == 0) { toolError = "${s.label} has no closed shape to loft through."; return }
+                val list = if (s in t.sketches) t.sketches - s else t.sketches + s
+                changeTool(t.copy(sketches = list))
+            } else when {
+                t.sketches.isEmpty() || t.sketches.size >= 2 -> {
+                    if (s.profileData().second == 0) { toolError = "${s.label} has no closed shape; tap the profile first."; return }
+                    changeTool(t.copy(sketches = listOf(s), pathPiece = -1))
+                }
+                s === t.sketches[0] -> toolError = "The path has to be in a different sketch from the profile."
+                piece is app.styluscad.sketch.SketchEntity.Circle -> toolError = "A circle can't be a path; use lines, arcs or a spline."
+                else -> changeTool(t.copy(sketches = t.sketches + s, pathPiece = s.entities.indexOf(piece)))
+            }
             return
         }
         val (origin, dir) = cam.ray(x, y)
@@ -1397,7 +1502,8 @@ private fun CadScreen(loadError: String?) {
                     if (!sel.planar) { toolError = "Press/pull works on flat faces."; return@launch }
                     changeTool(current.copy(refs = listOf(sel.ref), componentId = sel.ref.componentId))
                 }
-                SolidTool.Split -> changeTool(current.copy(refs = listOf(sel.ref), componentId = sel.ref.componentId))
+                SolidTool.Split, SolidTool.Mirror -> changeTool(current.copy(refs = listOf(sel.ref), componentId = sel.ref.componentId))
+                SolidTool.Sweep, SolidTool.Loft -> {}
                 SolidTool.Plane -> {
                     if (current.option("Base") != "Face") { toolError = "Choose Face as the base to start from a face."; return@launch }
                     if (!sel.planar) { toolError = "Tap a flat face."; return@launch }
@@ -1508,6 +1614,21 @@ private fun CadScreen(loadError: String?) {
                         val t = ToolState.start(SolidTool.Split, f.componentId)
                         changeTool(t.copy(fields = listOf(t.fields[0].copy(text = Values.showLength(f.offsetText))), refs = listOf(f.body), editing = index,
                             options = mapOf("Plane" to f.base), planeNames = features.take(index).filterIsInstance<PlaneFeature>().map { it.label }))
+                    }
+                    is MirrorFeature -> {
+                        val t = ToolState.start(SolidTool.Mirror, f.componentId)
+                        changeTool(t.copy(fields = listOf(t.fields[0].copy(text = Values.showLength(f.offsetText))), refs = listOf(f.body), editing = index,
+                            options = mapOf("Plane" to f.base, "Result" to (if (f.join) "Join" else "New body")),
+                            planeNames = features.take(index).filterIsInstance<PlaneFeature>().map { it.label }))
+                    }
+                    is SweepFeature -> {
+                        val t = ToolState.start(SolidTool.Sweep, f.componentId)
+                        changeTool(t.copy(sketches = listOf(f.sketch, f.path), pathPiece = f.pathPiece, editing = index,
+                            options = mapOf("Result" to f.operation.label)))
+                    }
+                    is LoftFeature -> {
+                        val t = ToolState.start(SolidTool.Loft, f.componentId)
+                        changeTool(t.copy(sketches = f.sections, editing = index, options = mapOf("Result" to f.operation.label)))
                     }
                     is PlaneFeature -> {
                         val t = ToolState.start(SolidTool.Plane, f.componentId)
@@ -2031,9 +2152,10 @@ private fun CadScreen(loadError: String?) {
                             "Sketch" -> if (sketcher.active) SketchTool.entries.map { it.label }.toSet() else emptySet()
                             else -> buildSet {
                                 if (canExtrude) { add("Extrude"); add("Revolve") }
+                                if (idle && sketcher.finished.count { sketchVisible(it) } >= 2) { add("Sweep"); add("Loft") }
                                 if (idle && hasBodies) {
                                     add("Fillet"); add("Chamfer"); add("Shell"); add("Hole"); add("Pattern"); add("Measure")
-                                    add("Combine"); add("Press/pull"); add("Draft"); add("Split")
+                                    add("Combine"); add("Press/pull"); add("Draft"); add("Split"); add("Mirror")
                                 }
                                 if (idle) add("Plane")
                                 if (idle && activeComponent != null) add("Move")
@@ -2299,6 +2421,13 @@ private fun CadScreen(loadError: String?) {
                 dismissButton = { TextButton(onClick = { restoreOffer = null; dropAutosave() }) { Text("Discard") } },
             )
         }
+        if (meshOffer) AlertDialog(
+            onDismissRequest = { meshOffer = false },
+            title = { Text("Make this mesh a solid?") },
+            text = { Text("An STL is only triangles, so it can't be edited. Making it a solid joins the flat parts into faces you can sketch on, cut and fillet, and export as STEP. Large meshes (over 40,000 triangles) need reducing first.") },
+            confirmButton = { TextButton(onClick = { meshToSolid() }) { Text("Make solid") } },
+            dismissButton = { TextButton(onClick = { meshOffer = false }) { Text("Keep as mesh") } },
+        )
         features.getOrNull(confirmDelete)?.let { step ->
             AlertDialog(
                 onDismissRequest = { confirmDelete = -1 },

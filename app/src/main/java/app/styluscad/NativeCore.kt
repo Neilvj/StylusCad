@@ -175,6 +175,14 @@ object NativeCore {
     external fun pressPull(id: Int, face: DoubleArray, distance: Double, commit: Boolean): String
     /** plane: origin, u, v (component coordinates). */
     external fun split(id: Int, body: DoubleArray, plane: DoubleArray, commit: Boolean): String
+    /** Mirror a body through a plane (frame), as a new body or [join]ed to it. */
+    external fun mirror(id: Int, body: DoubleArray, plane: DoubleArray, join: Boolean, commit: Boolean): String
+    /** Sweep a profile along a path (see core.h designSweep). */
+    external fun sweep(frame: DoubleArray, profile: DoubleArray, pathFrame: DoubleArray, path: DoubleArray, operation: Int, commit: Boolean): String
+    /** Loft through sections: frames 9 numbers each, one profile per section. */
+    external fun loft(frames: DoubleArray, profiles: Array<DoubleArray>, operation: Int, commit: Boolean): String
+    /** Turns an opened STL mesh into an editable solid. */
+    external fun meshToSolid(): String
     /** Section view (display only); then read currentModel(). */
     external fun setSection(on: Boolean, axis: Int, offset: Double, flip: Boolean)
     external fun computeCoarse()

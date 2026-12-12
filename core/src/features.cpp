@@ -24,6 +24,8 @@
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <gp_Trsf.hxx>
 #include <BRepTools.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRep_Builder.hxx>
@@ -416,6 +418,30 @@ double designComponentVolume(int componentId) {
 
 // ---- Features ----
 
+/**
+ * When a fillet or chamfer fails: finds the largest size that works for these
+ * edges, or the edges that can't be done at all, and says what to try.
+ */
+template <class Attempt>
+std::string edgeAdvice(double size, const std::vector<TopoDS_Shape>& edges, Attempt attempt, const char* what, const char* sizeWord) {
+    double lo = 0, hi = size;
+    for (int k = 0; k < 7; ++k) { const double mid = (lo + hi) / 2; if (attempt(mid, edges, nullptr)) lo = mid; else hi = mid; }
+    char buf[256];
+    if (lo > size * 0.02) {
+        std::snprintf(buf, sizeof buf, "The %s couldn't be made at that %s. About %.2f mm or less works for these edges.", what, sizeWord, lo * 0.95);
+        return buf;
+    }
+    int bad = 0;
+    for (const auto& e : edges) if (!attempt(size * 0.25, std::vector<TopoDS_Shape>{e}, nullptr)) ++bad;
+    if (edges.size() > 1 && bad > 0 && bad < int(edges.size())) {
+        std::snprintf(buf, sizeof buf, "%d of the %d edges can't take a %s here. Tap them again to drop them, or do them separately.", bad, int(edges.size()), what);
+        return buf;
+    }
+    std::snprintf(buf, sizeof buf, "These edges can't take a %s (they may be too short or meet at an awkward angle). Try a %s, or round the neighbouring edges first.",
+                  what, std::string(what) == "fillet" ? "chamfer" : "fillet");
+    return buf;
+}
+
 std::string designFillet(int componentId, const std::vector<Ref>& edges, double radiusMm, bool commit, Model& out) {
     std::lock_guard lock(detail::designMutex());
     if (edges.empty()) return "Tap the edges to round.";
@@ -426,12 +452,18 @@ std::string designFillet(int componentId, const std::vector<Ref>& edges, double 
             if (std::string e = resolveAll(shape, edges, found, "edges"); !e.empty()) return e;
             return perSolid(shape, found, [&](const TopoDS_Solid& solid, const std::vector<TopoDS_Shape>& mine,
                                               TopoDS_Shape& result) -> std::string {
-                BRepFilletAPI_MakeFillet mk(solid);
-                for (const auto& e : mine) mk.Add(radiusMm, TopoDS::Edge(e));
-                mk.Build();
-                if (!mk.IsDone()) return "The fillet couldn't be made. Try a smaller radius.";
-                result = mk.Shape();
-                return {};
+                auto attempt = [&](double r, const std::vector<TopoDS_Shape>& list, TopoDS_Shape* keep) {
+                    try {
+                        BRepFilletAPI_MakeFillet mk(solid);
+                        for (const auto& e : list) mk.Add(r, TopoDS::Edge(e));
+                        mk.Build();
+                        if (!mk.IsDone() || !BRepCheck_Analyzer(mk.Shape()).IsValid()) return false;
+                        if (keep) *keep = mk.Shape();
+                        return true;
+                    } catch (const Standard_Failure&) { return false; }
+                };
+                if (attempt(radiusMm, mine, &result)) return {};
+                return edgeAdvice(radiusMm, mine, attempt, "fillet", "radius");
             });
         });
     }, commit, out);
@@ -447,12 +479,18 @@ std::string designChamfer(int componentId, const std::vector<Ref>& edges, double
             if (std::string e = resolveAll(shape, edges, found, "edges"); !e.empty()) return e;
             return perSolid(shape, found, [&](const TopoDS_Solid& solid, const std::vector<TopoDS_Shape>& mine,
                                               TopoDS_Shape& result) -> std::string {
-                BRepFilletAPI_MakeChamfer mk(solid);
-                for (const auto& e : mine) mk.Add(distanceMm, TopoDS::Edge(e));
-                mk.Build();
-                if (!mk.IsDone()) return "The chamfer couldn't be made. Try a smaller distance.";
-                result = mk.Shape();
-                return {};
+                auto attempt = [&](double d, const std::vector<TopoDS_Shape>& list, TopoDS_Shape* keep) {
+                    try {
+                        BRepFilletAPI_MakeChamfer mk(solid);
+                        for (const auto& e : list) mk.Add(d, TopoDS::Edge(e));
+                        mk.Build();
+                        if (!mk.IsDone() || !BRepCheck_Analyzer(mk.Shape()).IsValid()) return false;
+                        if (keep) *keep = mk.Shape();
+                        return true;
+                    } catch (const Standard_Failure&) { return false; }
+                };
+                if (attempt(distanceMm, mine, &result)) return {};
+                return edgeAdvice(distanceMm, mine, attempt, "chamfer", "distance");
             });
         });
     }, commit, out);
@@ -683,6 +721,39 @@ std::string designPressPull(int componentId, const Ref& face, double distanceMm,
                 if (!op.IsDone()) return "The face couldn't be pushed.";
                 shape = op.Shape();
             }
+            return {};
+        });
+    }, commit, out);
+}
+
+std::string designMirror(int componentId, const Ref& body, const SketchFrame& plane, bool join, bool commit, Model& out) {
+    std::lock_guard lock(detail::designMutex());
+    return detail::designModifyComponent(componentId, [&](TopoDS_Shape& shape) {
+        return guarded([&]() -> std::string {
+            std::vector<TopoDS_Solid> solids = solidsOf(shape);
+            const TopoDS_Vertex probe = BRepBuilderAPI_MakeVertex(gp_Pnt(body.point[0], body.point[1], body.point[2])).Vertex();
+            int pick = -1;
+            double best = 1e300;
+            for (std::size_t i = 0; i < solids.size(); ++i) {
+                BRepExtrema_DistShapeShape d(probe, solids[i]);
+                if (d.IsDone() && d.Value() < best) { best = d.Value(); pick = int(i); }
+            }
+            if (pick < 0) return "Tap the body to mirror.";
+            const gp_Vec u(plane.u[0], plane.u[1], plane.u[2]), v(plane.v[0], plane.v[1], plane.v[2]);
+            if (u.Crossed(v).Magnitude() < 1e-12) return "Pick a plane to mirror through.";
+            gp_Trsf t;
+            t.SetMirror(gp_Ax2(gp_Pnt(plane.o[0], plane.o[1], plane.o[2]), gp_Dir(u.Crossed(v)), gp_Dir(u)));
+            const TopoDS_Shape mirrored = BRepBuilderAPI_Transform(solids[std::size_t(pick)], t, Standard_True).Shape();
+            std::vector<TopoDS_Shape> result;
+            for (std::size_t i = 0; i < solids.size(); ++i) if (!join || int(i) != pick) result.push_back(solids[i]);
+            if (join) {
+                BRepAlgoAPI_Fuse fuse(solids[std::size_t(pick)], mirrored);
+                if (!fuse.IsDone()) return "The mirror couldn't be joined. Try it as a new body.";
+                for (const auto& p : solidsOf(fuse.Shape())) result.push_back(p);
+            } else {
+                result.push_back(mirrored);
+            }
+            shape = assemble(result);
             return {};
         });
     }, commit, out);
