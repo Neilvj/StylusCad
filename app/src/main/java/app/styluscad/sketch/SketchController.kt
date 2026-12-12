@@ -814,7 +814,7 @@ class SketchController {
                 val t = DimTarget(if (horizontal) DimKind.Horizontal else DimKind.Vertical, null, a = a, b = b)
                 if (pending.none { it.key == t.key }) pending += t
                 editing = t
-                message = "Type the ${if (horizontal) "horizontal" else "vertical"} distance."
+                message = if (horizontal) tx(R.string.type_the_horizontal_distance) else tx(R.string.type_the_vertical_distance)
                 return
             }
             ConstraintTool.Horizontal, ConstraintTool.Vertical -> {
@@ -1174,7 +1174,7 @@ class SketchController {
         selected = null
         selection.clear()
         editing = t
-        message = "Type the ${if (horizontal) "horizontal" else "vertical"} distance."
+        message = if (horizontal) tx(R.string.type_the_horizontal_distance) else tx(R.string.type_the_vertical_distance)
         changed()
     }
 

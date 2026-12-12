@@ -673,7 +673,8 @@ private fun CadScreen(loadError: String?) {
             val error = withContext(Dispatchers.IO) { Exporter.export(context, format, uri) }
             busy = null
             if (error.isEmpty()) {
-                sketcher.message = "Exported ${displayName(context, uri) ?: format.label}${where?.let { " to $it" } ?: ""}."
+                sketcher.message = if (where != null) tx(R.string.exported_to, displayName(context, uri) ?: format.label, where)
+                    else tx(R.string.exported, displayName(context, uri) ?: format.label)
             } else {
                 importError = error
                 if (where != null) withContext(Dispatchers.IO) { app.styluscad.model.AppSettings.deleteFile(context, uri) }
@@ -2047,7 +2048,7 @@ private fun CadScreen(loadError: String?) {
             LaunchedEffect(viewer) {
                 viewer?.onStylusButton = {
                     if (app.styluscad.model.AppSettings.penButtonUndo && !printMode) {
-                        if (canUndoNow()) { CrashLog.note("Pen button: undo"); undoAction() } else sketcher.message = "Nothing to undo right now."
+                        if (canUndoNow()) { CrashLog.note("Pen button: undo"); undoAction() } else sketcher.message = tx(R.string.nothing_to_undo_right_now)
                     }
                 }
             }
@@ -2282,8 +2283,8 @@ private fun CadScreen(loadError: String?) {
             // Design kind and body count under the top bar (outside sketches).
             if (sketcher.sketch == null) {
                 Text(
-                    "${designKind.label} · active: ${activeComponent?.name ?: "-"} · " +
-                        when (bodyCount) { 0 -> tx(R.string.no_bodies_yet); 1 -> tx(R.string.n_1_body); else -> "$bodyCount bodies" },
+                    tx(R.string.status_line, designKind.label, activeComponent?.name ?: "-",
+                        when (bodyCount) { 0 -> tx(R.string.no_bodies_yet); 1 -> tx(R.string.n_1_body); else -> tx(R.string.n_bodies, bodyCount) }),
                     color = p.muted, fontSize = 12.sp,
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = 80.dp),
                 )
@@ -2504,7 +2505,7 @@ private fun CadScreen(loadError: String?) {
             AlertDialog(
                 onDismissRequest = {},
                 title = { Text(tx(R.string.bring_back_your_unsaved_design)) },
-                text = { Text("\"$name\" wasn't saved when the app last closed${if (time.isNotEmpty()) " (autosaved $time)" else ""}.") },
+                text = { Text(if (time.isNotEmpty()) tx(R.string.unsaved_when_closed_at, name, time) else tx(R.string.unsaved_when_closed, name)) },
                 confirmButton = {
                     TextButton(onClick = {
                         restoreOffer = null
@@ -2831,7 +2832,7 @@ private fun BarButton(p: Palette, label: String, enabled: Boolean, highlighted: 
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp),
     ) {
-        Text(label, color = if (enabled) p.text else p.muted.copy(alpha = 0.5f), fontSize = 14.sp)
+        Text(shown(label), color = if (enabled) p.text else p.muted.copy(alpha = 0.5f), fontSize = 14.sp)
     }
 }
 
@@ -2901,10 +2902,10 @@ private fun ToolDrawer(
                         // Phones: a symbol with a small name under it.
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(when (t) { "Sketch" -> "✎"; "Solid" -> "◼"; else -> "⎙" }, color = if (on) p.accent else p.muted, fontSize = 18.sp)
-                            Text(t, color = if (on) p.accent else p.muted, fontSize = 9.sp, maxLines = 1)
+                            Text(shown(t), color = if (on) p.accent else p.muted, fontSize = 9.sp, maxLines = 1)
                         }
                     } else {
-                        Text(t, color = if (on) p.accent else p.muted, fontSize = 12.sp,
+                        Text(shown(t), color = if (on) p.accent else p.muted, fontSize = 12.sp,
                             fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
                     }
                 }
@@ -2931,7 +2932,7 @@ private fun ToolDrawer(
                     ) {
                         Text("☰", color = p.muted, fontSize = 13.sp)
                         Column(Modifier.weight(1f).padding(start = 6.dp)) {
-                            Text(group, color = p.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(shown(group), color = p.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             if (current != null && !expanded) Text(current, color = p.accent, fontSize = 10.sp)
                         }
                         Text(if (expanded) "▾" else "▸", color = p.muted, fontSize = 12.sp)
@@ -2957,7 +2958,7 @@ private fun ToolRow(p: Palette, tool: String, on: Boolean, isSelected: Boolean, 
             .clickable(enabled = on, onClick = onClick)
             .padding(start = if (indent) 22.dp else 6.dp),
     ) {
-        Text(tool, color = if (on) p.text else p.muted.copy(alpha = 0.6f), fontSize = 13.sp,
+        Text(shown(tool), color = if (on) p.text else p.muted.copy(alpha = 0.6f), fontSize = 13.sp,
             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal)
     }
 }
@@ -3110,10 +3111,10 @@ private fun ErrorLogDialog(crashed: Boolean, text: String, onClear: () -> Unit, 
                 TextButton(onClick = {
                     val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(android.content.Intent.EXTRA_SUBJECT, "Stylus CAD error log")
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, tx(R.string.error_log_subject))
                         putExtra(android.content.Intent.EXTRA_TEXT, text)
                     }
-                    context.startActivity(android.content.Intent.createChooser(send, "Share error log"))
+                    context.startActivity(android.content.Intent.createChooser(send, tx(R.string.share_error_log)))
                 }) { Text(tx(R.string.share)) }
                 TextButton(onClick = onDismiss) { Text(tx(R.string.close)) }
             }

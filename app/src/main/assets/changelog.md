@@ -1,5 +1,8 @@
 # Stylus CAD patch notes
 
+## 12 Dec 2026 — Text moved out of the code
+- Changed: all text shown in the app (messages, hints, buttons, dialogs, help, tool tips, step names) now lives in one file, res/values/strings.xml, instead of in the code. The app looks the same; this makes a translation possible later without touching the code.
+
 ## 12 Dec 2026 — Interface
 - New: Help (≡ → Help): getting started, moving around, sketching, dimensions, solids, timeline, print, files and shortcuts, plus every tool's tip. Searchable.
 - New: Recent files at the top of the ≡ menu (last opened or saved).

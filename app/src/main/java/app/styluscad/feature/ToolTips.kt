@@ -78,7 +78,7 @@ fun WithTip(name: String, content: @Composable () -> Unit) {
     TooltipBox(
         positionProvider = TooltipDefaults.rememberRichTooltipPositionProvider(),
         tooltip = {
-            RichTooltip(title = { Text(name) }) { Text("${tip.first}\n${tip.second}") }
+            RichTooltip(title = { Text(app.styluscad.shown(name)) }) { Text("${tip.first}\n${tip.second}") }
         },
         state = rememberTooltipState(isPersistent = true),
     ) { content() }

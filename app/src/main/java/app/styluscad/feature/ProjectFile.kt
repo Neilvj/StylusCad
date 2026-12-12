@@ -1,5 +1,7 @@
 package app.styluscad.feature
 
+import app.styluscad.R
+import app.styluscad.tx
 import android.content.Context
 import android.net.Uri
 import app.styluscad.NativeCore
@@ -55,7 +57,7 @@ object ProjectFile {
 
     fun save(context: Context, uri: Uri, data: ProjectData): String {
         if (NativeCore.designIsMeshOnly()) {
-            return "Designs made from an STL mesh can't be saved as projects yet. Export the design instead."
+            return tx(R.string.stl_cant_be_saved_as_project)
         }
         val temp = ArrayList<File>()
         try {
@@ -129,7 +131,7 @@ object ProjectFile {
                         .put("flip", j.flip)
                         .put("value", j.value)
                 }))
-            val out = context.contentResolver.openOutputStream(uri, "wt") ?: return "The file couldn't be opened for writing."
+            val out = context.contentResolver.openOutputStream(uri, "wt") ?: return tx(R.string.file_cant_be_opened_for_writing)
             ZipOutputStream(out).use { zip ->
                 zip.putNextEntry(ZipEntry("project.json"))
                 zip.write(json.toString(2).toByteArray())
@@ -142,7 +144,7 @@ object ProjectFile {
             }
             return ""
         } catch (e: Exception) {
-            return e.message ?: "The project couldn't be saved."
+            return e.message ?: tx(R.string.project_couldnt_be_saved)
         } finally {
             temp.forEach { it.delete() }
         }
@@ -154,7 +156,7 @@ object ProjectFile {
         try {
             var json: JSONObject? = null
             val files = HashMap<String, File>() // zip entry -> extracted file
-            val input = context.contentResolver.openInputStream(uri) ?: return "The file couldn't be opened." to null
+            val input = context.contentResolver.openInputStream(uri) ?: return tx(R.string.file_couldnt_be_opened) to null
             ZipInputStream(input).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
@@ -175,9 +177,9 @@ object ProjectFile {
                     }
                 }
             }
-            val project = json ?: return "This isn't a Stylus CAD project." to null
-            if (project.optString("format") != FORMAT) return "This isn't a Stylus CAD project." to null
-            if (project.optInt("version") > VERSION) return "This project was made with a newer version of the app." to null
+            val project = json ?: return tx(R.string.not_a_stylus_cad_project) to null
+            if (project.optString("format") != FORMAT) return tx(R.string.not_a_stylus_cad_project) to null
+            if (project.optInt("version") > VERSION) return tx(R.string.project_from_newer_version) to null
 
             val comps = project.getJSONArray("components")
             val names = ArrayList<String>()
@@ -301,7 +303,7 @@ object ProjectFile {
                 },
             )
         } catch (e: Exception) {
-            return (e.message ?: "The project couldn't be read.") to null
+            return (e.message ?: tx(R.string.project_couldnt_be_read)) to null
         } finally {
             temp.forEach { it.delete() }
         }
@@ -317,7 +319,7 @@ object ProjectFile {
         try {
             var json: JSONObject? = null
             val files = HashMap<String, File>()
-            val input = context.contentResolver.openInputStream(uri) ?: return "The file couldn't be opened."
+            val input = context.contentResolver.openInputStream(uri) ?: return tx(R.string.file_couldnt_be_opened)
             ZipInputStream(input).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
@@ -331,8 +333,8 @@ object ProjectFile {
                     }
                 }
             }
-            val project = json ?: return "This isn't a Stylus CAD project."
-            if (project.optString("format") != FORMAT) return "This isn't a Stylus CAD project."
+            val project = json ?: return tx(R.string.not_a_stylus_cad_project)
+            if (project.optString("format") != FORMAT) return tx(R.string.not_a_stylus_cad_project)
             val comps = project.getJSONArray("components")
             val paths = ArrayList<String>()
             val placements = ArrayList<Double>()
@@ -344,10 +346,10 @@ object ProjectFile {
                 val t = c.optJSONArray("transform")
                 for (k in 0 until 12) placements += if (t != null && t.length() >= 12) t.getDouble(k) else NativeCore.IDENTITY[k]
             }
-            if (paths.isEmpty()) return "That design has no bodies to insert."
+            if (paths.isEmpty()) return tx(R.string.design_has_no_bodies_to_insert)
             return NativeCore.insertBrepComponent(name, paths.toTypedArray(), placements.toDoubleArray())
         } catch (e: Exception) {
-            return e.message ?: "The design couldn't be inserted."
+            return e.message ?: tx(R.string.design_couldnt_be_inserted)
         } finally {
             temp.forEach { it.delete() }
         }

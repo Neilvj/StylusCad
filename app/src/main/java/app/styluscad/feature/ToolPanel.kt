@@ -131,7 +131,7 @@ data class ToolState(
     /** What to tap next, or null when nothing is needed. */
     val prompt: String? get() = when (tool) {
         SolidTool.Revolve -> if (revolve.axis == 2 && revolve.line == null) tx(R.string.tap_a_line_of_the_sketch_2) else null
-        SolidTool.Fillet, SolidTool.Chamfer -> if (refs.isEmpty()) "Tap the edges to ${if (tool == SolidTool.Fillet) "round" else "bevel"}." else tx(R.string.edge_s_tap_more_or_tap, (refs.size))
+        SolidTool.Fillet, SolidTool.Chamfer -> if (refs.isEmpty()) if (tool == SolidTool.Fillet) tx(R.string.tap_the_edges_to_round) else tx(R.string.tap_the_edges_to_bevel) else tx(R.string.edge_s_tap_more_or_tap, (refs.size))
         SolidTool.Shell -> if (refs.isEmpty()) tx(R.string.tap_faces_to_leave_open_none) else tx(R.string.open_face_s, (refs.size))
         SolidTool.Hole -> if (holeFrame == null) tx(R.string.tap_the_face_where_the_hole) else tx(R.string.tap_again_to_move_it)
         SolidTool.Pattern -> if (refs.isEmpty()) tx(R.string.tap_the_body_to_copy) else tx(R.string.body_chosen_tap_another_to_change)
@@ -147,7 +147,7 @@ data class ToolState(
             else -> tx(R.string.profile_along_tap_again_to_start, (sketches[0].label), (sketches[1].label))
         }
         SolidTool.Loft -> if (sketches.size < 2) tx(R.string.tap_the_sketches_to_loft_through, (sketches.size))
-            else "${sketches.size} sections: ${sketches.joinToString(" → ") { it.label }} · tap one again to drop it"
+            else tx(R.string.loft_sections, sketches.size, sketches.joinToString(" → ") { it.label })
         SolidTool.Plane -> if (option("Base") == "Face" && planeBase == null) tx(R.string.tap_a_flat_face_to_start) else null
     }
 
@@ -293,7 +293,7 @@ private fun SmallChip(label: String, on: Boolean, colors: SketchColors, onClick:
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
     ) {
-        Text(label, color = colors.text, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+        Text(app.styluscad.shown(label), color = colors.text, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
     }
 }
 

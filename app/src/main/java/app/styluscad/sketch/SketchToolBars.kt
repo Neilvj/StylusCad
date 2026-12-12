@@ -261,7 +261,7 @@ private fun Chip(label: String, on: Boolean, colors: SketchColors, enabled: Bool
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp),
     ) {
-        Text(label, color = if (enabled) colors.text else colors.muted.copy(alpha = 0.5f), fontSize = 13.sp,
+        Text(app.styluscad.shown(label), color = if (enabled) colors.text else colors.muted.copy(alpha = 0.5f), fontSize = 13.sp,
             fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
     }
 }

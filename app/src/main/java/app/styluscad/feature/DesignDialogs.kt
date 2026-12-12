@@ -63,7 +63,7 @@ fun ParametersDialog(colors: SketchColors, onDismiss: () -> Unit, onApply: (List
         for (r in rows) {
             val n = r.name.trim()
             if (n.isEmpty() && r.value.isBlank()) continue
-            if (!Regex("[A-Za-z][A-Za-z0-9_]*").matches(n)) { error = "\"$n\": names start with a letter and use letters, digits or _."; return null }
+            if (!Regex("[A-Za-z][A-Za-z0-9_]*").matches(n)) { error = tx(R.string.parameter_name_rule, n); return null }
             if (!names.add(n)) { error = tx(R.string.is_used_twice, (n)); return null }
             list += Parameter(n, if (r.length) Values.storeLength(r.value.trim()) else r.value.trim(), r.length, r.comment.trim())
         }

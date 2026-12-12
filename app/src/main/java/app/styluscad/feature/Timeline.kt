@@ -80,7 +80,7 @@ sealed class Feature {
 }
 
 data class TestPartFeature(override val checkpoint: Int = 0, override val error: String? = null) : Feature() {
-    override val label get() = "Test bracket"
+    override val label get() = tx(R.string.test_bracket)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String { NativeCore.loadTestPart(); return "" }
     override val editable get() = false
@@ -88,7 +88,7 @@ data class TestPartFeature(override val checkpoint: Int = 0, override val error:
 
 /** A STEP file opened as the design; kept as a .brep copy so the timeline can rebuild. */
 data class ImportFeature(val name: String, val brepPath: String, override val checkpoint: Int = 0, override val error: String? = null) : Feature() {
-    override val label get() = "Import $name"
+    override val label get() = tx(R.string.step_import, name)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean) = NativeCore.loadComponents(arrayOf(name), arrayOf(brepPath), booleanArrayOf(true), NativeCore.IDENTITY, 0)
     override val editable get() = false
@@ -96,21 +96,21 @@ data class ImportFeature(val name: String, val brepPath: String, override val ch
 
 /** Another design or STEP file inserted as a component (.brep copy). */
 data class InsertFeature(val name: String, val brepPath: String, override val checkpoint: Int = 0, override val error: String? = null) : Feature() {
-    override val label get() = "Insert $name"
+    override val label get() = tx(R.string.step_insert, name)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean) = NativeCore.insertBrepComponent(name, arrayOf(brepPath), NativeCore.IDENTITY)
     override val editable get() = false
 }
 
 data class AddComponentFeature(val name: String, override val checkpoint: Int = 0, override val error: String? = null) : Feature() {
-    override val label get() = "New $name"
+    override val label get() = tx(R.string.step_new, name)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String { NativeCore.addComponent(name); return "" }
     override val editable get() = false
 }
 
 data class DeleteComponentFeature(val id: Int, val name: String, override val checkpoint: Int = 0, override val error: String? = null) : Feature() {
-    override val label get() = "Delete $name"
+    override val label get() = tx(R.string.step_delete, name)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean) = if (NativeCore.deleteComponent(id)) "" else tx(R.string.that_component_couldn_t_be_deleted)
     override val editable get() = false
@@ -120,7 +120,7 @@ data class SketchFeature(
     override val sketch: Sketch, val componentId: Int, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
-    override val label get() = "Sketch $number"
+    override val label get() = tx(R.string.step_sketch, number)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean) = ""
 }
@@ -129,7 +129,7 @@ data class ExtrudeFeature(
     override val sketch: Sketch, val componentId: Int, val settings: ExtrudeSettings, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
-    override val label get() = "Extrude $number"
+    override val label get() = tx(R.string.step_extrude, number)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         NativeCore.setActiveComponent(componentId)
@@ -160,7 +160,7 @@ data class RevolveFeature(
     override val sketch: Sketch, val componentId: Int, val settings: RevolveSettings, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
-    override val label get() = "Revolve $number"
+    override val label get() = tx(R.string.step_revolve, number)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         NativeCore.setActiveComponent(componentId)
@@ -177,7 +177,7 @@ data class EdgeFeature(
     val chamfer: Boolean, val componentId: Int, val edges: List<Ref>, val sizeText: String, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
-    override val label get() = "${if (chamfer) "Chamfer" else "Fillet"} $number"
+    override val label get() = if (chamfer) tx(R.string.step_chamfer, number) else tx(R.string.step_fillet, number)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         val size = Values.length(sizeText) ?: return tx(R.string.the_size_isn_t_a_value, (sizeText))
@@ -190,7 +190,7 @@ data class ShellFeature(
     val componentId: Int, val faces: List<Ref>, val thicknessText: String, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
-    override val label get() = "Shell $number"
+    override val label get() = tx(R.string.step_shell, number)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         val t = Values.length(thicknessText) ?: return tx(R.string.the_wall_isn_t_a_value, (thicknessText))
@@ -204,7 +204,7 @@ data class HoleFeature(
     val counterboreDiameterText: String, val counterboreDepthText: String, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
-    override val label get() = "Hole $number"
+    override val label get() = tx(R.string.step_hole, number)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         fun v(t: String) = if (t.isBlank()) 0.0 else Values.length(t)
@@ -221,7 +221,7 @@ data class PatternFeature(
     val join: Boolean, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
-    override val label get() = "Pattern $number"
+    override val label get() = tx(R.string.step_pattern, number)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         val count = Values.number(countText)?.toInt() ?: return tx(R.string.the_count_isn_t_a_value)
@@ -234,7 +234,7 @@ data class MoveFeature(
     val componentId: Int, val name: String, val settings: MoveSettings,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
-    override val label get() = "Move $name"
+    override val label get() = tx(R.string.step_move, name)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean) =
         NativeCore.moveComponent(componentId, settings.dx, settings.dy, settings.dz, settings.axis, settings.angle, commit)
@@ -316,7 +316,7 @@ data class CombineFeature(
     val targetId: Int, val targetPoint: DoubleArray, val tools: List<Ref>, val operation: Int, val keepTools: Boolean, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
-    override val label get() = "Combine $number"
+    override val label get() = tx(R.string.step_combine, number)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean) = NativeCore.combine(targetId, targetPoint, tools.encode(), operation, keepTools, commit)
 }
@@ -325,7 +325,7 @@ data class PressPullFeature(
     val componentId: Int, val face: Ref, val distanceText: String, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
-    override val label get() = "Press/pull $number"
+    override val label get() = tx(R.string.step_press_pull, number)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         val d = Values.length(distanceText) ?: return tx(R.string.the_distance_isn_t_a_value)
@@ -337,7 +337,7 @@ data class DraftFeature(
     val componentId: Int, val faces: List<Ref>, val axis: Int, val angleText: String, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
-    override val label get() = "Draft $number"
+    override val label get() = tx(R.string.step_draft, number)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         val a = Values.number(angleText) ?: return tx(R.string.the_angle_isn_t_a_value)
@@ -350,7 +350,7 @@ data class SplitFeature(
     val componentId: Int, val body: Ref, val base: String, val offsetText: String, val frame: DoubleArray?, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
-    override val label get() = "Split $number"
+    override val label get() = tx(R.string.step_split, number)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         val plane = Frames.standard(base)?.let { f ->
@@ -365,7 +365,7 @@ data class MirrorFeature(
     val componentId: Int, val body: Ref, val base: String, val offsetText: String, val frame: DoubleArray?, val join: Boolean, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
-    override val label get() = "Mirror $number"
+    override val label get() = tx(R.string.step_mirror, number)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         val plane = Frames.standard(base)?.let { f ->
@@ -380,7 +380,7 @@ data class SweepFeature(
     override val sketch: Sketch, val path: Sketch, val pathPiece: Int, val componentId: Int, val operation: ExtrudeOp, val number: Int,
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
-    override val label get() = "Sweep $number"
+    override val label get() = tx(R.string.step_sweep, number)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         NativeCore.setActiveComponent(componentId)
@@ -398,7 +398,7 @@ data class LoftFeature(
     override val checkpoint: Int = 0, override val error: String? = null,
 ) : Feature() {
     override val sketch: Sketch get() = sections.first()
-    override val label get() = "Loft $number"
+    override val label get() = tx(R.string.step_loft, number)
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         NativeCore.setActiveComponent(componentId)
