@@ -1,5 +1,7 @@
 package app.styluscad.model
 
+import app.styluscad.tx
+import app.styluscad.R
 import android.content.ContentValues
 import android.content.Context
 import android.content.SharedPreferences
@@ -89,9 +91,9 @@ object AppSettings {
         return runCatching {
             val id = DocumentsContract.getTreeDocumentId(Uri.parse(f)) // e.g. "primary:Documents/CAD" or "1234-ABCD:CAD"
             val (volume, path) = id.substringBefore(':') to id.substringAfter(':', "")
-            val place = if (volume == "primary") "Phone" else "SD card"
+            val place = if (volume == "primary") "Phone" else tx(R.string.sd_card)
             if (path.isEmpty()) place else "$place/$path"
-        }.getOrDefault("Chosen folder")
+        }.getOrDefault(tx(R.string.chosen_folder))
     }
 
     /** Removes a file this app made (used when writing it failed). */

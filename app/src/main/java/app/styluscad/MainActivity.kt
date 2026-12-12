@@ -163,6 +163,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Strings.init(applicationContext) // all text comes from res/values/strings.xml
         super.onCreate(savedInstanceState)
         CrashLog.init(applicationContext)
         app.styluscad.model.LastValues.init(applicationContext)
@@ -300,7 +301,7 @@ private fun CadScreen(loadError: String?) {
     var settingsOpen by remember { mutableStateOf(false) }
 
     // Components (from the C++ core) and which component each sketch belongs to.
-    var components by remember { mutableStateOf(listOf(NativeCore.ComponentInfo(1, "Component 1", 0, true, true))) }
+    var components by remember { mutableStateOf(listOf(NativeCore.ComponentInfo(1, tx(R.string.component_1), 0, true, true))) }
     val sketchOwner = remember { mutableStateMapOf<Sketch, Int>() }
     var browserOpen by remember { mutableStateOf(true) }
     val joints = features.filterIsInstance<JointFeature>().map { it.record }
@@ -448,7 +449,7 @@ private fun CadScreen(loadError: String?) {
     }
 
     fun openProject(uri: Uri, name: String, restored: Boolean = false) {
-        busy = "Opening $name…"
+        busy = tx(R.string.opening, (name))
         scope.launch {
             val (error, data) = withContext(Dispatchers.IO) { ProjectFile.load(context, uri) }
             val model = if (data != null) withContext(Dispatchers.Default) { NativeCore.currentModel() } else null
@@ -464,7 +465,7 @@ private fun CadScreen(loadError: String?) {
             features = data.features
             marker = data.marker
             data.print?.let { printSettings = it }
-            if (data.rebuildFailed) sketcher.message = "The timeline couldn't be rebuilt exactly; the saved shapes are shown. Editing old steps may not work."
+            if (data.rebuildFailed) sketcher.message = tx(R.string.the_timeline_couldn_t_be_rebuilt)
             sketchCount = data.sketchCount
             extrudeCount = data.extrudeCount
             refreshComponents()
@@ -474,7 +475,7 @@ private fun CadScreen(loadError: String?) {
                 // Back from the autosave: still unsaved, and Save asks where.
                 projectUri = null
                 savedFeatures = null
-                sketcher.message = "Your unsaved design is back. Save it to keep it."
+                sketcher.message = tx(R.string.your_unsaved_design_is_back_save)
             } else {
                 markClean()
                 dropAutosave()
@@ -496,14 +497,14 @@ private fun CadScreen(loadError: String?) {
             owners = sketchOwner.toMap(), joints = joints, sketchCount = sketchCount, extrudeCount = extrudeCount,
             features = features, marker = marker, print = printSettings,
         )
-        busy = "Saving…"
+        busy = tx(R.string.saving)
         scope.launch {
             val error = withContext(Dispatchers.IO) { ProjectFile.save(context, uri, data) }
             busy = null
             if (error.isEmpty()) {
                 projectUri = uri
                 displayName(context, uri)?.let { modelName = it.substringBeforeLast('.') }
-                sketcher.message = where?.let { "Saved to $it." } ?: "Saved."
+                sketcher.message = where?.let { tx(R.string.saved_to, (it)) } ?: tx(R.string.saved)
                 app.styluscad.model.AppSettings.addRecent(uri.toString(), displayName(context, uri) ?: "$modelName.${ProjectFile.EXTENSION}")
                 if (data.features == features) markClean()
                 dropAutosave()
@@ -525,13 +526,13 @@ private fun CadScreen(loadError: String?) {
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree: Uri? ->
         if (tree != null) {
             app.styluscad.model.AppSettings.updateFolder(context, tree)
-            sketcher.message = "Files will be saved in ${app.styluscad.model.AppSettings.saveLocationLabel()}."
+            sketcher.message = tx(R.string.files_will_be_saved_in, (app.styluscad.model.AppSettings.saveLocationLabel()))
         }
     }
 
     fun saveProject(askWhere: Boolean) {
         menuOpen = false
-        if (sketcher.active) { afterSave = null; sketcher.message = "Finish the sketch before saving."; return }
+        if (sketcher.active) { afterSave = null; sketcher.message = tx(R.string.finish_the_sketch_before_saving); return }
         val target = projectUri
         val base = modelName.replace(Regex("[^A-Za-z0-9 _-]"), "").ifBlank { "Design" }
         if (target != null && !askWhere) saveProjectTo(target)
@@ -549,7 +550,7 @@ private fun CadScreen(loadError: String?) {
         val name = displayName(context, uri) ?: "Part"
         val ext = name.substringAfterLast('.', "").lowercase()
         val componentName = name.substringBeforeLast('.')
-        busy = "Inserting $componentName…"
+        busy = tx(R.string.inserting, (componentName))
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 val before = NativeCore.checkpoint()
@@ -560,7 +561,7 @@ private fun CadScreen(loadError: String?) {
                         context.contentResolver.openInputStream(uri)?.use { input -> copy.outputStream().use { input.copyTo(it) } }
                         NativeCore.insertStepComponent(copy.absolutePath, componentName).also { copy.delete() }
                     }
-                    else -> "Only Stylus CAD projects (.${ProjectFile.EXTENSION}) and STEP files can be inserted as components."
+                    else -> tx(R.string.only_stylus_cad_projects_and_step, (ProjectFile.EXTENSION))
                 }
                 val kept = if (error.isEmpty()) NativeCore.componentList().lastOrNull()?.let { keepBrep(it.id) } else null
                 Triple(error, if (error.isEmpty()) NativeCore.currentModel() else null, kept?.let { InsertFeature(componentName, it, before) })
@@ -587,7 +588,7 @@ private fun CadScreen(loadError: String?) {
     }
     fun openUri(uri: Uri) {
         if (loadError != null) return
-        val name = displayName(context, uri) ?: run { sketcher.message = "That file can't be reached any more."; app.styluscad.model.AppSettings.forgetRecent(uri.toString()); return }
+        val name = displayName(context, uri) ?: run { sketcher.message = tx(R.string.that_file_can_t_be_reached); app.styluscad.model.AppSettings.forgetRecent(uri.toString()); return }
         app.styluscad.model.AppSettings.addRecent(uri.toString(), name)
         val ext0 = name.substringAfterLast('.', "").lowercase()
         // A project, by its ending or (if a file app renamed it) by what's inside: a zip with project.json.
@@ -602,7 +603,7 @@ private fun CadScreen(loadError: String?) {
             openProject(uri, name)
             return
         }
-        busy = "Opening $name…"
+        busy = tx(R.string.opening, (name))
         scope.launch {
             var importedStep: ImportFeature? = null
             val result = withContext(Dispatchers.IO) {
@@ -645,7 +646,7 @@ private fun CadScreen(loadError: String?) {
     /** STL → editable solid: the result becomes the design's first step, like a STEP import. */
     fun meshToSolid() {
         meshOffer = false
-        busy = "Making a solid…"
+        busy = tx(R.string.making_a_solid)
         scope.launch {
             val (error, step) = withContext(Dispatchers.Default) {
                 val before = NativeCore.checkpoint()
@@ -659,7 +660,7 @@ private fun CadScreen(loadError: String?) {
                 features = listOfNotNull(step)
                 refreshComponents()
                 withContext(Dispatchers.Default) { NativeCore.currentModel() }?.let { viewer?.setModel(it, fit = false) }
-                sketcher.message = "The mesh is now a solid you can edit and export as STEP."
+                sketcher.message = tx(R.string.the_mesh_is_now_a_solid)
                 CrashLog.note("Mesh to solid")
             } else importError = error
         }
@@ -667,7 +668,7 @@ private fun CadScreen(loadError: String?) {
     // Export: the user picks where to save, then the core writes the file.
     var exportFormat by remember { mutableStateOf<ExportFormat?>(null) }
     fun exportTo(format: ExportFormat, uri: Uri, where: String? = null) {
-        busy = "Exporting ${format.label}…"
+        busy = tx(R.string.exporting, (format.label))
         scope.launch {
             val error = withContext(Dispatchers.IO) { Exporter.export(context, format, uri) }
             busy = null
@@ -715,7 +716,7 @@ private fun CadScreen(loadError: String?) {
         val prefs = context.getSharedPreferences("styluscad", android.content.Context.MODE_PRIVATE)
         if (!prefs.getBoolean("tipsShown", false)) {
             delay(800)
-            sketcher.message = "Tip: long-press any tool or button (or hover the pen over it) to see what it does."
+            sketcher.message = tx(R.string.tip_long_press_any_tool_or)
             prefs.edit().putBoolean("tipsShown", true).apply()
         }
     }
@@ -788,7 +789,7 @@ private fun CadScreen(loadError: String?) {
         val keep = components
         val activeId = activeComponent?.id
         val endCp = editEndCp
-        busy = "Rebuilding the timeline…"
+        busy = tx(R.string.rebuilding_the_timeline)
         progress = 0f
         val until = if (marker >= 0) marker.coerceAtMost(list.size) else list.size
         val result = withContext(Dispatchers.Default) {
@@ -796,7 +797,7 @@ private fun CadScreen(loadError: String?) {
             NativeCore.beginBatch()
             val rebuilt = try {
                 Timeline.replay(list, from, startCheckpoint, until) { done, total ->
-                    busy = "Rebuilding the timeline: step ${(done + 1).coerceAtMost(total)} of $total"
+                    busy = tx(R.string.rebuilding_the_timeline_step_of, ((done + 1).coerceAtMost(total)), (total))
                     progress = if (total > 0) done.toFloat() / total else 1f
                 }
             } finally { NativeCore.endBatch() }
@@ -819,7 +820,7 @@ private fun CadScreen(loadError: String?) {
         viewer?.clearCutTool()
         viewer?.setModel(result.second, fit = false)
         val failed = result.first.count { it.error != null }
-        sketcher.message = if (failed > 0) "$failed step(s) failed after the change; they're red in the timeline." else "Timeline updated."
+        sketcher.message = if (failed > 0) tx(R.string.step_s_failed_after_the_change, (failed)) else tx(R.string.timeline_updated)
     }
 
     /** Shows the design as it was just before step [index], to change that step. */
@@ -830,7 +831,7 @@ private fun CadScreen(loadError: String?) {
             if (f.checkpoint > 0 && NativeCore.restoreCheckpoint(f.checkpoint)) end to NativeCore.currentModel() else null
         }
         if (result == null) {
-            sketcher.message = "This step can't be changed: the design from before it isn't available."
+            sketcher.message = tx(R.string.this_step_can_t_be_changed)
             return false
         }
         editEndCp = result.first
@@ -886,7 +887,7 @@ private fun CadScreen(loadError: String?) {
                         sel?.let { NativeCore.project(owner, sk.frame, it.ref.encode()) }
                     }
                 } catch (t: Throwable) { CrashLog.error("project", t); null }
-                if (items == null) sketcher.message = "Tap an edge, face or corner of a part." else sketcher.addProjected(items)
+                if (items == null) sketcher.message = tx(R.string.tap_an_edge_face_or_corner) else sketcher.addProjected(items)
             }
         }
     }
@@ -901,13 +902,13 @@ private fun CadScreen(loadError: String?) {
             val sel = Selection.from(withContext(Dispatchers.Default) {
                 NativeCore.select(origin, dir, cam.mmPerPixelAt(cam.target) * 12, 1)
             })
-            if (sel == null) { sketcher.message = "Tap a flat face of a part."; return@launch }
-            if (!sel.planar) { sketcher.message = "That face is curved. Sketches need a flat face."; return@launch }
+            if (sel == null) { sketcher.message = tx(R.string.tap_a_flat_face_of_a); return@launch }
+            if (!sel.planar) { sketcher.message = tx(R.string.that_face_is_curved_sketches_need); return@launch }
             facePick = false
             withContext(Dispatchers.Default) { NativeCore.setActiveComponent(sel.ref.componentId) }
             refreshComponents()
             val placement = components.firstOrNull { it.id == sel.ref.componentId }?.placement ?: NativeCore.IDENTITY
-            sketcher.start(sel.frame, "a face", placement)
+            sketcher.start(sel.frame, tx(R.string.a_face), placement)
             viewer?.lookFrom(app.styluscad.sketch.rotate(placement, sel.normal))
             leftOpen = true; toolTab = "Sketch"
         }
@@ -976,11 +977,11 @@ private fun CadScreen(loadError: String?) {
     fun startExtrude() {
         // The newest usable sketch of the active component.
         val sketch = sketcher.finished.lastOrNull { sketchVisible(it) && sketchOwner[it] == activeComponent?.id } ?: run {
-            sketcher.message = "The active component has no sketch to extrude. Make a sketch, or activate its component."
+            sketcher.message = tx(R.string.the_active_component_has_no_sketch)
             return
         }
         if (sketch.profileData().second == 0) {
-            sketcher.message = "This sketch has no closed shapes to extrude. Red rings in the sketch mark loose ends; join them to close the outline."
+            sketcher.message = tx(R.string.this_sketch_has_no_closed_shapes)
             return
         }
         rightOpen = false; leftOpen = false
@@ -1010,9 +1011,9 @@ private fun CadScreen(loadError: String?) {
     fun commitExtrude() {
         val sketch = extrudeSketch ?: return
         val settings = extrudeSettings
-        if (settings.distance == null || settings.absoluteDistance == 0.0) { extrudeError = "Type a distance other than zero."; return }
+        if (settings.distance == null || settings.absoluteDistance == 0.0) { extrudeError = tx(R.string.type_a_distance_other_than_zero); return }
         if (!settings.offsetValid) {
-            extrudeError = "The start offset isn't a number."; return
+            extrudeError = tx(R.string.the_start_offset_isn_t_a); return
         }
         previewJob?.cancel()
         val editing = extrudeEditing
@@ -1069,7 +1070,7 @@ private fun CadScreen(loadError: String?) {
     fun commitMove() {
         val id = moveTargetId ?: return
         val settings = moveSettings
-        if (!settings.valid) { moveError = "One of the values isn't a number."; return }
+        if (!settings.valid) { moveError = tx(R.string.one_of_the_values_isn_t); return }
         moveJob?.cancel()
         val editing = moveEditing
         scope.launch {
@@ -1120,12 +1121,12 @@ private fun CadScreen(loadError: String?) {
         val tolerance = cam.mmPerPixelAt(cam.target) * 24
         scope.launch {
             val hit = PickHit.from(withContext(Dispatchers.Default) { NativeCore.pick(origin, dir, tolerance) })
-            if (hit == null) { jointError = "Tap on a part."; return@launch }
+            if (hit == null) { jointError = tx(R.string.tap_on_a_part); return@launch }
             jointError = null
             when (settings.step) {
                 1 -> jointSettings = settings.copy(moving = hit, step = 2)
                 2 -> if (hit.componentId == settings.moving?.componentId) {
-                    jointError = "Tap a spot on a different component."
+                    jointError = tx(R.string.tap_a_spot_on_a_different)
                 } else {
                     val next = settings.copy(fixed = hit, step = 3)
                     jointSettings = next
@@ -1179,7 +1180,7 @@ private fun CadScreen(loadError: String?) {
         val settings = jointSettings ?: return
         val moving = settings.moving ?: return
         val fixed = settings.fixed ?: return
-        val value = settings.value ?: run { jointError = "The value isn't a number."; return }
+        val value = settings.value ?: run { jointError = tx(R.string.the_value_isn_t_a_number); return }
         jointJob?.cancel()
         scope.launch {
             val record = JointRecord(settings.kind, moving.componentId, moving.local, fixed.componentId, fixed.local, settings.flip, value)
@@ -1227,7 +1228,7 @@ private fun CadScreen(loadError: String?) {
             }
             SolidTool.Hole -> {
                 val frame = t.holeFrame ?: return null
-                val through = t.option("Depth") == "Through all"
+                val through = t.option("Depth") == tx(R.string.through_all)
                 val bore = t.option("Type") == "Counterbore"
                 for (i in listOfNotNull(0, if (through) null else 1, if (bore) 2 else null, if (bore) 3 else null)) t.value(i) ?: return null
                 HoleFeature(t.componentId, frame, t.stored(0), if (through) "" else t.stored(1),
@@ -1359,10 +1360,10 @@ private fun CadScreen(loadError: String?) {
         val id = activeComponent?.id ?: 1
         if (tool == SolidTool.Revolve) {
             val sketch = sketcher.finished.lastOrNull { sketchVisible(it) && sketchOwner[it] == id } ?: run {
-                sketcher.message = "The active component has no sketch to revolve. Make a sketch, or activate its component."
+                sketcher.message = tx(R.string.the_active_component_has_no_sketch_2)
                 return
             }
-            if (sketch.profileData().second == 0) { sketcher.message = "This sketch has no closed shapes to revolve."; return }
+            if (sketch.profileData().second == 0) { sketcher.message = tx(R.string.this_sketch_has_no_closed_shapes_2); return }
             revolveSketch = sketch
             val ops = allowedOperations(designKind, bodyCount)
             val t = ToolState.start(tool, id)
@@ -1391,7 +1392,7 @@ private fun CadScreen(loadError: String?) {
 
     fun commitTool() {
         val t = toolState ?: return
-        val f = toolFeature(t) ?: run { toolError = t.prompt ?: "Something is missing."; return }
+        val f = toolFeature(t) ?: run { toolError = t.prompt ?: tx(R.string.something_is_missing); return }
         toolJob?.cancel()
         scope.launch {
             if (t.editing >= 0) {
@@ -1456,24 +1457,24 @@ private fun CadScreen(loadError: String?) {
         val cam = camera.value ?: return
         if (t.tool == SolidTool.Revolve) {
             val s = revolveSketch ?: return
-            val line = sketchLineAt(s, x, y) ?: run { toolError = "Tap closer to a line of the sketch."; return }
+            val line = sketchLineAt(s, x, y) ?: run { toolError = tx(R.string.tap_closer_to_a_line_of); return }
             changeTool(t.copy(revolve = t.revolve.copy(axis = 2, line = line)))
             return
         }
         if (t.tool == SolidTool.Sweep || t.tool == SolidTool.Loft) {
-            val (s, piece) = sketchPieceAt(x, y) ?: run { toolError = "Tap on a sketch's lines."; return }
+            val (s, piece) = sketchPieceAt(x, y) ?: run { toolError = tx(R.string.tap_on_a_sketch_s_lines); return }
             toolError = null
             if (t.tool == SolidTool.Loft) {
-                if (s.profileData().second == 0) { toolError = "${s.label} has no closed shape to loft through."; return }
+                if (s.profileData().second == 0) { toolError = tx(R.string.has_no_closed_shape_to_loft, (s.label)); return }
                 val list = if (s in t.sketches) t.sketches - s else t.sketches + s
                 changeTool(t.copy(sketches = list))
             } else when {
                 t.sketches.isEmpty() || t.sketches.size >= 2 -> {
-                    if (s.profileData().second == 0) { toolError = "${s.label} has no closed shape; tap the profile first."; return }
+                    if (s.profileData().second == 0) { toolError = tx(R.string.has_no_closed_shape_tap_the, (s.label)); return }
                     changeTool(t.copy(sketches = listOf(s), pathPiece = -1))
                 }
-                s === t.sketches[0] -> toolError = "The path has to be in a different sketch from the profile."
-                piece is app.styluscad.sketch.SketchEntity.Circle -> toolError = "A circle can't be a path; use lines, arcs or a spline."
+                s === t.sketches[0] -> toolError = tx(R.string.the_path_has_to_be_in)
+                piece is app.styluscad.sketch.SketchEntity.Circle -> toolError = tx(R.string.a_circle_can_t_be_a)
                 else -> changeTool(t.copy(sketches = t.sketches + s, pathPiece = s.entities.indexOf(piece)))
             }
             return
@@ -1482,13 +1483,13 @@ private fun CadScreen(loadError: String?) {
         scope.launch {
             val sel = Selection.from(withContext(Dispatchers.Default) {
                 NativeCore.select(origin, dir, cam.mmPerPixelAt(cam.target) * 16, t.tool.selectKinds)
-            }) ?: run { toolError = "Tap on a part."; return@launch }
+            }) ?: run { toolError = tx(R.string.tap_on_a_part); return@launch }
             toolError = null
             val current = toolState ?: return@launch
             val sameComponent = current.componentId == 0 || current.componentId == sel.ref.componentId
             when (t.tool) {
                 SolidTool.Fillet, SolidTool.Chamfer, SolidTool.Shell -> {
-                    if (!sameComponent && current.refs.isNotEmpty()) { toolError = "Pick on one component at a time."; return@launch }
+                    if (!sameComponent && current.refs.isNotEmpty()) { toolError = tx(R.string.pick_on_one_component_at_a); return@launch }
                     // Tapping the same edge/face again drops it.
                     val outline = withContext(Dispatchers.Default) { NativeCore.refOutline(sel.ref.encode()) }
                     val existing = current.refs.indexOfFirst { r ->
@@ -1515,7 +1516,7 @@ private fun CadScreen(loadError: String?) {
                     }
                 }
                 SolidTool.Draft -> {
-                    if (!sameComponent && current.refs.isNotEmpty()) { toolError = "Pick on one component at a time."; return@launch }
+                    if (!sameComponent && current.refs.isNotEmpty()) { toolError = tx(R.string.pick_on_one_component_at_a); return@launch }
                     val outline = withContext(Dispatchers.Default) { NativeCore.refOutline(sel.ref.encode()) }
                     val existing = current.refs.indexOfFirst { r ->
                         r.componentId == sel.ref.componentId &&
@@ -1525,14 +1526,14 @@ private fun CadScreen(loadError: String?) {
                     changeTool(current.copy(refs = refs, componentId = sel.ref.componentId))
                 }
                 SolidTool.PressPull -> {
-                    if (!sel.planar) { toolError = "Press/pull works on flat faces."; return@launch }
+                    if (!sel.planar) { toolError = tx(R.string.press_pull_works_on_flat_faces); return@launch }
                     changeTool(current.copy(refs = listOf(sel.ref), componentId = sel.ref.componentId))
                 }
                 SolidTool.Split, SolidTool.Mirror -> changeTool(current.copy(refs = listOf(sel.ref), componentId = sel.ref.componentId))
                 SolidTool.Sweep, SolidTool.Loft -> {}
                 SolidTool.Plane -> {
-                    if (current.option("Base") != "Face") { toolError = "Choose Face as the base to start from a face."; return@launch }
-                    if (!sel.planar) { toolError = "Tap a flat face."; return@launch }
+                    if (current.option("Base") != "Face") { toolError = tx(R.string.choose_face_as_the_base_to); return@launch }
+                    if (!sel.planar) { toolError = tx(R.string.tap_a_flat_face); return@launch }
                     changeTool(current.copy(planeBase = sel.frame, componentId = sel.ref.componentId))
                 }
             }
@@ -1546,7 +1547,7 @@ private fun CadScreen(loadError: String?) {
         seenParams = Design.version
         val broken = (sketcher.finished + listOfNotNull(sketcher.sketch)).count { !it.reevaluate() }
         if (features.isNotEmpty()) rebuild(features, 0, features[0].checkpoint, backToEnd = false)
-        if (broken > 0) sketcher.message = "$broken sketch(es) couldn't follow the new values."
+        if (broken > 0) sketcher.message = tx(R.string.sketch_es_couldn_t_follow_the, (broken))
     }
 
     // ---- Timeline step menu: change, open sketch, delete ----
@@ -1558,9 +1559,9 @@ private fun CadScreen(loadError: String?) {
     fun editStep(index: Int) {
         CrashLog.note("Edit step ${features.getOrNull(index)?.label}")
         stepMenu = -1
-        if (marker in 0..index) { sketcher.message = "That step is rolled back. Roll forward, or roll back to after it, first."; return }
+        if (marker in 0..index) { sketcher.message = tx(R.string.that_step_is_rolled_back_roll); return }
         if (sketcher.active || extrudeSketch != null || moveOpen || jointSettings != null || toolState != null) {
-            sketcher.message = "Finish what's open first."
+            sketcher.message = tx(R.string.finish_what_s_open_first)
             return
         }
         when (val f = features.getOrNull(index) ?: return) {
@@ -1601,19 +1602,19 @@ private fun CadScreen(loadError: String?) {
                             t.fields[2].copy(text = shown(f.counterboreDiameterText, "9")), t.fields[3].copy(text = shown(f.counterboreDepthText, "3")),
                         )
                         changeTool(t.copy(fields = fields, holeFrame = f.frame, editing = index, options = mapOf(
-                            "Depth" to (if (f.depthText.isNotBlank()) "Distance" else "Through all"),
+                            "Depth" to (if (f.depthText.isNotBlank()) "Distance" else tx(R.string.through_all)),
                             "Type" to (if (f.counterboreDiameterText.isNotBlank()) "Counterbore" else "Plain"))))
                     }
                     is PatternFeature -> {
                         val t = ToolState.start(SolidTool.Pattern, f.componentId)
                         val fields = listOf(
                             t.fields[0].copy(text = f.countText),
-                            if (f.round) ToolField("Total angle", f.spacingText, "°")
+                            if (f.round) ToolField(tx(R.string.total_angle), f.spacingText, "°")
                             else t.fields[1].copy(text = Values.showLength(f.spacingText)),
                         )
                         changeTool(t.copy(fields = fields, refs = listOf(f.body), editing = index, options = mapOf(
                             "Type" to (if (f.round) "Round" else "Row"), "Axis" to listOf("X", "Y", "Z")[f.axis],
-                            "Result" to (if (f.join) "Join" else "New bodies"))))
+                            "Result" to (if (f.join) "Join" else tx(R.string.new_bodies)))))
                     }
                     is MoveFeature -> {
                         moveEditing = index
@@ -1625,7 +1626,7 @@ private fun CadScreen(loadError: String?) {
                     is CombineFeature -> {
                         val t = ToolState.start(SolidTool.Combine, f.targetId)
                         changeTool(t.copy(target = Ref(f.targetId, 0, f.targetPoint), refs = f.tools, editing = index, options = mapOf(
-                            "Operation" to listOf("Join", "Cut", "Intersect")[f.operation], "Tools" to (if (f.keepTools) "Keep" else "Use up"))))
+                            "Operation" to listOf("Join", "Cut", "Intersect")[f.operation], "Tools" to (if (f.keepTools) "Keep" else tx(R.string.use_up)))))
                     }
                     is PressPullFeature -> {
                         val t = ToolState.start(SolidTool.PressPull, f.componentId)
@@ -1644,7 +1645,7 @@ private fun CadScreen(loadError: String?) {
                     is MirrorFeature -> {
                         val t = ToolState.start(SolidTool.Mirror, f.componentId)
                         changeTool(t.copy(fields = listOf(t.fields[0].copy(text = Values.showLength(f.offsetText))), refs = listOf(f.body), editing = index,
-                            options = mapOf("Plane" to f.base, "Result" to (if (f.join) "Join" else "New body")),
+                            options = mapOf("Plane" to f.base, "Result" to (if (f.join) "Join" else tx(R.string.new_body))),
                             planeNames = features.take(index).filterIsInstance<PlaneFeature>().map { it.label }))
                     }
                     is SweepFeature -> {
@@ -1661,7 +1662,7 @@ private fun CadScreen(loadError: String?) {
                         changeTool(t.copy(fields = listOf(t.fields[0].copy(text = Values.showLength(f.offsetText)), t.fields[1].copy(text = f.angleText)),
                             options = mapOf("Base" to f.base), planeBase = if (f.base == "Face") f.baseFrame else null, editing = index))
                     }
-                    else -> { cancelEdit(); sketcher.message = "This step has no values to change." }
+                    else -> { cancelEdit(); sketcher.message = tx(R.string.this_step_has_no_values_to) }
                 }
             }
         }
@@ -1672,18 +1673,18 @@ private fun CadScreen(loadError: String?) {
         stepMenu = -1
         val f = features.getOrNull(index) ?: return
         if (sketcher.active || extrudeSketch != null || moveOpen || jointSettings != null || toolState != null) {
-            sketcher.message = "Finish what's open first."
+            sketcher.message = tx(R.string.finish_what_s_open_first)
             return
         }
         scope.launch {
             val model = withContext(Dispatchers.Default) {
                 if (f.checkpoint > 0 && NativeCore.restoreCheckpoint(f.checkpoint)) NativeCore.currentModel() else null
             }
-            if (model == null) { sketcher.message = "Can't roll back to there; the design from that point isn't available."; return@launch }
+            if (model == null) { sketcher.message = tx(R.string.can_t_roll_back_to_there); return@launch }
             marker = index
             refreshComponents()
             viewer?.setModel(model, fit = false)
-            sketcher.message = "Rolled back. New steps go in here; tap Roll forward to bring the rest back."
+            sketcher.message = tx(R.string.rolled_back_new_steps_go_in)
         }
     }
 
@@ -1701,7 +1702,7 @@ private fun CadScreen(loadError: String?) {
     fun toggleSuppress(index: Int) {
         stepMenu = -1
         val f = features.getOrNull(index) ?: return
-        if (f is SketchFeature) { sketcher.message = "Sketches can't be switched off; switch off the steps that use them."; return }
+        if (f is SketchFeature) { sketcher.message = tx(R.string.sketches_can_t_be_switched_off); return }
         val list = features.toMutableList().also { it[index] = f.suppressedCopy(!f.suppressed) }
         if (marker in 0..index) { rememberDesign(); features = list; return } // not applied anyway
         scope.launch { rebuild(list, index, f.checkpoint, backToEnd = false) }
@@ -1711,11 +1712,11 @@ private fun CadScreen(loadError: String?) {
         stepMenu = -1
         val f = features.getOrNull(index) ?: return
         if (f is SketchFeature && features.drop(index + 1).any { it.sketch === f.sketch }) {
-            sketcher.message = "A later step uses this sketch. Delete that step first."
+            sketcher.message = tx(R.string.a_later_step_uses_this_sketch)
             return
         }
         if (sketcher.active || extrudeSketch != null || moveOpen || jointSettings != null || toolState != null) {
-            sketcher.message = "Finish what's open first."
+            sketcher.message = tx(R.string.finish_what_s_open_first)
             return
         }
         if (marker in 0..index) {
@@ -1741,9 +1742,9 @@ private fun CadScreen(loadError: String?) {
             val raw = withContext(Dispatchers.Default) { NativeCore.checkFit() }
             val lines = raw.lines().filter { it.isNotBlank() }.map { line ->
                 val f = line.split('\t')
-                Values.convertText("${f[0]} and ${f[1]} overlap by ${app.styluscad.sketch.formatValue(f[2].toDouble())} mm³")
+                Values.convertText(tx(R.string.and_overlap_by_mm, (f[0]), (f[1]), (app.styluscad.sketch.formatValue(f[2].toDouble()))))
             }
-            fitResult = if (lines.isEmpty()) "No components overlap." else lines.joinToString("\n")
+            fitResult = if (lines.isEmpty()) tx(R.string.no_components_overlap) else lines.joinToString("\n")
         }
     }
 
@@ -1763,14 +1764,14 @@ private fun CadScreen(loadError: String?) {
             delay(60)
             val wantFins = settings.supports
             val values = settings.supportValues()
-            if (wantFins) busy = "Building support fins…"
+            if (wantFins) busy = tx(R.string.building_support_fins)
             val result = withContext(Dispatchers.Default) {
                 val info = NativeCore.printView(true, settings.rot, settings.threshold)
                 val model = NativeCore.currentModel()
                 val over = NativeCore.overhangVertices() to NativeCore.overhangIndices()
                 var error: String? = null
                 if (wantFins) {
-                    error = if (values == null) "One of the fin values isn't a number."
+                    error = if (values == null) tx(R.string.one_of_the_fin_values_isn)
                     else NativeCore.printSupports(values, settings.only.flatMap { it.toList() }.toDoubleArray()).ifEmpty { null }
                 } else NativeCore.printClearSupports()
                 val fins = NativeCore.supportVertices() to NativeCore.supportIndices()
@@ -1788,10 +1789,10 @@ private fun CadScreen(loadError: String?) {
     fun enterPrint() {
         CrashLog.note("Print section")
         if (sketcher.active || extrudeSketch != null || moveOpen || jointSettings != null || toolState != null || editEndCp != 0) {
-            sketcher.message = "Finish what's open first."
+            sketcher.message = tx(R.string.finish_what_s_open_first)
             return
         }
-        if (components.none { it.bodies > 0 }) { sketcher.message = "There's no part to print yet."; return }
+        if (components.none { it.bodies > 0 }) { sketcher.message = tx(R.string.there_s_no_part_to_print); return }
         toolTab = "Print"
         printMode = true
         printPick = PrintPick.None
@@ -1819,7 +1820,7 @@ private fun CadScreen(loadError: String?) {
             val sel = Selection.from(withContext(Dispatchers.Default) {
                 NativeCore.select(origin, dir, cam.mmPerPixelAt(cam.target) * 12, 1)
             })
-            if (sel == null || sel.ref.componentId < 0) { printError = "Tap the part."; return@launch }
+            if (sel == null || sel.ref.componentId < 0) { printError = tx(R.string.tap_the_part); return@launch }
             printError = null
             when (printPick) {
                 PrintPick.FaceDown -> {
@@ -1870,7 +1871,7 @@ private fun CadScreen(loadError: String?) {
                     }
                 }
             },
-            modifier = Modifier.fillMaxSize().semantics { contentDescription = "3D view. One finger turns, two fingers pan and zoom, double-tap fits the model." },
+            modifier = Modifier.fillMaxSize().semantics { contentDescription = tx(R.string.n_3d_view_one_finger_turns_two) },
         )
 
         // Sketches are drawn over the 3D view, in the same pixel space.
@@ -1961,7 +1962,7 @@ private fun CadScreen(loadError: String?) {
                         jointSettings != null -> cancelJoint()
                         moveOpen -> cancelMove()
                     }
-                    sketcher.message = "Cancelled. Undo again to undo the last step."
+                    sketcher.message = tx(R.string.cancelled_undo_again_to_undo_the)
                     return
                 }
                 if (sketcher.active) sketcher.undo()
@@ -1971,7 +1972,7 @@ private fun CadScreen(loadError: String?) {
                     val result = withContext(Dispatchers.Default) { NativeCore.undoTo(snap0.engineMark) }
                     if (result < 0) {
                         designHistory.clear()
-                        sketcher.message = "Can't undo further back than this."
+                        sketcher.message = tx(R.string.can_t_undo_further_back_than)
                         return@launch
                     }
                     if (result == 1) withContext(Dispatchers.Default) { NativeCore.currentModel() }?.let { viewer?.setModel(it, fit = false) }
@@ -2074,7 +2075,7 @@ private fun CadScreen(loadError: String?) {
                         sketcher.clearAll(); sketchOwner.clear()
                         refreshComponents()
                         viewer?.setModel(model)
-                        modelName = "Test bracket"
+                        modelName = tx(R.string.test_bracket)
                         features = listOf(TestPartFeature(cp))
                         marker = -1
                     }
@@ -2088,13 +2089,13 @@ private fun CadScreen(loadError: String?) {
                     if (printMode) exitPrint()
                     when {
                         designKind != DesignKind.Assembly ->
-                            sketcher.message = "Inserting components needs an Assembly design: ≡ › New design… › Assembly."
-                        sketcher.active -> sketcher.message = "Finish the sketch first."
+                            sketcher.message = tx(R.string.inserting_components_needs_an_assembly_d)
+                        sketcher.active -> sketcher.message = tx(R.string.finish_the_sketch_first)
                         else -> insertFile.launch(arrayOf("*/*"))
                     }
                 },
                 onSave = { saveProject(askWhere = false) },
-                onSaveAs = { menuOpen = false; if (sketcher.active) sketcher.message = "Finish the sketch before saving." else { saveAsMode = true; exportAsk = ExportFormat.Step } },
+                onSaveAs = { menuOpen = false; if (sketcher.active) sketcher.message = tx(R.string.finish_the_sketch_before_saving) else { saveAsMode = true; exportAsk = ExportFormat.Step } },
                 onNewDesign = { menuOpen = false; if (printMode) exitPrint(); guardUnsaved { newDesignOpen = true } },
                 printMode = printMode,
                 onPrintMode = { on -> if (on && !printMode) enterPrint() else if (!on && printMode) exitPrint() },
@@ -2104,7 +2105,7 @@ private fun CadScreen(loadError: String?) {
                 onUndo = { undoAction() },
                 onRedo = { sketcher.redo() },
                 planeMenuOpen = planeMenuOpen,
-                onSketch = { if (printMode) sketcher.message = "Switch to Design to sketch." else planeMenuOpen = true },
+                onSketch = { if (printMode) sketcher.message = tx(R.string.switch_to_design_to_sketch) else planeMenuOpen = true },
                 onPlaneMenuDismiss = { planeMenuOpen = false },
                 onPlane = { startSketch(it) },
                 constructionPlanes = features.filterIsInstance<PlaneFeature>().map { it.label },
@@ -2112,7 +2113,7 @@ private fun CadScreen(loadError: String?) {
                     planeMenuOpen = false
                     val pf = features.filterIsInstance<PlaneFeature>().firstOrNull { it.label == name }
                     val frame = pf?.frame()
-                    if (pf == null || frame == null) sketcher.message = "That plane's values don't work out."
+                    if (pf == null || frame == null) sketcher.message = tx(R.string.that_plane_s_values_don_t)
                     else scope.launch {
                         withContext(Dispatchers.Default) { NativeCore.setActiveComponent(pf.componentId) }
                         refreshComponents()
@@ -2124,8 +2125,8 @@ private fun CadScreen(loadError: String?) {
                 },
                 onFacePlane = {
                     planeMenuOpen = false
-                    if (components.none { it.bodies > 0 }) sketcher.message = "There's no part to sketch on yet."
-                    else { facePick = true; sketcher.message = "Tap a flat face to sketch on." }
+                    if (components.none { it.bodies > 0 }) sketcher.message = tx(R.string.there_s_no_part_to_sketch)
+                    else { facePick = true; sketcher.message = tx(R.string.tap_a_flat_face_to_sketch) }
                 },
                 onFinishSketch = { finishSketch() },
                 onFingerDraw = { fingerDraw = !fingerDraw },
@@ -2147,7 +2148,7 @@ private fun CadScreen(loadError: String?) {
                     onOrbit = { dx, dy -> viewer?.orbitBy(dx, dy) },
                 )
                 Box {
-                    BarButton(p, "Views ▾", enabled = true) { viewsMenuOpen = true }
+                    BarButton(p, tx(R.string.views), enabled = true) { viewsMenuOpen = true }
                     DropdownMenu(expanded = viewsMenuOpen, onDismissRequest = { viewsMenuOpen = false }) {
                         val views = listOf(
                             "Home" to StandardView.Home, "Front" to StandardView.Front, "Back" to StandardView.Back,
@@ -2158,14 +2159,14 @@ private fun CadScreen(loadError: String?) {
                             DropdownMenuItem(text = { Text(label) }, onClick = { viewsMenuOpen = false; viewer?.showView(view) })
                         }
                         val steps = listOf(
-                            "Turn 90° left" to ViewStep.Left, "Turn 90° right" to ViewStep.Right,
-                            "Turn 90° up" to ViewStep.Up, "Turn 90° down" to ViewStep.Down,
+                            tx(R.string.turn_90_left) to ViewStep.Left, tx(R.string.turn_90_right) to ViewStep.Right,
+                            tx(R.string.turn_90_up) to ViewStep.Up, tx(R.string.turn_90_down) to ViewStep.Down,
                         )
                         steps.forEach { (label, step) ->
                             DropdownMenuItem(text = { Text(label) }, onClick = { viewsMenuOpen = false; viewer?.stepView(step) })
                         }
-                        DropdownMenuItem(text = { Text("Fit to screen") }, onClick = { viewsMenuOpen = false; viewer?.fitView() })
-                        DropdownMenuItem(text = { Text(if (section.on) "Section view (on)…" else "Section view…") },
+                        DropdownMenuItem(text = { Text(tx(R.string.fit_to_screen)) }, onClick = { viewsMenuOpen = false; viewer?.fitView() })
+                        DropdownMenuItem(text = { Text(if (section.on) tx(R.string.section_view_on) else tx(R.string.section_view)) },
                             onClick = { viewsMenuOpen = false; sectionOpen = true; applySection(section.copy(on = true)) })
                     }
                 }
@@ -2208,7 +2209,7 @@ private fun CadScreen(loadError: String?) {
                     onDelete = { id ->
                         scope.launch {
                             val error = addStep(DeleteComponentFeature(id, componentName(id)))
-                            if (error.isNotEmpty()) sketcher.message = "The last component can't be deleted."
+                            if (error.isNotEmpty()) sketcher.message = tx(R.string.the_last_component_can_t_be)
                         }
                     },
                     joints = joints.map { j -> "${j.kind.label}: ${componentName(j.movingId)} → ${componentName(j.fixedId)}" },
@@ -2223,7 +2224,7 @@ private fun CadScreen(loadError: String?) {
             // Left: sketch tools
             // The toolbox: Sketch, Solid and Print tabs in one fold-open panel.
             Box(Modifier.align(Alignment.CenterStart)) {
-                if (!leftOpen) EdgeHandle(p, "›", "Open the toolbox", leftEdge = true) { leftOpen = true }
+                if (!leftOpen) EdgeHandle(p, "›", tx(R.string.open_the_toolbox), leftEdge = true) { leftOpen = true }
                 AnimatedVisibility(leftOpen, enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }) {
                     val idle = !sketcher.active && extrudeSketch == null && !moveOpen && jointSettings == null &&
                         toolState == null && editEndCp == 0
@@ -2261,9 +2262,9 @@ private fun CadScreen(loadError: String?) {
                             }
                         },
                         note = when (tab) {
-                            "Sketch" -> if (sketcher.active) "Pen draws; the rest work by tapping" else "Start a sketch (top bar) first"
-                            "Print" -> "Turn the part, see overhangs, add support fins and export as printed. The print setup panel is open."
-                            else -> if (hasBodies || canExtrude) "Tap a tool, then the model" else "Finish a sketch first"
+                            "Sketch" -> if (sketcher.active) tx(R.string.pen_draws_the_rest_work_by) else tx(R.string.start_a_sketch_top_bar_first)
+                            "Print" -> tx(R.string.turn_the_part_see_overhangs_add)
+                            else -> if (hasBodies || canExtrude) tx(R.string.tap_a_tool_then_the_model) else tx(R.string.finish_a_sketch_first)
                         },
                         onSelect = { label ->
                             if (tab == "Sketch") {
@@ -2282,7 +2283,7 @@ private fun CadScreen(loadError: String?) {
             if (sketcher.sketch == null) {
                 Text(
                     "${designKind.label} · active: ${activeComponent?.name ?: "-"} · " +
-                        when (bodyCount) { 0 -> "no bodies yet"; 1 -> "1 body"; else -> "$bodyCount bodies" },
+                        when (bodyCount) { 0 -> tx(R.string.no_bodies_yet); 1 -> tx(R.string.n_1_body); else -> "$bodyCount bodies" },
                     color = p.muted, fontSize = 12.sp,
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = 80.dp),
                 )
@@ -2292,11 +2293,11 @@ private fun CadScreen(loadError: String?) {
             sketcher.sketch?.let { sk ->
                 val dof = sk.degreesOfFreedom
                 val done = dof == 0 && sk.entities.isNotEmpty()
-                val what = if (sketcher.editOf != null) "Editing sketch on ${sk.label}" else "Sketch on ${sk.label}"
+                val what = if (sketcher.editOf != null) tx(R.string.editing_sketch_on, (sk.label)) else tx(R.string.sketch_on, (sk.label))
                 val status = when {
-                    sk.entities.isEmpty() -> "$what · draw with the pen"
-                    done -> "$what · fully constrained"
-                    else -> "$what · ${sketcher.tool.label} · $dof degrees of freedom left"
+                    sk.entities.isEmpty() -> tx(R.string.draw_with_the_pen, (what))
+                    done -> tx(R.string.fully_constrained, (what))
+                    else -> tx(R.string.degrees_of_freedom_left, (what), (sketcher.tool.label), (dof))
                 }
                 Surface(
                     color = p.panel, shape = RoundedCornerShape(10.dp),
@@ -2356,8 +2357,8 @@ private fun CadScreen(loadError: String?) {
                         .background(p.panel, shape).border(1.5.dp, p.accent, shape).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Section view", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Shows the model cut open. Nothing is changed.", color = p.muted, fontSize = 12.sp)
+                    Text(tx(R.string.section_view_2), color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tx(R.string.shows_the_model_cut_open_nothing), color = p.muted, fontSize = 12.sp)
                     app.styluscad.feature.SectionOptions(section.axis, section.flip, sketchColors,
                         onAxis = { applySection(section.copy(axis = it)) }, onFlip = { applySection(section.copy(flip = it)) })
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2367,7 +2368,7 @@ private fun CadScreen(loadError: String?) {
                         onKey = { key -> applySection(section.copy(offsetText = padInput(section.offsetText, section.fresh, key), fresh = false)) },
                         onCancel = { sectionOpen = false; applySection(section.copy(on = false)) },
                         onDone = { sectionOpen = false }, doneLabel = "Keep")
-                    Text("Cancel turns the section off.", color = p.muted, fontSize = 11.sp)
+                    Text(tx(R.string.cancel_turns_the_section_off), color = p.muted, fontSize = 11.sp)
                 }
             }
 
@@ -2388,8 +2389,8 @@ private fun CadScreen(loadError: String?) {
             }
 
             if (!compact) Text(
-                if (sketcher.active) "Pen: draw · tap a dimension box to type a value · 2 fingers: pan and zoom"
-                else "1 finger: orbit · 2 fingers: pan and zoom · double-tap: fit",
+                if (sketcher.active) tx(R.string.pen_draw_tap_a_dimension_box)
+                else tx(R.string.n_1_finger_orbit_2_fingers_pan),
                 color = p.muted, fontSize = 12.sp,
                 modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
             )
@@ -2415,7 +2416,7 @@ private fun CadScreen(loadError: String?) {
 
             if (moveOpen) {
                 MovePanel(
-                    title = (if (moveEditing >= 0) "Change move · " else "Move · ") + componentName(moveTargetId ?: 0),
+                    title = (if (moveEditing >= 0) tx(R.string.change_move) else tx(R.string.move)) + componentName(moveTargetId ?: 0),
                     settings = moveSettings,
                     error = moveError,
                     colors = sketchColors,
@@ -2434,7 +2435,7 @@ private fun CadScreen(loadError: String?) {
             extrudeSketch?.let { sk ->
                 val number = sketcher.finished.indexOf(sk) + 1
                 ExtrudePanel(
-                    title = (if (extrudeEditing >= 0) "Change " else "") + "Extrude · Sketch $number (${sk.shortName})",
+                    title = (if (extrudeEditing >= 0) "Change " else "") + tx(R.string.extrude_sketch, (number), (sk.shortName)),
                     operations = allowedOperations(designKind, bodyCount),
                     settings = extrudeSettings,
                     error = extrudeError,
@@ -2465,7 +2466,7 @@ private fun CadScreen(loadError: String?) {
 
             if (loadError != null) {
                 Text(
-                    "Native core failed to load:\n$loadError",
+                    tx(R.string.native_core_failed_to_load, (loadError)),
                     color = Color(0xFFFF9F43), fontSize = 15.sp,
                     modifier = Modifier.align(Alignment.Center).padding(32.dp),
                 )
@@ -2502,43 +2503,43 @@ private fun CadScreen(loadError: String?) {
         restoreOffer?.let { (name, time) ->
             AlertDialog(
                 onDismissRequest = {},
-                title = { Text("Bring back your unsaved design?") },
+                title = { Text(tx(R.string.bring_back_your_unsaved_design)) },
                 text = { Text("\"$name\" wasn't saved when the app last closed${if (time.isNotEmpty()) " (autosaved $time)" else ""}.") },
                 confirmButton = {
                     TextButton(onClick = {
                         restoreOffer = null
                         if (loadError == null) openProject(Uri.fromFile(autosaveFile), "$name.${ProjectFile.EXTENSION}", restored = true)
-                    }) { Text("Restore") }
+                    }) { Text(tx(R.string.restore)) }
                 },
-                dismissButton = { TextButton(onClick = { restoreOffer = null; dropAutosave() }) { Text("Discard") } },
+                dismissButton = { TextButton(onClick = { restoreOffer = null; dropAutosave() }) { Text(tx(R.string.discard)) } },
             )
         }
         if (meshOffer) AlertDialog(
             onDismissRequest = { meshOffer = false },
-            title = { Text("Make this mesh a solid?") },
-            text = { Text("An STL is only triangles, so it can't be edited. Making it a solid joins the flat parts into faces you can sketch on, cut and fillet, and export as STEP. Large meshes (over 40,000 triangles) need reducing first.") },
-            confirmButton = { TextButton(onClick = { meshToSolid() }) { Text("Make solid") } },
-            dismissButton = { TextButton(onClick = { meshOffer = false }) { Text("Keep as mesh") } },
+            title = { Text(tx(R.string.make_this_mesh_a_solid)) },
+            text = { Text(tx(R.string.an_stl_is_only_triangles_so)) },
+            confirmButton = { TextButton(onClick = { meshToSolid() }) { Text(tx(R.string.make_solid)) } },
+            dismissButton = { TextButton(onClick = { meshOffer = false }) { Text(tx(R.string.keep_as_mesh)) } },
         )
         features.getOrNull(confirmDelete)?.let { step ->
             AlertDialog(
                 onDismissRequest = { confirmDelete = -1 },
-                title = { Text("Delete \"${step.shownLabel}\"?") },
-                text = { Text("Steps after it that are built on it may fail.") },
-                confirmButton = { TextButton(onClick = { val i = confirmDelete; confirmDelete = -1; deleteStep(i) }) { Text("Delete", color = Color(0xFFE5534B)) } },
-                dismissButton = { TextButton(onClick = { confirmDelete = -1 }) { Text("Cancel") } },
+                title = { Text(tx(R.string.delete, (step.shownLabel))) },
+                text = { Text(tx(R.string.steps_after_it_that_are_built)) },
+                confirmButton = { TextButton(onClick = { val i = confirmDelete; confirmDelete = -1; deleteStep(i) }) { Text(tx(R.string.delete_2), color = Color(0xFFE5534B)) } },
+                dismissButton = { TextButton(onClick = { confirmDelete = -1 }) { Text(tx(R.string.cancel)) } },
             )
         }
         features.getOrNull(renaming)?.let { step ->
             var name by remember(renaming) { mutableStateOf(step.customName ?: "") }
             AlertDialog(
                 onDismissRequest = { renaming = -1 },
-                title = { Text("Rename ${step.label}") },
+                title = { Text(tx(R.string.rename, (step.label))) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         androidx.compose.material3.OutlinedTextField(name, { name = it.take(40) }, singleLine = true,
                             placeholder = { Text(step.label) }, modifier = Modifier.fillMaxWidth())
-                        Text("Leave it empty to go back to \"${step.label}\".", fontSize = 12.sp)
+                        Text(tx(R.string.leave_it_empty_to_go_back, (step.label)), fontSize = 12.sp)
                     }
                 },
                 confirmButton = {
@@ -2548,9 +2549,9 @@ private fun CadScreen(loadError: String?) {
                             rememberDesign()
                             features = features.toMutableList().also { it[i] = f.renamed(name) }
                         }
-                    }) { Text("OK") }
+                    }) { Text(tx(R.string.ok)) }
                 },
-                dismissButton = { TextButton(onClick = { renaming = -1 }) { Text("Cancel") } },
+                dismissButton = { TextButton(onClick = { renaming = -1 }) { Text(tx(R.string.cancel)) } },
             )
         }
         exportAsk?.let { first ->
@@ -2566,25 +2567,25 @@ private fun CadScreen(loadError: String?) {
             val clean = name.trim().removeSuffix(".$ending").filter { it.isLetterOrDigit() || it in " ._-" }.trim()
             AlertDialog(
                 onDismissRequest = { exportAsk = null },
-                title = { Text(if (saveAsMode) "Save as" else "Export") },
+                title = { Text(if (saveAsMode) tx(R.string.save_as) else "Export") },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         app.styluscad.feature.Label("Format", sketchColors)
                         app.styluscad.feature.Segmented(labels, chosen, sketchColors) { chosen = it }
-                        Text(if (asProject) "Stylus CAD project (.stcad): everything stays editable — timeline, sketches, parameters. Opens only in Stylus CAD." else when (format) {
-                            ExportFormat.Step -> "STEP: exact solid, for Fusion and other CAD."
-                            ExportFormat.Stl -> "STL: triangle mesh, for any slicer."
-                            ExportFormat.ThreeMf -> "3MF: mesh with units, for modern slicers."
-                            ExportFormat.Obj -> "OBJ: mesh for 3D and render apps."
+                        Text(if (asProject) tx(R.string.stylus_cad_project_stcad_everything_stay) else when (format) {
+                            ExportFormat.Step -> tx(R.string.step_exact_solid_for_fusion_and)
+                            ExportFormat.Stl -> tx(R.string.stl_triangle_mesh_for_any_slicer)
+                            ExportFormat.ThreeMf -> tx(R.string.n_3mf_mesh_with_units_for_modern)
+                            ExportFormat.Obj -> tx(R.string.obj_mesh_for_3d_and_render)
                         }, fontSize = 12.sp)
                         app.styluscad.feature.Label("Name", sketchColors)
                         androidx.compose.material3.OutlinedTextField(name, { name = it.take(60) }, singleLine = true,
                             suffix = { Text(".$ending") }, modifier = Modifier.fillMaxWidth())
                         app.styluscad.feature.Label("Where", sketchColors)
                         val here = app.styluscad.model.AppSettings.saveLocationLabel()
-                        app.styluscad.feature.Segmented(listOf(here, "Choose…"), if (choose) "Choose…" else here, sketchColors) { choose = it == "Choose…" }
-                        Text(if (choose) "You pick the folder (phone, SD card or a cloud app) after tapping Export."
-                            else "The default place can be changed in Settings.", fontSize = 12.sp)
+                        app.styluscad.feature.Segmented(listOf(here, tx(R.string.choose)), if (choose) tx(R.string.choose) else here, sketchColors) { choose = it == tx(R.string.choose) }
+                        Text(if (choose) tx(R.string.you_pick_the_folder_phone_sd)
+                            else tx(R.string.the_default_place_can_be_changed), fontSize = 12.sp)
                     }
                 },
                 confirmButton = {
@@ -2600,21 +2601,21 @@ private fun CadScreen(loadError: String?) {
                         } else doExport(format, clean, choose)
                     }) { Text(if (asProject) "Save" else "Export") }
                 },
-                dismissButton = { TextButton(onClick = { exportAsk = null }) { Text("Cancel") } },
+                dismissButton = { TextButton(onClick = { exportAsk = null }) { Text(tx(R.string.cancel)) } },
             )
         }
         unsavedAsk?.let { action ->
             AlertDialog(
                 onDismissRequest = { unsavedAsk = null },
-                title = { Text("Save changes to \"$modelName\"?") },
-                text = { Text("The design has changes that aren't saved.") },
+                title = { Text(tx(R.string.save_changes_to, (modelName))) },
+                text = { Text(tx(R.string.the_design_has_changes_that_aren)) },
                 confirmButton = {
-                    TextButton(onClick = { unsavedAsk = null; afterSave = action; saveProject(askWhere = false) }) { Text("Save") }
+                    TextButton(onClick = { unsavedAsk = null; afterSave = action; saveProject(askWhere = false) }) { Text(tx(R.string.save)) }
                 },
                 dismissButton = {
                     Row {
-                        TextButton(onClick = { unsavedAsk = null; dropAutosave(); action() }) { Text("Don't save") }
-                        TextButton(onClick = { unsavedAsk = null }) { Text("Cancel") }
+                        TextButton(onClick = { unsavedAsk = null; dropAutosave(); action() }) { Text(tx(R.string.don_t_save)) }
+                        TextButton(onClick = { unsavedAsk = null }) { Text(tx(R.string.cancel)) }
                     }
                 },
             )
@@ -2636,8 +2637,8 @@ private fun CadScreen(loadError: String?) {
         fitResult?.let { text ->
             AlertDialog(
                 onDismissRequest = { fitResult = null },
-                confirmButton = { TextButton(onClick = { fitResult = null }) { Text("OK") } },
-                title = { Text("Fit check") },
+                confirmButton = { TextButton(onClick = { fitResult = null }) { Text(tx(R.string.ok)) } },
+                title = { Text(tx(R.string.fit_check)) },
                 text = { Text(text) },
             )
         }
@@ -2645,8 +2646,8 @@ private fun CadScreen(loadError: String?) {
             AlertDialog(
                 onDismissRequest = { newDesignOpen = false },
                 confirmButton = {},
-                dismissButton = { TextButton(onClick = { newDesignOpen = false }) { Text("Cancel") } },
-                title = { Text("New design") },
+                dismissButton = { TextButton(onClick = { newDesignOpen = false }) { Text(tx(R.string.cancel)) } },
+                title = { Text(tx(R.string.new_design)) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         DesignKind.entries.forEach { kind ->
@@ -2689,8 +2690,8 @@ private fun CadScreen(loadError: String?) {
         importError?.let { message ->
             AlertDialog(
                 onDismissRequest = { importError = null },
-                confirmButton = { TextButton(onClick = { importError = null }) { Text("OK") } },
-                title = { Text("That didn't work") },
+                confirmButton = { TextButton(onClick = { importError = null }) { Text(tx(R.string.ok)) } },
+                title = { Text(tx(R.string.that_didn_t_work)) },
                 text = { Text(message) },
             )
         }
@@ -2752,29 +2753,29 @@ private fun TopBar(
             Box {
                 BarButton(p, "≡", enabled = true, onClick = onMenu)
                 DropdownMenu(expanded = menuOpen, onDismissRequest = onMenuDismiss) {
-                    DropdownMenuItem(text = { Text("New design…") }, onClick = onNewDesign)
-                    DropdownMenuItem(text = { Text("Open… (project, STEP, STL)") }, onClick = onOpenFile)
+                    DropdownMenuItem(text = { Text(tx(R.string.new_design_2)) }, onClick = onNewDesign)
+                    DropdownMenuItem(text = { Text(tx(R.string.open_project_step_stl)) }, onClick = onOpenFile)
                     // Recent files: the last few opened or saved, newest first.
                     app.styluscad.model.AppSettings.recent.take(5).forEach { (u, name) ->
                         DropdownMenuItem(text = { Text("   $name", maxLines = 1) }, onClick = { onOpenRecent(u) })
                     }
-                    DropdownMenuItem(text = { Text("Insert component… (project, STEP)") }, onClick = onInsert)
-                    DropdownMenuItem(text = { Text("Save project") }, onClick = onSave)
-                    DropdownMenuItem(text = { Text("Save as…") }, onClick = onSaveAs)
-                    DropdownMenuItem(text = { Text("Export…") }, onClick = onExport)
-                    DropdownMenuItem(text = { Text("Settings…") }, onClick = onSettings)
-                    DropdownMenuItem(text = { Text("Show test bracket") }, onClick = onTestPart)
-                    DropdownMenuItem(text = { Text("Engine check") }, onClick = onEngineCheck)
-                    DropdownMenuItem(text = { Text("Help") }, onClick = onHelp)
-                    DropdownMenuItem(text = { Text("What's new") }, onClick = onPatchNotes)
-                    DropdownMenuItem(text = { Text("Error log…") }, onClick = onErrorLog)
+                    DropdownMenuItem(text = { Text(tx(R.string.insert_component_project_step)) }, onClick = onInsert)
+                    DropdownMenuItem(text = { Text(tx(R.string.save_project)) }, onClick = onSave)
+                    DropdownMenuItem(text = { Text(tx(R.string.save_as_2)) }, onClick = onSaveAs)
+                    DropdownMenuItem(text = { Text(tx(R.string.export)) }, onClick = onExport)
+                    DropdownMenuItem(text = { Text(tx(R.string.settings)) }, onClick = onSettings)
+                    DropdownMenuItem(text = { Text(tx(R.string.show_test_bracket)) }, onClick = onTestPart)
+                    DropdownMenuItem(text = { Text(tx(R.string.engine_check)) }, onClick = onEngineCheck)
+                    DropdownMenuItem(text = { Text(tx(R.string.help)) }, onClick = onHelp)
+                    DropdownMenuItem(text = { Text(tx(R.string.what_s_new)) }, onClick = onPatchNotes)
+                    DropdownMenuItem(text = { Text(tx(R.string.error_log)) }, onClick = onErrorLog)
                 }
             }
             // Our logo: the version made for the current background.
             if (!compact) {
                 androidx.compose.foundation.Image(
                     painter = androidx.compose.ui.res.painterResource(if (dark) R.drawable.logo_dark else R.drawable.logo),
-                    contentDescription = "Stylus CAD",
+                    contentDescription = tx(R.string.stylus_cad),
                     modifier = Modifier.padding(start = 4.dp).size(32.dp),
                 )
                 Text(title, color = p.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
@@ -2785,17 +2786,17 @@ private fun TopBar(
             BarButton(p, "Redo", enabled = canRedo, onClick = onRedo)
             Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(28.dp).background(p.border))
             if (sketching) {
-                BarButton(p, "Finish sketch", enabled = true, highlighted = true, onClick = onFinishSketch)
+                BarButton(p, tx(R.string.finish_sketch), enabled = true, highlighted = true, onClick = onFinishSketch)
             } else {
                 Box {
                     BarButton(p, "Sketch", enabled = true, onClick = onSketch)
                     DropdownMenu(expanded = planeMenuOpen, onDismissRequest = onPlaneMenuDismiss) {
                         SketchPlane.entries.forEach { plane ->
-                            DropdownMenuItem(text = { Text("Sketch on ${plane.label}") }, onClick = { onPlane(plane) })
+                            DropdownMenuItem(text = { Text(tx(R.string.sketch_on, (plane.label))) }, onClick = { onPlane(plane) })
                         }
-                        DropdownMenuItem(text = { Text("Sketch on a face… (tap it)") }, onClick = onFacePlane)
+                        DropdownMenuItem(text = { Text(tx(R.string.sketch_on_a_face_tap_it)) }, onClick = onFacePlane)
                         constructionPlanes.forEach { name ->
-                            DropdownMenuItem(text = { Text("Sketch on $name") }, onClick = { onConstructionPlane(name) })
+                            DropdownMenuItem(text = { Text(tx(R.string.sketch_on, (name))) }, onClick = { onConstructionPlane(name) })
                         }
                     }
                 }
@@ -2805,13 +2806,13 @@ private fun TopBar(
                 Box {
                     BarButton(p, "⋯", enabled = true) { moreOpen = true }
                     DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                        DropdownMenuItem(text = { Text("Parameters") }, onClick = { moreOpen = false; onParameters() })
-                        DropdownMenuItem(text = { Text(if (fingerDraw) "Finger draw: on" else "Finger draw: off") },
+                        DropdownMenuItem(text = { Text(tx(R.string.parameters)) }, onClick = { moreOpen = false; onParameters() })
+                        DropdownMenuItem(text = { Text(if (fingerDraw) tx(R.string.finger_draw_on) else tx(R.string.finger_draw_off)) },
                             onClick = { moreOpen = false; onFingerDraw() })
                     }
                 }
             } else {
-                BarButton(p, "Finger draw", enabled = true, highlighted = fingerDraw, onClick = onFingerDraw)
+                BarButton(p, tx(R.string.finger_draw), enabled = true, highlighted = fingerDraw, onClick = onFingerDraw)
                 BarButton(p, "Parameters", enabled = true, onClick = onParameters)
             }
         }
@@ -2940,7 +2941,7 @@ private fun ToolDrawer(
                     ToolRow(p, tool, tool in enabled, tool == selected, indent = true) { onSelect(tool) }
                 }
             }
-            Text("$note · long-press a tool for help", color = p.muted, fontSize = 10.sp, modifier = Modifier.padding(4.dp))
+            Text(tx(R.string.long_press_a_tool_for_help, (note)), color = p.muted, fontSize = 10.sp, modifier = Modifier.padding(4.dp))
         }
         }
     }
@@ -2997,7 +2998,7 @@ private fun TimelineBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.clickable(onClickLabel = "Timeline", onClick = onToggle).padding(4.dp)) {
-                Text(if (open) "TIMELINE ▾" else "TIMELINE ▸", color = p.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (open) tx(R.string.timeline) else tx(R.string.timeline_2), color = p.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
             if (open) {
                 Row(
@@ -3032,13 +3033,13 @@ private fun TimelineBar(
                             DropdownMenu(expanded = menuIndex == i, onDismissRequest = onDismissMenu) {
                                 step.error?.let { DropdownMenuItem(text = { Text(it, color = failed, fontSize = 13.sp) }, onClick = onDismissMenu) }
                                 when {
-                                    step is SketchFeature -> DropdownMenuItem(text = { Text("Edit sketch") }, onClick = { onEdit(i) })
-                                    step.editable -> DropdownMenuItem(text = { Text("Edit values") }, onClick = { onEdit(i) })
+                                    step is SketchFeature -> DropdownMenuItem(text = { Text(tx(R.string.edit_sketch)) }, onClick = { onEdit(i) })
+                                    step.editable -> DropdownMenuItem(text = { Text(tx(R.string.edit_values)) }, onClick = { onEdit(i) })
                                 }
-                                DropdownMenuItem(text = { Text(if (off) "Switch back on" else "Switch off (suppress)") }, onClick = { onSuppress(i) })
-                                DropdownMenuItem(text = { Text("Roll back to here") }, onClick = { onRollBack(i) })
-                                DropdownMenuItem(text = { Text("Rename…") }, onClick = { onRename(i) })
-                                DropdownMenuItem(text = { Text("Delete step") }, onClick = { onDelete(i) })
+                                DropdownMenuItem(text = { Text(if (off) tx(R.string.switch_back_on) else tx(R.string.switch_off_suppress)) }, onClick = { onSuppress(i) })
+                                DropdownMenuItem(text = { Text(tx(R.string.roll_back_to_here)) }, onClick = { onRollBack(i) })
+                                DropdownMenuItem(text = { Text(tx(R.string.rename_2)) }, onClick = { onRename(i) })
+                                DropdownMenuItem(text = { Text(tx(R.string.delete_step)) }, onClick = { onDelete(i) })
                             }
                         }
                     }
@@ -3046,7 +3047,7 @@ private fun TimelineBar(
                         Box(
                             Modifier.clip(RoundedCornerShape(8.dp)).background(p.accent).clickable(onClick = onRollForward)
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
-                        ) { Text("Roll forward ▸", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                        ) { Text(tx(R.string.roll_forward), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
                     }
                 }
             } else {
@@ -3055,7 +3056,7 @@ private fun TimelineBar(
                     Box(Modifier.size(8.dp).clip(CircleShape).background(
                         if (step.error != null) failed else if (last) p.accent else p.muted))
                 }
-                Text(if (steps.size == 1) "1 step" else "${steps.size} steps", color = p.muted, fontSize = 12.sp,
+                Text(if (steps.size == 1) tx(R.string.n_1_step) else "${steps.size} steps", color = p.muted, fontSize = 12.sp,
                     modifier = Modifier.clickable(onClick = onToggle))
             }
         }
@@ -3064,19 +3065,19 @@ private fun TimelineBar(
 
 @Composable
 private fun EngineChecksDialog(loadError: String?, onDismiss: () -> Unit) {
-    var lines by remember { mutableStateOf(listOf("Running…")) }
+    var lines by remember { mutableStateOf(listOf(tx(R.string.running))) }
     LaunchedEffect(Unit) {
         lines = withContext(Dispatchers.Default) {
             val page = Os.sysconf(OsConstants._SC_PAGESIZE) / 1024
-            if (loadError != null) listOf("FAIL  Native core: $loadError")
-            else listOf("Open CASCADE ${NativeCore.occtVersion()} · page size $page KB") +
+            if (loadError != null) listOf(tx(R.string.fail_native_core, (loadError)))
+            else listOf(tx(R.string.open_cascade_page_size_kb, (NativeCore.occtVersion()), (page))) +
                 NativeCore.runChecks().map { "${if (it.passed) "PASS" else "FAIL"}  ${it.name}: ${it.message}" }
         }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-        title = { Text("Engine check") },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tx(R.string.close)) } },
+        title = { Text(tx(R.string.engine_check)) },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { lines.forEach { Text(it, fontSize = 14.sp) } } },
     )
 }
@@ -3089,23 +3090,23 @@ private fun ErrorLogDialog(crashed: Boolean, text: String, onClear: () -> Unit, 
     var copied by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (crashed) "The app closed unexpectedly" else "Error log") },
+        title = { Text(if (crashed) tx(R.string.the_app_closed_unexpectedly) else tx(R.string.error_log_2)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    if (crashed) "Here's what happened. Copy or share it so the fault can be found. It stays on this device unless you share it."
-                    else "Recent actions and the last crash. Nothing leaves the device unless you share it.",
+                    if (crashed) tx(R.string.here_s_what_happened_copy_or)
+                    else tx(R.string.recent_actions_and_the_last_crash),
                     fontSize = 13.sp,
                 )
                 Box(Modifier.heightIn(max = 320.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
                     Text(text, fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
                 }
-                if (copied) Text("Copied.", fontSize = 12.sp)
+                if (copied) Text(tx(R.string.copied), fontSize = 12.sp)
             }
         },
         confirmButton = {
             Row {
-                TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(text)); copied = true }) { Text("Copy") }
+                TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(text)); copied = true }) { Text(tx(R.string.copy)) }
                 TextButton(onClick = {
                     val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                         type = "text/plain"
@@ -3113,11 +3114,11 @@ private fun ErrorLogDialog(crashed: Boolean, text: String, onClear: () -> Unit, 
                         putExtra(android.content.Intent.EXTRA_TEXT, text)
                     }
                     context.startActivity(android.content.Intent.createChooser(send, "Share error log"))
-                }) { Text("Share") }
-                TextButton(onClick = onDismiss) { Text("Close") }
+                }) { Text(tx(R.string.share)) }
+                TextButton(onClick = onDismiss) { Text(tx(R.string.close)) }
             }
         },
-        dismissButton = { if (!crashed) TextButton(onClick = onClear) { Text("Clear") } },
+        dismissButton = { if (!crashed) TextButton(onClick = onClear) { Text(tx(R.string.clear)) } },
     )
 }
 

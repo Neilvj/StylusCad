@@ -1,5 +1,7 @@
 package app.styluscad.feature
 
+import app.styluscad.tx
+import app.styluscad.R
 import android.content.Context
 import android.net.Uri
 import app.styluscad.NativeCore
@@ -28,11 +30,11 @@ object Exporter {
             }
             if (error.isNotEmpty()) return error
             val out = context.contentResolver.openOutputStream(destination, "wt")
-                ?: return "The file couldn't be opened for writing."
+                ?: return tx(R.string.the_file_couldn_t_be_opened)
             out.use { temp.inputStream().use { input -> input.copyTo(it) } }
             return ""
         } catch (e: Exception) {
-            return e.message ?: "The file couldn't be saved."
+            return e.message ?: tx(R.string.the_file_couldn_t_be_saved)
         } finally {
             temp.delete()
         }

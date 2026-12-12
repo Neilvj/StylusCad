@@ -1,5 +1,7 @@
 package app.styluscad.sketch
 
+import app.styluscad.tx
+import app.styluscad.R
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -198,12 +200,12 @@ fun SketchOverlay(
                         SketchTool.Line -> buildString {
                             append(app.styluscad.model.Values.lengthLabel(hypot(dx, dy)))
                             when {
-                                draft.horizontal -> append("  ·  horizontal")
-                                draft.vertical -> append("  ·  vertical")
+                                draft.horizontal -> append(tx(R.string.horizontal))
+                                draft.vertical -> append(tx(R.string.vertical))
                                 else -> append("  ·  ").append(formatValue(Math.toDegrees(kotlin.math.atan2(dy, dx)))).append("°")
                             }
                         }
-                        SketchTool.Polygon -> "${controller.polygonSides} sides · ⌀ ${app.styluscad.model.Values.lengthLabel(hypot(dx, dy) * 2)}"
+                        SketchTool.Polygon -> tx(R.string.sides, (controller.polygonSides), (app.styluscad.model.Values.lengthLabel(hypot(dx, dy) * 2)))
                         SketchTool.Rectangle -> {
                             val k = if (controller.rectMode == RectMode.Center) 2 else 1
                             "${app.styluscad.model.Values.fmtLength(kotlin.math.abs(dx) * k)} × ${app.styluscad.model.Values.lengthLabel(kotlin.math.abs(dy) * k)}"
@@ -212,15 +214,15 @@ fun SketchOverlay(
                             CircleMode.Center -> "⌀ ${app.styluscad.model.Values.lengthLabel(hypot(dx, dy) * 2)}"
                             CircleMode.TwoPoint -> "⌀ ${app.styluscad.model.Values.lengthLabel(hypot(dx, dy))}"
                             CircleMode.ThreePoint -> circleThrough(draft.startX, draft.startY, draft.midX, draft.midY, draft.endX, draft.endY)
-                                ?.let { "⌀ ${app.styluscad.model.Values.lengthLabel(it[2] * 2)}" } ?: "bend the stroke"
+                                ?.let { "⌀ ${app.styluscad.model.Values.lengthLabel(it[2] * 2)}" } ?: tx(R.string.bend_the_stroke)
                         }
                         SketchTool.Arc -> if (draft.tangentFrom != null) {
                             draft.snapStart?.let { p ->
                                 val o = if (draft.tangentFrom.start === p) draft.tangentFrom.end else draft.tangentFrom.start
                                 tangentArc(p.x, p.y, p.x - o.x, p.y - o.y, draft.endX, draft.endY)?.let { "R ${app.styluscad.model.Values.lengthLabel(it[2])}" }
-                            } ?: "bend away from the line"
+                            } ?: tx(R.string.bend_away_from_the_line)
                         } else circleThrough(draft.startX, draft.startY, draft.midX, draft.midY, draft.endX, draft.endY)
-                            ?.let { "R ${app.styluscad.model.Values.lengthLabel(it[2])}" } ?: "bend the stroke"
+                            ?.let { "R ${app.styluscad.model.Values.lengthLabel(it[2])}" } ?: tx(R.string.bend_the_stroke)
                         else -> ""
                     }
                     val layout = measurer.measure(text, TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.text))
@@ -698,7 +700,7 @@ private fun DimensionBox(
             boxModifier
                 .background(colors.panel, shape)
                 .border(1.5.dp, border, shape)
-                .clickable(onClickLabel = "Edit dimension") { controller.editing = target }
+                .clickable(onClickLabel = tx(R.string.edit_dimension)) { controller.editing = target }
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
             Text("$prefix$shown$unit" + (expr?.let { "  ƒ" } ?: ""), color = if (isSet) colors.text else colors.muted, fontSize = 14.sp,
@@ -717,7 +719,7 @@ private fun DimensionBox(
         }
         fun apply() {
             val number = if (angle) app.styluscad.model.Values.number(text) else app.styluscad.model.Values.length(text)
-            if (number == null) { controller.message = "Type a number like 25, or a sum or parameter like wall*2."; return }
+            if (number == null) { controller.message = tx(R.string.type_a_number_like_25_or); return }
             val keep = if (app.styluscad.model.Values.isExpression(text)) (if (angle) text else app.styluscad.model.Values.storeLength(text)) else null
             if (controller.setDimension(target, number, keep)) controller.editing = null
         }
@@ -728,10 +730,10 @@ private fun DimensionBox(
                 DimKind.Angle -> "Angle"
                 DimKind.Diameter -> "Diameter"
                 DimKind.Radius -> "Radius"
-                DimKind.Horizontal -> "Horizontal distance"
-                DimKind.Vertical -> "Vertical distance"
-                DimKind.LineAngle -> "Angle between"
-                DimKind.PointLine -> "Point to line"
+                DimKind.Horizontal -> tx(R.string.horizontal_distance)
+                DimKind.Vertical -> tx(R.string.vertical_distance)
+                DimKind.LineAngle -> tx(R.string.angle_between)
+                DimKind.PointLine -> tx(R.string.point_to_line)
             },
             text = text,
             unit = if (target.isAngle) "°" else app.styluscad.model.Design.unit.label,
@@ -809,7 +811,7 @@ fun Keypad(
                     .background(colors.line.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
                     .clickable { paramsOpen = true },
             ) {
-                Text("ƒx  Parameter", color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(tx(R.string.x_parameter), color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 androidx.compose.material3.DropdownMenu(expanded = paramsOpen, onDismissRequest = { paramsOpen = false }) {
                     params.forEach { p ->
                         androidx.compose.material3.DropdownMenuItem(

@@ -1,5 +1,7 @@
 package app.styluscad.sketch
 
+import app.styluscad.tx
+import app.styluscad.R
 import android.view.MotionEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -23,9 +25,9 @@ enum class SketchTool(val label: String, val draws: Boolean) {
 }
 
 /** How the shape tools draw. */
-enum class RectMode(val label: String) { Corners("2 corners"), Center("Centre") }
-enum class CircleMode(val label: String) { Center("Centre"), TwoPoint("2 point"), ThreePoint("3 point") }
-enum class ArcMode(val label: String) { ThreePoint("3 point"), Tangent("Tangent") }
+enum class RectMode(val label: String) { Corners(tx(R.string.n_2_corners)), Center("Centre") }
+enum class CircleMode(val label: String) { Center("Centre"), TwoPoint(tx(R.string.n_2_point)), ThreePoint(tx(R.string.n_3_point)) }
+enum class ArcMode(val label: String) { ThreePoint(tx(R.string.n_3_point)), Tangent("Tangent") }
 
 /**
  * A spot the pen would snap to, shown with a small symbol: kind 0 point,
@@ -77,20 +79,20 @@ data class PerpendicularTie(val line: SketchEntity.Line) : SnapTie {
 
 /** Constraints the user can add by tapping geometry. */
 enum class ConstraintTool(val label: String, val hint: String) {
-    Horizontal("Horizontal", "Tap a line"),
-    Vertical("Vertical", "Tap a line"),
-    Parallel("Parallel", "Tap two lines"),
-    Perpendicular("Perpendicular", "Tap two lines"),
-    Equal("Equal", "Tap two lines, or two circles/arcs"),
-    Tangent("Tangent", "Tap a line and a circle or arc"),
-    Coincident("Coincident", "Tap two points, or a point and a line/circle"),
-    Midpoint("Midpoint", "Tap a point, then a line"),
-    Concentric("Concentric", "Tap two circles or arcs"),
-    Fix("Fix", "Tap a point to lock it where it is"),
-    LineAngle("Angle between", "Tap two lines"),
-    PointLine("Point to line", "Tap a point, then a line"),
-    HorizontalDistance("Horizontal distance", "Tap two points, lines or circles"),
-    VerticalDistance("Vertical distance", "Tap two points, lines or circles"),
+    Horizontal("Horizontal", tx(R.string.tap_a_line)),
+    Vertical("Vertical", tx(R.string.tap_a_line)),
+    Parallel("Parallel", tx(R.string.tap_two_lines)),
+    Perpendicular("Perpendicular", tx(R.string.tap_two_lines)),
+    Equal("Equal", tx(R.string.tap_two_lines_or_two_circles)),
+    Tangent("Tangent", tx(R.string.tap_a_line_and_a_circle)),
+    Coincident("Coincident", tx(R.string.tap_two_points_or_a_point)),
+    Midpoint("Midpoint", tx(R.string.tap_a_point_then_a_line)),
+    Concentric("Concentric", tx(R.string.tap_two_circles_or_arcs)),
+    Fix("Fix", tx(R.string.tap_a_point_to_lock_it)),
+    LineAngle(tx(R.string.angle_between), tx(R.string.tap_two_lines)),
+    PointLine(tx(R.string.point_to_line), tx(R.string.tap_a_point_then_a_line)),
+    HorizontalDistance(tx(R.string.horizontal_distance), tx(R.string.tap_two_points_lines_or_circles)),
+    VerticalDistance(tx(R.string.vertical_distance), tx(R.string.tap_two_points_lines_or_circles)),
 }
 
 /** What a dimension box measures. */
@@ -331,7 +333,7 @@ class SketchController {
                 if (tool == SketchTool.Arc && arcMode == ArcMode.Tangent) {
                     // Starts on the end of a line and carries on smoothly from it.
                     tangentFrom = hit.point?.let { p -> s.entities.filterIsInstance<SketchEntity.Line>().singleOrNull { it.start === p || it.end === p } }
-                    if (tangentFrom == null) { message = "Start a tangent arc on the free end of a line."; return }
+                    if (tangentFrom == null) { message = tx(R.string.start_a_tangent_arc_on_the); return }
                 }
                 showSnap(hit)
                 draft = Draft(tool, hit.x, hit.y, hit.x, hit.y, snapStart = hit.point, midStart = hit.mid, tangentFrom = tangentFrom,
@@ -476,7 +478,7 @@ class SketchController {
                 val last = if (closes) first else pointAt(d.snapEnd, d.endX, d.endY, d.midEnd)
                 val inner = kept.subList(1, kept.size - 1).map { s.addPoint(it[0], it[1]) }
                 s.entities += SketchEntity.Spline(listOf(first) + inner + listOf(last))
-                message = "Spline drawn. Drag its points to shape it; constrain or dimension the points."
+                message = tx(R.string.spline_drawn_drag_its_points_to)
             }
             SketchTool.Circle -> {
                 val circle: SketchEntity.Circle
@@ -494,7 +496,7 @@ class SketchController {
                     }
                     CircleMode.ThreePoint -> {
                         val c = circleThrough(d.startX, d.startY, d.midX, d.midY, d.endX, d.endY)
-                        if (c == null || d.bulge < minSize * 0.5) { message = "Draw one stroke through three points of the circle: start, bend, end."; return }
+                        if (c == null || d.bulge < minSize * 0.5) { message = tx(R.string.draw_one_stroke_through_three_points); return }
                         val center = s.addPoint(c[0], c[1])
                         circle = SketchEntity.Circle(center, c[2])
                         s.entities += circle
@@ -508,7 +510,7 @@ class SketchController {
                 val p = d.snapStart ?: return
                 val other = if (l.start === p) l.end else l.start
                 val ta = tangentArc(p.x, p.y, p.x - other.x, p.y - other.y, d.endX, d.endY)
-                if (ta == null) { message = "Bend away from the line's direction to make a tangent arc."; return }
+                if (ta == null) { message = tx(R.string.bend_away_from_the_line_s); return }
                 val e = pointAt(d.snapEnd, d.endX, d.endY, d.midEnd)
                 if (e === p) return
                 val center = s.addPoint(ta[0], ta[1])
@@ -519,7 +521,7 @@ class SketchController {
             } else {
                 val c = circleThrough(d.startX, d.startY, d.midX, d.midY, d.endX, d.endY)
                 if (c == null || d.bulge < minSize * 0.5) {
-                    message = "Draw the arc as a curve: start, bend, end."
+                    message = tx(R.string.draw_the_arc_as_a_curve)
                     return
                 }
                 val a = pointAt(d.snapStart, d.startX, d.startY)
@@ -538,7 +540,7 @@ class SketchController {
         val outcome = s.solve()
         if (!outcome.ok) {
             sketch = before
-            message = "That shape couldn't be solved with the existing constraints."
+            message = tx(R.string.that_shape_couldn_t_be_solved)
         } else {
             undoStack.addLast(before)
             redoStack.clear()
@@ -632,12 +634,12 @@ class SketchController {
     /** Applies a typed value. Returns false (and explains) when it can't. */
     fun setDimension(t: DimTarget, value: Double, expr: String? = null): Boolean {
         val s = sketch ?: return false
-        if (t.isPair && value < 0) { message = "Type the distance as a positive number."; return false }
-        if (t.kind == DimKind.LineAngle && (value <= 0 || value >= 180)) { message = "Type an angle between 0 and 180°."; return false }
+        if (t.isPair && value < 0) { message = tx(R.string.type_the_distance_as_a_positive); return false }
+        if (t.kind == DimKind.LineAngle && (value <= 0 || value >= 180)) { message = tx(R.string.type_an_angle_between_0_and); return false }
         if (!t.isPair && !t.isAngle && value <= 0) {
-            message = if (t.kind == DimKind.Diameter) "A diameter has to be above zero."
-            else if (t.kind == DimKind.Radius) "A radius has to be above zero."
-            else "A length has to be above zero. To go the other way, type a negative angle instead."
+            message = if (t.kind == DimKind.Diameter) tx(R.string.a_diameter_has_to_be_above)
+            else if (t.kind == DimKind.Radius) tx(R.string.a_radius_has_to_be_above)
+            else tx(R.string.a_length_has_to_be_above)
             return false
         }
         val before = s.copy()
@@ -683,8 +685,8 @@ class SketchController {
         val outcome = s.solve()
         if (!outcome.ok) {
             sketch = before
-            message = if (outcome.conflict) "That value conflicts with other constraints in the sketch."
-            else "The sketch couldn't be solved with that value."
+            message = if (outcome.conflict) tx(R.string.that_value_conflicts_with_other_constrai)
+            else tx(R.string.the_sketch_couldn_t_be_solved)
             changed()
             return false
         }
@@ -724,11 +726,11 @@ class SketchController {
                 if (!mirrorTap(s, hit?.entity)) tapEntity(hit?.entity)
             }
             SketchTool.Dimension -> {
-                val e = pickAt(s, sx, sy, cam, wantPoints = false)?.entity ?: run { message = "Tap a line, circle or arc."; return }
+                val e = pickAt(s, sx, sy, cam, wantPoints = false)?.entity ?: run { message = tx(R.string.tap_a_line_circle_or_arc_2); return }
                 showDimensions(e)
             }
             SketchTool.Trim -> {
-                val hit = pickAt(s, sx, sy, cam, wantPoints = false) ?: run { message = "Tap the piece to cut away."; return }
+                val hit = pickAt(s, sx, sy, cam, wantPoints = false) ?: run { message = tx(R.string.tap_the_piece_to_cut_away); return }
                 val before = s.copy()
                 val error = s.trim(hit.entity!!, hit.u, hit.v, cam.mmPerPixelAt(s.toWorld(hit.u, hit.v)) * 20)
                 settle(s, before, error)
@@ -740,12 +742,12 @@ class SketchController {
                     val meeting = s.entities.filter { (it is SketchEntity.Line || it is SketchEntity.Arc) && pt in it.ends }
                     meeting.size == 2 && meeting.any { it is SketchEntity.Line }
                 }
-                if (corner == null) { message = "Tap a corner where two lines, or a line and an arc, meet."; return }
+                if (corner == null) { message = tx(R.string.tap_a_corner_where_two_lines); return }
                 filletTarget = corner
                 changed()
             }
             SketchTool.Offset -> {
-                val e = pickAt(s, sx, sy, cam, wantPoints = false)?.entity ?: run { message = "Tap the shape to offset."; return }
+                val e = pickAt(s, sx, sy, cam, wantPoints = false)?.entity ?: run { message = tx(R.string.tap_the_shape_to_offset); return }
                 offsetTarget = e
                 changed()
             }
@@ -773,8 +775,8 @@ class SketchController {
         when (constraintTool) {
             ConstraintTool.LineAngle -> {
                 val lines = picks.mapNotNull { it.entity as? SketchEntity.Line }
-                if (lines.size != picks.size) { picks.clear(); message = "Tap two lines."; return }
-                if (picks.size < 2) { message = "Now tap the second line."; return }
+                if (lines.size != picks.size) { picks.clear(); message = tx(R.string.tap_two_lines_2); return }
+                if (picks.size < 2) { message = tx(R.string.now_tap_the_second_line); return }
                 picks.clear()
                 if (lines[0] === lines[1]) return wrong()
                 dimensionAngleBetween(lines[0], lines[1])
@@ -782,20 +784,20 @@ class SketchController {
             }
             ConstraintTool.PointLine -> {
                 if (picks.size < 2) {
-                    if (picks[0].point == null) { picks.clear(); message = "First tap a point (an end, corner or centre)."; return }
-                    message = "Now tap the line."; return
+                    if (picks[0].point == null) { picks.clear(); message = tx(R.string.first_tap_a_point_an_end); return }
+                    message = tx(R.string.now_tap_the_line); return
                 }
                 val p = picks[0].point; val l = picks[1].entity as? SketchEntity.Line
                 picks.clear()
-                if (p == null || l == null || p === l.start || p === l.end) { message = "Tap a point, then a line it isn't part of."; return }
+                if (p == null || l == null || p === l.start || p === l.end) { message = tx(R.string.tap_a_point_then_a_line_2); return }
                 val t = DimTarget(DimKind.PointLine, l, a = p)
                 if (pending.none { it.key == t.key }) pending += t
                 editing = t
-                message = "Type the distance from the point to the line."
+                message = tx(R.string.type_the_distance_from_the_point)
                 return
             }
             ConstraintTool.HorizontalDistance, ConstraintTool.VerticalDistance -> {
-                if (picks.size < 2) { message = "Now tap the second point, line or circle."; return }
+                if (picks.size < 2) { message = tx(R.string.now_tap_the_second_point_line); return }
                 val horizontal = constraintTool == ConstraintTool.HorizontalDistance
                 // The point each pick measures from: the point itself, a circle's centre,
                 // or a line's nearer end (any point of a line running across the measure).
@@ -884,7 +886,7 @@ class SketchController {
         val outcome = s.solve()
         if (!outcome.ok) {
             sketch = before
-            message = if (outcome.conflict) "That conflicts with constraints already in the sketch." else "The sketch couldn't be solved after that."
+            message = if (outcome.conflict) tx(R.string.that_conflicts_with_constraints_already) else tx(R.string.the_sketch_couldn_t_be_solved_2)
         } else {
             undoStack.addLast(before)
             redoStack.clear()
@@ -971,7 +973,7 @@ class SketchController {
         val on = !selection.all { it.construction }
         selection.forEach { it.construction = on }
         settle(s, before, null)
-        message = if (on) "Construction: helper lines that don't make shapes." else "Back to normal geometry."
+        message = if (on) tx(R.string.construction_helper_lines_that_don_t) else tx(R.string.back_to_normal_geometry)
     }
 
     /** Adds geometry projected from the model. */
@@ -981,18 +983,18 @@ class SketchController {
         // Going back into a sketch that later steps are built from: projected
         // edges come in as helper lines, so those steps keep their shapes.
         val helpers = editOf != null
-        val n = try { s.addProjected(items, construction = helpers) } catch (t: Throwable) { sketch = before; message = "That couldn't be projected."; return }
-        if (n == 0) { message = if (items.isEmpty()) "Nothing to project there." else "That's already in the sketch."; return }
+        val n = try { s.addProjected(items, construction = helpers) } catch (t: Throwable) { sketch = before; message = tx(R.string.that_couldn_t_be_projected); return }
+        if (n == 0) { message = if (items.isEmpty()) tx(R.string.nothing_to_project_there) else tx(R.string.that_s_already_in_the_sketch); return }
         settle(s, before, null)
         if (sketch === s) message = if (helpers)
-            "Projected as helper lines to snap to (the later steps keep their shapes). Select and tap Construction to make them real lines."
-        else "Projected onto the sketch (fixed to the part)."
+            tx(R.string.projected_as_helper_lines_to_snap)
+        else tx(R.string.projected_onto_the_sketch_fixed_to)
     }
 
     /** A tap while the mirror line is awaited. True when it was used. */
     private fun mirrorTap(s: Sketch, e: SketchEntity?): Boolean {
         if (!mirrorPending) return false
-        val line = e as? SketchEntity.Line ?: run { message = "Tap a line to mirror across."; return true }
+        val line = e as? SketchEntity.Line ?: run { message = tx(R.string.tap_a_line_to_mirror_across); return true }
         val before = s.copy()
         val error = s.mirror(selection.toList(), line)
         mirrorPending = false
@@ -1015,7 +1017,7 @@ class SketchController {
             lastTap = null
             if (e !in selection) selection += e
             showDimensions(e)
-            message = "Type the size, or drag the box where you want it."
+            message = tx(R.string.type_the_size_or_drag_the)
             changed()
             return
         }
@@ -1069,7 +1071,7 @@ class SketchController {
             if (window) samples.all(::inside) else samples.any(::inside)
         }
         for (e in hits) if (e !in selection) selection += e
-        if (hits.isEmpty()) message = if (window) "Nothing fully inside the box. Drag right to left to take what it touches." else "The box didn't touch anything."
+        if (hits.isEmpty()) message = if (window) tx(R.string.nothing_fully_inside_the_box_drag) else tx(R.string.the_box_didn_t_touch_anything)
         changed()
     }
 
@@ -1080,9 +1082,9 @@ class SketchController {
             is SketchEntity.Line -> { pending += DimTarget(DimKind.Length, e); pending += DimTarget(DimKind.Angle, e) }
             is SketchEntity.Circle -> pending += DimTarget(DimKind.Diameter, e)
             is SketchEntity.Arc -> pending += DimTarget(DimKind.Radius, e)
-            is SketchEntity.Spline -> { message = "A spline is shaped by its points: dimension or constrain those."; return }
+            is SketchEntity.Spline -> { message = tx(R.string.a_spline_is_shaped_by_its); return }
         }
-        message = "Tap the box to type the value."
+        message = tx(R.string.tap_the_box_to_type_the)
         changed()
     }
 
@@ -1110,7 +1112,7 @@ class SketchController {
                         s.constraints += Constraint(ConstraintType.EqualRadius, rounds[0].allPoints[0], circle = rounds[0], circle2 = o)
                     }
                 }
-                else -> { message = "Select one piece for ${c.label}, then tap the second."; return }
+                else -> { message = tx(R.string.select_one_piece_for_then_tap, (c.label)); return }
             }
             selection.clear()
             settle(s, before, null)
@@ -1123,7 +1125,7 @@ class SketchController {
         picks += Pick(null, e, 0.0, 0.0)
         selected = null
         tryConstraint(s)
-        if (picks.isNotEmpty()) message = "Now tap the second piece."
+        if (picks.isNotEmpty()) message = tx(R.string.now_tap_the_second_piece)
         changed()
     }
 
@@ -1151,12 +1153,12 @@ class SketchController {
         selected = null
         selection.clear()
         editing = t
-        message = "Type the angle between the lines."
+        message = tx(R.string.type_the_angle_between_the_lines)
         changed()
     }
 
     fun distanceBetweenSelected(horizontal: Boolean) {
-        if (selection.size != 2) { message = "Select two pieces first."; return }
+        if (selection.size != 2) { message = tx(R.string.select_two_pieces_first); return }
         fun refs(e: SketchEntity): List<SketchPoint> = when (e) {
             is SketchEntity.Line -> listOf(e.start, e.end)
             is SketchEntity.Circle -> listOf(e.center)
@@ -1166,7 +1168,7 @@ class SketchController {
         val (e1, e2) = selection.toList()
         val pair = refs(e1).flatMap { p -> refs(e2).map { q -> p to q } }
             .filter { it.first !== it.second }
-            .minByOrNull { (p, q) -> hypot(p.x - q.x, p.y - q.y) } ?: run { message = "Those two share a point; pick other pieces."; return }
+            .minByOrNull { (p, q) -> hypot(p.x - q.x, p.y - q.y) } ?: run { message = tx(R.string.those_two_share_a_point_pick); return }
         val t = DimTarget(if (horizontal) DimKind.Horizontal else DimKind.Vertical, null, a = pair.first, b = pair.second)
         if (pending.none { it.key == t.key }) pending += t
         selected = null
@@ -1185,7 +1187,7 @@ class SketchController {
         s.constraints.removeAll { c -> !c.internal && (c.owner in chosen || c.circle in chosen || c.circle2 in chosen ||
             (c.points.isNotEmpty() && c.points.all { it in mine }) || (c.isPairDistance && (c.a in mine || c.b in mine))) }
         settle(s, before, null)
-        message = "Constraints removed from the selection."
+        message = tx(R.string.constraints_removed_from_the_selection)
     }
 
     /** Offsets the shape of [offsetTarget] by [distance] mm. */
@@ -1193,7 +1195,7 @@ class SketchController {
         val s = sketch ?: return false
         val e = offsetTarget ?: return false
         val before = s.copy()
-        val error = try { s.offset(e, distance, offsetKeepCorners) } catch (t: Throwable) { "That offset didn't work out. Try a smaller distance." }
+        val error = try { s.offset(e, distance, offsetKeepCorners) } catch (t: Throwable) { tx(R.string.that_offset_didn_t_work_out) }
         settle(s, before, error)
         if (sketch === s) offsetTarget = null
         opPreview = null

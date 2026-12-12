@@ -1,5 +1,7 @@
 package app.styluscad.feature
 
+import app.styluscad.tx
+import app.styluscad.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -72,7 +74,7 @@ fun MovePanel(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(title, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        Label("Move by (mm)", colors)
+        Label(tx(R.string.move_by_mm), colors)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((field, text) in listOf(MoveField.X to settings.xText, MoveField.Y to settings.yText, MoveField.Z to settings.zText)) {
                 ValueBox(field.name, text, settings.field == field, colors, unit = "") {
@@ -80,9 +82,9 @@ fun MovePanel(
                 }
             }
         }
-        Label("Rotate about its centre", colors)
-        Segmented(listOf("X axis", "Y axis", "Z axis"), listOf("X axis", "Y axis", "Z axis")[settings.axis], colors) {
-            onChange(settings.copy(axis = listOf("X axis", "Y axis", "Z axis").indexOf(it)))
+        Label(tx(R.string.rotate_about_its_centre), colors)
+        Segmented(listOf(tx(R.string.x_axis), tx(R.string.y_axis), tx(R.string.z_axis)), listOf(tx(R.string.x_axis), tx(R.string.y_axis), tx(R.string.z_axis))[settings.axis], colors) {
+            onChange(settings.copy(axis = listOf(tx(R.string.x_axis), tx(R.string.y_axis), tx(R.string.z_axis)).indexOf(it)))
         }
         Row {
             ValueBox("Angle", settings.angleText, settings.field == MoveField.Angle, colors, unit = "°") {

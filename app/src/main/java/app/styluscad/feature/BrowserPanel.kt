@@ -1,5 +1,7 @@
 package app.styluscad.feature
 
+import app.styluscad.tx
+import app.styluscad.R
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -74,12 +76,12 @@ fun BrowserPanel(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
-                    .clickable(onClickLabel = if (open) "Close browser" else "Open browser", onClick = onToggleOpen)
+                    .clickable(onClickLabel = if (open) tx(R.string.close_browser) else tx(R.string.open_browser), onClick = onToggleOpen)
                     .padding(horizontal = 10.dp),
             ) {
                 Text(if (open) "▾" else "▸", color = colors.muted, fontSize = 14.sp)
                 Text(
-                    if (kind == DesignKind.Assembly) "COMPONENTS (${components.size})" else "PART",
+                    if (kind == DesignKind.Assembly) tx(R.string.components, (components.size)) else "PART",
                     color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(start = 8.dp),
                 )
@@ -104,10 +106,10 @@ fun BrowserPanel(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
                         .clickable(onClick = onAdd).padding(horizontal = 12.dp),
                 ) {
-                    Text("+ New component", color = colors.line, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tx(R.string.new_component), color = colors.line, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (joints.isNotEmpty()) {
-                    Text("JOINTS (tap to change)", color = colors.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                    Text(tx(R.string.joints_tap_to_change), color = colors.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 2.dp))
                     joints.forEachIndexed { index, label ->
                         Box(
@@ -123,7 +125,7 @@ fun BrowserPanel(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
                             .clickable(onClick = onCheckFit).padding(horizontal = 12.dp),
                     ) {
-                        Text("Check fit (overlaps)", color = colors.line, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tx(R.string.check_fit_overlaps), color = colors.line, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -134,12 +136,12 @@ fun BrowserPanel(
         var name by remember(c.id) { mutableStateOf(c.name) }
         AlertDialog(
             onDismissRequest = { renaming = null },
-            title = { Text("Rename component") },
+            title = { Text(tx(R.string.rename_component)) },
             text = { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true) },
             confirmButton = {
-                TextButton(onClick = { onRename(c.id, name.trim()); renaming = null }, enabled = name.isNotBlank()) { Text("Rename") }
+                TextButton(onClick = { onRename(c.id, name.trim()); renaming = null }, enabled = name.isNotBlank()) { Text(tx(R.string.rename_3)) }
             },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text(tx(R.string.cancel)) } },
         )
     }
 }
@@ -164,7 +166,7 @@ private fun ComponentRow(
             .heightIn(min = 52.dp)
             .clip(shape)
             .background(if (c.active) colors.line.copy(alpha = 0.18f) else Color.Transparent)
-            .clickable(onClickLabel = "Make active", onClick = onActivate)
+            .clickable(onClickLabel = tx(R.string.make_active), onClick = onActivate)
             .padding(start = 10.dp),
     ) {
         // Filled dot = active component.
@@ -178,16 +180,16 @@ private fun ComponentRow(
                 fontWeight = if (c.active) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            val bodies = when (c.bodies) { 0 -> "no bodies"; 1 -> "1 body"; else -> "${c.bodies} bodies" }
-            val sk = when (sketches) { 0 -> ""; 1 -> " · 1 sketch"; else -> " · $sketches sketches" }
-            Text(bodies + sk + if (c.visible) "" else " · hidden", color = colors.muted, fontSize = 11.sp)
+            val bodies = when (c.bodies) { 0 -> tx(R.string.no_bodies); 1 -> tx(R.string.n_1_body); else -> "${c.bodies} bodies" }
+            val sk = when (sketches) { 0 -> ""; 1 -> tx(R.string.n_1_sketch); else -> tx(R.string.sketches, (sketches)) }
+            Text(bodies + sk + if (c.visible) "" else tx(R.string.hidden), color = colors.muted, fontSize = 11.sp)
         }
         SmallButton(if (c.visible) "Hide" else "Show", colors, onToggleVisible)
         Box {
             SmallButton("⋯", colors) { menu = true }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
-                if (canDelete) DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete() })
+                DropdownMenuItem(text = { Text(tx(R.string.rename_3)) }, onClick = { menu = false; onRename() })
+                if (canDelete) DropdownMenuItem(text = { Text(tx(R.string.delete_2)) }, onClick = { menu = false; onDelete() })
             }
         }
     }

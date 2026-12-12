@@ -1,5 +1,7 @@
 package app.styluscad.feature
 
+import app.styluscad.tx
+import app.styluscad.R
 import app.styluscad.NativeCore
 import app.styluscad.model.Values
 import app.styluscad.sketch.Sketch
@@ -110,7 +112,7 @@ data class AddComponentFeature(val name: String, override val checkpoint: Int = 
 data class DeleteComponentFeature(val id: Int, val name: String, override val checkpoint: Int = 0, override val error: String? = null) : Feature() {
     override val label get() = "Delete $name"
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
-    override fun apply(commit: Boolean) = if (NativeCore.deleteComponent(id)) "" else "That component couldn't be deleted."
+    override fun apply(commit: Boolean) = if (NativeCore.deleteComponent(id)) "" else tx(R.string.that_component_couldn_t_be_deleted)
     override val editable get() = false
 }
 
@@ -132,7 +134,7 @@ data class ExtrudeFeature(
     override fun apply(commit: Boolean): String {
         NativeCore.setActiveComponent(componentId)
         val (profile, regions) = sketch.profileData()
-        if (regions == 0) return "The sketch has no closed shapes any more."
+        if (regions == 0) return tx(R.string.the_sketch_has_no_closed_shapes)
         return NativeCore.extrudeOn(sketch.frame, profile, settings.absoluteDistance, settings.offset, settings.symmetric,
             settings.effectiveFlip, settings.operation.code, commit)
     }
@@ -163,9 +165,9 @@ data class RevolveFeature(
     override fun apply(commit: Boolean): String {
         NativeCore.setActiveComponent(componentId)
         val (profile, regions) = sketch.profileData()
-        if (regions == 0) return "The sketch has no closed shapes any more."
-        val axis = settings.axisData ?: return "Tap a line of the sketch for the axis."
-        val angle = settings.angle ?: return "The angle isn't a number."
+        if (regions == 0) return tx(R.string.the_sketch_has_no_closed_shapes)
+        val axis = settings.axisData ?: return tx(R.string.tap_a_line_of_the_sketch)
+        val angle = settings.angle ?: return tx(R.string.the_angle_isn_t_a_number)
         return NativeCore.revolve(sketch.frame, profile, axis, angle, settings.operation.code, commit)
     }
 }
@@ -178,7 +180,7 @@ data class EdgeFeature(
     override val label get() = "${if (chamfer) "Chamfer" else "Fillet"} $number"
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
-        val size = Values.length(sizeText) ?: return "The size \"$sizeText\" isn't a value."
+        val size = Values.length(sizeText) ?: return tx(R.string.the_size_isn_t_a_value, (sizeText))
         return if (chamfer) NativeCore.chamfer(componentId, edges.encode(), size, commit)
         else NativeCore.fillet(componentId, edges.encode(), size, commit)
     }
@@ -191,7 +193,7 @@ data class ShellFeature(
     override val label get() = "Shell $number"
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
-        val t = Values.length(thicknessText) ?: return "The wall \"$thicknessText\" isn't a value."
+        val t = Values.length(thicknessText) ?: return tx(R.string.the_wall_isn_t_a_value, (thicknessText))
         return NativeCore.shell(componentId, faces.encode(), t, commit)
     }
 }
@@ -206,10 +208,10 @@ data class HoleFeature(
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         fun v(t: String) = if (t.isBlank()) 0.0 else Values.length(t)
-        val d = v(diameterText) ?: return "The diameter isn't a value."
-        val depth = v(depthText) ?: return "The depth isn't a value."
-        val cbd = v(counterboreDiameterText) ?: return "The counterbore diameter isn't a value."
-        val cbh = v(counterboreDepthText) ?: return "The counterbore depth isn't a value."
+        val d = v(diameterText) ?: return tx(R.string.the_diameter_isn_t_a_value)
+        val depth = v(depthText) ?: return tx(R.string.the_depth_isn_t_a_value)
+        val cbd = v(counterboreDiameterText) ?: return tx(R.string.the_counterbore_diameter_isn_t_a)
+        val cbh = v(counterboreDepthText) ?: return tx(R.string.the_counterbore_depth_isn_t_a)
         return NativeCore.hole(componentId, frame, d, depth, cbd, cbh, commit)
     }
 }
@@ -222,8 +224,8 @@ data class PatternFeature(
     override val label get() = "Pattern $number"
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
-        val count = Values.number(countText)?.toInt() ?: return "The count isn't a value."
-        val spacing = (if (round) Values.number(spacingText) else Values.length(spacingText)) ?: return "The spacing isn't a value."
+        val count = Values.number(countText)?.toInt() ?: return tx(R.string.the_count_isn_t_a_value)
+        val spacing = (if (round) Values.number(spacingText) else Values.length(spacingText)) ?: return tx(R.string.the_spacing_isn_t_a_value)
         return NativeCore.pattern(componentId, body.encode(), if (round) 1 else 0, axis, count, spacing, join, commit)
     }
 }
@@ -326,7 +328,7 @@ data class PressPullFeature(
     override val label get() = "Press/pull $number"
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
-        val d = Values.length(distanceText) ?: return "The distance isn't a value."
+        val d = Values.length(distanceText) ?: return tx(R.string.the_distance_isn_t_a_value)
         return NativeCore.pressPull(componentId, face.encode(), d, commit)
     }
 }
@@ -338,7 +340,7 @@ data class DraftFeature(
     override val label get() = "Draft $number"
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
-        val a = Values.number(angleText) ?: return "The angle isn't a value."
+        val a = Values.number(angleText) ?: return tx(R.string.the_angle_isn_t_a_value)
         return NativeCore.draft(componentId, faces.encode(), axis, a, commit)
     }
 }
@@ -352,8 +354,8 @@ data class SplitFeature(
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         val plane = Frames.standard(base)?.let { f ->
-            Frames.shifted(f, Values.length(offsetText) ?: return "The offset isn't a value.", 0.0)
-        } ?: frame ?: return "The split plane is missing."
+            Frames.shifted(f, Values.length(offsetText) ?: return tx(R.string.the_offset_isn_t_a_value), 0.0)
+        } ?: frame ?: return tx(R.string.the_split_plane_is_missing)
         return NativeCore.split(componentId, body.encode(), plane, commit)
     }
 }
@@ -367,8 +369,8 @@ data class MirrorFeature(
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         val plane = Frames.standard(base)?.let { f ->
-            Frames.shifted(f, Values.length(offsetText) ?: return "The offset isn't a value.", 0.0)
-        } ?: frame ?: return "The mirror plane is missing."
+            Frames.shifted(f, Values.length(offsetText) ?: return tx(R.string.the_offset_isn_t_a_value), 0.0)
+        } ?: frame ?: return tx(R.string.the_mirror_plane_is_missing)
         return NativeCore.mirror(componentId, body.encode(), plane, join, commit)
     }
 }
@@ -383,9 +385,9 @@ data class SweepFeature(
     override fun apply(commit: Boolean): String {
         NativeCore.setActiveComponent(componentId)
         val (profile, regions) = sketch.profileData()
-        if (regions == 0) return "The profile sketch has no closed shapes any more."
-        val piece = path.entities.getOrNull(pathPiece) ?: return "The path is gone from its sketch."
-        val data = path.pathData(piece) ?: return "The path can't be a circle; use lines, arcs or a spline."
+        if (regions == 0) return tx(R.string.the_profile_sketch_has_no_closed)
+        val piece = path.entities.getOrNull(pathPiece) ?: return tx(R.string.the_path_is_gone_from_its)
+        val data = path.pathData(piece) ?: return tx(R.string.the_path_can_t_be_a)
         return NativeCore.sweep(sketch.frame, profile, path.frame, data, operation.code, commit)
     }
 }
@@ -400,8 +402,8 @@ data class LoftFeature(
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
         NativeCore.setActiveComponent(componentId)
-        if (sections.size < 2) return "A loft needs two or more sketches."
-        val profiles = sections.map { s -> s.profileData().also { if (it.second == 0) return "${s.label} has no closed shape any more." }.first }
+        if (sections.size < 2) return tx(R.string.a_loft_needs_two_or_more)
+        val profiles = sections.map { s -> s.profileData().also { if (it.second == 0) return tx(R.string.has_no_closed_shape_any_more, (s.label)) }.first }
         val frames = sections.flatMap { it.frame.toList() }.toDoubleArray()
         return NativeCore.loft(frames, profiles.toTypedArray(), operation.code, commit)
     }
@@ -415,7 +417,7 @@ data class PlaneFeature(
     override val label get() = "Plane $number"
     override fun with(checkpoint: Int, error: String?) = copy(checkpoint = checkpoint, error = error)
     override fun apply(commit: Boolean): String {
-        if (frame() == null) return "The plane's values don't work out."
+        if (frame() == null) return tx(R.string.the_plane_s_values_don_t)
         return ""
     }
     /** The plane in its component's coordinates. */

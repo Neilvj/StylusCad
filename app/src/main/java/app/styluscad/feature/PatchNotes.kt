@@ -1,5 +1,7 @@
 package app.styluscad.feature
 
+import app.styluscad.tx
+import app.styluscad.R
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -47,12 +49,12 @@ object PatchNotes {
 fun PatchNotesDialog(updates: List<PatchNotes.Update>, justUpdated: Boolean, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } },
-        title = { Text(if (justUpdated) "What's new" else "Patch notes") },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tx(R.string.ok)) } },
+        title = { Text(if (justUpdated) tx(R.string.what_s_new) else tx(R.string.patch_notes)) },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", fontSize = 12.sp)
-                if (updates.isEmpty()) Text("No notes found.")
+                Text(tx(R.string.version_build, (BuildConfig.VERSION_NAME), (BuildConfig.VERSION_CODE)), fontSize = 12.sp)
+                if (updates.isEmpty()) Text(tx(R.string.no_notes_found))
                 for (u in updates) {
                     Text(u.title, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.fillMaxWidth())
                     for (p in u.points) Text("•  $p", fontSize = 13.sp)

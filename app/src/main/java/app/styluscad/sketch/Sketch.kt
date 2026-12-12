@@ -1,5 +1,7 @@
 package app.styluscad.sketch
 
+import app.styluscad.tx
+import app.styluscad.R
 import app.styluscad.NativeCore
 import app.styluscad.viewport.StandardView
 import kotlin.math.PI
@@ -13,9 +15,9 @@ import kotlin.math.sin
  * Sketch coordinates (u, v) map to world mm as shown.
  */
 enum class SketchPlane(val label: String, val view: StandardView) {
-    XY("XY (ground)", StandardView.Top),     // u = X, v = Y
-    XZ("XZ (front)", StandardView.Front),    // u = X, v = Z
-    YZ("YZ (right side)", StandardView.Right); // u = Y, v = Z
+    XY(tx(R.string.xy_ground), StandardView.Top),     // u = X, v = Y
+    XZ(tx(R.string.xz_front), StandardView.Front),    // u = X, v = Z
+    YZ(tx(R.string.yz_right_side), StandardView.Right); // u = Y, v = Z
 
     /** Origin, u axis, v axis (9 numbers), as scad::standardSketchFrame. */
     val frame: DoubleArray get() = when (this) {
@@ -113,11 +115,11 @@ sealed class SketchEntity {
 enum class ConstraintType(val code: Int, val label: String) {
     Coincident(1, "Coincident"), Horizontal(2, "Horizontal"), Vertical(3, "Vertical"), Distance(4, "Distance"),
     Angle(5, "Angle"), Radius(6, "Radius"), FixX(7, "Fix"), FixY(8, "Fix"),
-    PointOnCircle(9, "On circle"), Parallel(10, "Parallel"), Perpendicular(11, "Perpendicular"),
-    EqualLength(12, "Equal"), EqualRadius(13, "Equal"), Tangent(14, "Tangent"), PointOnLine(15, "On line"),
+    PointOnCircle(9, tx(R.string.on_circle)), Parallel(10, "Parallel"), Perpendicular(11, "Perpendicular"),
+    EqualLength(12, "Equal"), EqualRadius(13, "Equal"), Tangent(14, "Tangent"), PointOnLine(15, tx(R.string.on_line)),
     Midpoint(16, "Midpoint"), PointLineDistance(17, "Distance"),
-    DistanceX(18, "Horizontal distance"), DistanceY(19, "Vertical distance"),
-    LineAngle(20, "Angle between"),
+    DistanceX(18, tx(R.string.horizontal_distance)), DistanceY(19, tx(R.string.vertical_distance)),
+    LineAngle(20, tx(R.string.angle_between)),
 }
 
 /**

@@ -1,5 +1,7 @@
 package app.styluscad.feature
 
+import app.styluscad.tx
+import app.styluscad.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,16 +43,16 @@ data class PrintField(val label: String, val text: String, val length: Boolean)
 data class PrintSettings(
     val rot: DoubleArray = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
     val fields: List<PrintField> = listOf(
-        PrintField("Overhang limit", "45", false),
-        PrintField("Fin wall", "0.8 [mm]", true),
-        PrintField("Tooth height", "0.3 [mm]", true),
-        PrintField("Fin spacing", "5 [mm]", true),
-        PrintField("Tooth width", "1 [mm]", true),
-        PrintField("Tooth spacing", "3 [mm]", true),
-        PrintField("Foot height", "0.6 [mm]", true),
-        PrintField("Foot width", "4 [mm]", true),
-        PrintField("Tooth thickness", "0 [mm]", true),
-        PrintField("Teeth per fin", "0", false),
+        PrintField(tx(R.string.overhang_limit), "45", false),
+        PrintField(tx(R.string.fin_wall), tx(R.string.n_0_8_mm), true),
+        PrintField(tx(R.string.tooth_height), tx(R.string.n_0_3_mm), true),
+        PrintField(tx(R.string.fin_spacing), tx(R.string.n_5_mm), true),
+        PrintField(tx(R.string.tooth_width), tx(R.string.n_1_mm), true),
+        PrintField(tx(R.string.tooth_spacing), tx(R.string.n_3_mm), true),
+        PrintField(tx(R.string.foot_height), tx(R.string.n_0_6_mm), true),
+        PrintField(tx(R.string.foot_width), tx(R.string.n_4_mm), true),
+        PrintField(tx(R.string.tooth_thickness), tx(R.string.n_0_mm), true),
+        PrintField(tx(R.string.teeth_per_fin), "0", false),
     ),
     /** Fin shape: walls standing on the bed, or triangles hanging from a side wall where possible. */
     val triangle: Boolean = false,
@@ -164,16 +166,16 @@ fun PrintPanel(
             .verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("Print setup", color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(tx(R.string.print_setup), color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         info?.let {
-            Text("Height ${Values.lengthLabel(it[0])} · ${Values.fmtLength(it[1])} × ${Values.lengthLabel(it[2])} on the bed",
+            Text(tx(R.string.height_on_the_bed, (Values.lengthLabel(it[0])), (Values.fmtLength(it[1])), (Values.lengthLabel(it[2]))),
                 color = colors.text, fontSize = 13.sp)
             val n = it[4].toInt()
-            Text(if (n == 0) "No overhangs need support." else "$n overhang(s) need support (red)",
+            Text(if (n == 0) tx(R.string.no_overhangs_need_support) else tx(R.string.overhang_s_need_support_red, (n)),
                 color = if (n == 0) Color(0xFF3FB950) else Color(0xFFE5534B), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
 
-        Label("Turn the part", colors)
+        Label(tx(R.string.turn_the_part), colors)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (s in listOf(90.0, 45.0, 15.0)) Small("${s.toInt()}°", settings.step == s, colors) { onChange(settings.copy(step = s)) }
         }
@@ -184,28 +186,28 @@ fun PrintPanel(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Small(if (pick == PrintPick.FaceDown) "Tap a face…" else "Face on bed", pick == PrintPick.FaceDown, colors) {
+            Small(if (pick == PrintPick.FaceDown) tx(R.string.tap_a_face) else tx(R.string.face_on_bed), pick == PrintPick.FaceDown, colors) {
                 onPick(if (pick == PrintPick.FaceDown) PrintPick.None else PrintPick.FaceDown)
             }
             Small("Reset", false, colors) { onReset() }
         }
 
-        Label("Support fins", colors)
+        Label(tx(R.string.support_fins), colors)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Small(if (settings.supports) "Update fins" else "Add fins", settings.supports, colors) { onSupports(true) }
+            Small(if (settings.supports) tx(R.string.update_fins) else tx(R.string.add_fins), settings.supports, colors) { onSupports(true) }
             if (settings.supports) Small("Remove", false, colors) { onSupports(false) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Small("Wall fins", !settings.triangle, colors) { onChange(settings.copy(triangle = false, field = -1).also { onSupportsShape(it) }) }
-            Small("Triangle fins", settings.triangle, colors) { onChange(settings.copy(triangle = true, field = -1).also { onSupportsShape(it) }) }
+            Small(tx(R.string.wall_fins), !settings.triangle, colors) { onChange(settings.copy(triangle = false, field = -1).also { onSupportsShape(it) }) }
+            Small(tx(R.string.triangle_fins), settings.triangle, colors) { onChange(settings.copy(triangle = true, field = -1).also { onSupportsShape(it) }) }
         }
-        Text(if (settings.triangle) "Triangles hang from a side wall where the overhang sticks out from one; elsewhere walls stand on the bed."
-            else "Walls stand on the bed under each overhang.", color = colors.muted, fontSize = 11.sp)
+        Text(if (settings.triangle) tx(R.string.triangles_hang_from_a_side_wall)
+            else tx(R.string.walls_stand_on_the_bed_under), color = colors.muted, fontSize = 11.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Small("All overhangs", settings.only.isEmpty() && pick != PrintPick.Overhangs, colors) {
+            Small(tx(R.string.all_overhangs), settings.only.isEmpty() && pick != PrintPick.Overhangs, colors) {
                 onPick(PrintPick.None); onChange(settings.copy(only = emptyList()))
             }
-            Small(if (pick == PrintPick.Overhangs) "Tapping red areas…" else "Only tapped" + (if (settings.only.isNotEmpty()) " (${settings.only.size})" else ""),
+            Small(if (pick == PrintPick.Overhangs) tx(R.string.tapping_red_areas) else tx(R.string.only_tapped) + (if (settings.only.isNotEmpty()) " (${settings.only.size})" else ""),
                 pick == PrintPick.Overhangs || settings.only.isNotEmpty(), colors) {
                 onPick(if (pick == PrintPick.Overhangs) PrintPick.None else PrintPick.Overhangs)
             }
@@ -222,19 +224,19 @@ fun PrintPanel(
             }
         }
         if (error != null) Text(error, color = Color(0xFFFF9F43), fontSize = 13.sp)
-        Text("Teeth per fin 0 = one every tooth spacing. Tooth thickness 0 = as thick as the fin.", color = colors.muted, fontSize = 11.sp)
+        Text(tx(R.string.teeth_per_fin_0_one_every), color = colors.muted, fontSize = 11.sp)
         if (settings.field >= 0) {
             Keypad(true, colors, onKey = onKey, onCancel = { onChange(settings.copy(field = -1)) },
                 onDone = { onChange(settings.copy(field = -1)) }, doneLabel = "Apply")
         }
 
-        Label("Export for printing (part + fins, as turned)", colors)
+        Label(tx(R.string.export_for_printing_part_fins_as), colors)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Small("3MF", false, colors) { onExport("3MF") }
             Small("STL", false, colors) { onExport("STL") }
             Small("STEP", false, colors) { onExport("STEP") }
         }
-        Text("Fin idea: designed-in breakaway supports, as in Support Fins (MIT, github.com/gittrahan/support-fins).",
+        Text(tx(R.string.fin_idea_designed_in_breakaway_supports),
             color = colors.muted, fontSize = 10.sp)
     }
 }

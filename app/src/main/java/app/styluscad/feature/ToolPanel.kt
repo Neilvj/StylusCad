@@ -1,5 +1,7 @@
 package app.styluscad.feature
 
+import app.styluscad.tx
+import app.styluscad.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -103,14 +105,14 @@ data class ToolState(
 
     /** The option rows shown: key, choices. */
     val optionRows: List<Pair<String, List<String>>> get() = when (tool) {
-        SolidTool.Revolve -> listOf("Operation" to emptyList(), "Axis" to listOf("U axis", "V axis", "Sketch line"))
-        SolidTool.Hole -> listOf("Depth" to listOf("Distance", "Through all"), "Type" to listOf("Plain", "Counterbore"))
-        SolidTool.Pattern -> listOf("Type" to listOf("Row", "Round"), "Axis" to listOf("X", "Y", "Z"), "Result" to listOf("New bodies", "Join"))
-        SolidTool.Combine -> listOf("Operation" to listOf("Join", "Cut", "Intersect"), "Tools" to listOf("Use up", "Keep"))
+        SolidTool.Revolve -> listOf("Operation" to emptyList(), "Axis" to listOf(tx(R.string.u_axis), tx(R.string.v_axis), tx(R.string.sketch_line)))
+        SolidTool.Hole -> listOf("Depth" to listOf("Distance", tx(R.string.through_all)), "Type" to listOf("Plain", "Counterbore"))
+        SolidTool.Pattern -> listOf("Type" to listOf("Row", "Round"), "Axis" to listOf("X", "Y", "Z"), "Result" to listOf(tx(R.string.new_bodies), "Join"))
+        SolidTool.Combine -> listOf("Operation" to listOf("Join", "Cut", "Intersect"), "Tools" to listOf(tx(R.string.use_up), "Keep"))
         SolidTool.Draft -> listOf("Pull" to listOf("X", "Y", "Z"))
         SolidTool.Split -> listOf("Plane" to (listOf("XY", "XZ", "YZ") + planeNames))
-        SolidTool.Mirror -> listOf("Plane" to (listOf("XY", "XZ", "YZ") + planeNames), "Result" to listOf("New body", "Join"))
-        SolidTool.Sweep, SolidTool.Loft -> listOf("Result" to listOf("New body", "Join", "Cut"))
+        SolidTool.Mirror -> listOf("Plane" to (listOf("XY", "XZ", "YZ") + planeNames), "Result" to listOf(tx(R.string.new_body), "Join"))
+        SolidTool.Sweep, SolidTool.Loft -> listOf("Result" to listOf(tx(R.string.new_body), "Join", "Cut"))
         SolidTool.Plane -> listOf("Base" to listOf("XY", "XZ", "YZ", "Face"))
         else -> emptyList()
     }
@@ -120,7 +122,7 @@ data class ToolState(
         SolidTool.Split, SolidTool.Mirror -> if (option("Plane") in listOf("XY", "XZ", "YZ")) listOf(0) else emptyList()
         SolidTool.Hole -> buildList {
             add(0)
-            if (option("Depth") != "Through all") add(1)
+            if (option("Depth") != tx(R.string.through_all)) add(1)
             if (option("Type") == "Counterbore") { add(2); add(3) }
         }
         else -> fields.indices.toList()
@@ -128,25 +130,25 @@ data class ToolState(
 
     /** What to tap next, or null when nothing is needed. */
     val prompt: String? get() = when (tool) {
-        SolidTool.Revolve -> if (revolve.axis == 2 && revolve.line == null) "Tap a line of the sketch to turn round." else null
-        SolidTool.Fillet, SolidTool.Chamfer -> if (refs.isEmpty()) "Tap the edges to ${if (tool == SolidTool.Fillet) "round" else "bevel"}." else "${refs.size} edge(s) · tap more, or tap one again to drop it"
-        SolidTool.Shell -> if (refs.isEmpty()) "Tap faces to leave open (none = closed hollow)." else "${refs.size} open face(s)"
-        SolidTool.Hole -> if (holeFrame == null) "Tap the face where the hole goes." else "Tap again to move it."
-        SolidTool.Pattern -> if (refs.isEmpty()) "Tap the body to copy." else "Body chosen · tap another to change"
-        SolidTool.Measure -> if (refs.isEmpty()) "Tap a face, edge or corner. Tap a second to measure between them." else null
-        SolidTool.Combine -> if (target == null) "Tap the body to keep (the target)." else "${refs.size} tool body(s) · tap bodies to combine with it"
-        SolidTool.PressPull -> if (refs.isEmpty()) "Tap a flat face. Positive pulls out, negative pushes in." else "Face chosen · tap another to change"
-        SolidTool.Draft -> if (refs.isEmpty()) "Tap the side faces to tilt (they must run along the pull direction)." else "${refs.size} face(s)"
-        SolidTool.Split -> if (refs.isEmpty()) "Tap the body to split." else "Body chosen · tap another to change"
-        SolidTool.Mirror -> if (refs.isEmpty()) "Tap the body to mirror." else "Body chosen · tap another to change"
+        SolidTool.Revolve -> if (revolve.axis == 2 && revolve.line == null) tx(R.string.tap_a_line_of_the_sketch_2) else null
+        SolidTool.Fillet, SolidTool.Chamfer -> if (refs.isEmpty()) "Tap the edges to ${if (tool == SolidTool.Fillet) "round" else "bevel"}." else tx(R.string.edge_s_tap_more_or_tap, (refs.size))
+        SolidTool.Shell -> if (refs.isEmpty()) tx(R.string.tap_faces_to_leave_open_none) else tx(R.string.open_face_s, (refs.size))
+        SolidTool.Hole -> if (holeFrame == null) tx(R.string.tap_the_face_where_the_hole) else tx(R.string.tap_again_to_move_it)
+        SolidTool.Pattern -> if (refs.isEmpty()) tx(R.string.tap_the_body_to_copy) else tx(R.string.body_chosen_tap_another_to_change)
+        SolidTool.Measure -> if (refs.isEmpty()) tx(R.string.tap_a_face_edge_or_corner) else null
+        SolidTool.Combine -> if (target == null) tx(R.string.tap_the_body_to_keep_the) else tx(R.string.tool_body_s_tap_bodies_to, (refs.size))
+        SolidTool.PressPull -> if (refs.isEmpty()) tx(R.string.tap_a_flat_face_positive_pulls) else tx(R.string.face_chosen_tap_another_to_change)
+        SolidTool.Draft -> if (refs.isEmpty()) tx(R.string.tap_the_side_faces_to_tilt) else "${refs.size} face(s)"
+        SolidTool.Split -> if (refs.isEmpty()) tx(R.string.tap_the_body_to_split) else tx(R.string.body_chosen_tap_another_to_change)
+        SolidTool.Mirror -> if (refs.isEmpty()) tx(R.string.tap_the_body_to_mirror) else tx(R.string.body_chosen_tap_another_to_change)
         SolidTool.Sweep -> when {
-            sketches.isEmpty() -> "Tap the profile sketch (a closed shape)."
-            sketches.size == 1 -> "Now tap the path: a line, arc or spline in another sketch."
-            else -> "Profile ${sketches[0].label} along ${sketches[1].label} · tap again to start over"
+            sketches.isEmpty() -> tx(R.string.tap_the_profile_sketch_a_closed)
+            sketches.size == 1 -> tx(R.string.now_tap_the_path_a_line)
+            else -> tx(R.string.profile_along_tap_again_to_start, (sketches[0].label), (sketches[1].label))
         }
-        SolidTool.Loft -> if (sketches.size < 2) "Tap the sketches to loft through, in order (${sketches.size} so far)."
+        SolidTool.Loft -> if (sketches.size < 2) tx(R.string.tap_the_sketches_to_loft_through, (sketches.size))
             else "${sketches.size} sections: ${sketches.joinToString(" → ") { it.label }} · tap one again to drop it"
-        SolidTool.Plane -> if (option("Base") == "Face" && planeBase == null) "Tap a flat face to start from." else null
+        SolidTool.Plane -> if (option("Base") == "Face" && planeBase == null) tx(R.string.tap_a_flat_face_to_start) else null
     }
 
     companion object {
@@ -164,17 +166,17 @@ data class ToolState(
             SolidTool.Shell -> ToolState(tool, listOf(f(tool, "Wall", "2", "mm")), componentId = componentId)
             SolidTool.Hole -> ToolState(tool, listOf(
                 f(tool, "Diameter", "5", "mm"), f(tool, "Depth", "10", "mm"),
-                f(tool, "Bore ⌀", "9", "mm"), f(tool, "Bore depth", "3", "mm"),
+                f(tool, tx(R.string.bore), "9", "mm"), f(tool, tx(R.string.bore_depth), "3", "mm"),
             ), options = mapOf("Depth" to "Distance", "Type" to "Plain"), componentId = componentId)
             SolidTool.Pattern -> ToolState(tool, listOf(f(tool, "Count", "3", ""), f(tool, "Spacing", "20", "mm")),
-                options = mapOf("Type" to "Row", "Axis" to "X", "Result" to "New bodies"), componentId = componentId)
+                options = mapOf("Type" to "Row", "Axis" to "X", "Result" to tx(R.string.new_bodies)), componentId = componentId)
             SolidTool.Measure -> ToolState(tool, emptyList(), componentId = componentId)
-            SolidTool.Combine -> ToolState(tool, emptyList(), options = mapOf("Operation" to "Join", "Tools" to "Use up"), componentId = componentId)
+            SolidTool.Combine -> ToolState(tool, emptyList(), options = mapOf("Operation" to "Join", "Tools" to tx(R.string.use_up)), componentId = componentId)
             SolidTool.PressPull -> ToolState(tool, listOf(f(tool, "Distance", "5", "mm")), componentId = componentId)
             SolidTool.Draft -> ToolState(tool, listOf(f(tool, "Angle", "3", "°")), options = mapOf("Pull" to "Z"), componentId = componentId)
             SolidTool.Split -> ToolState(tool, listOf(f(tool, "Offset", "0", "mm")), options = mapOf("Plane" to "XY"), componentId = componentId)
-            SolidTool.Mirror -> ToolState(tool, listOf(f(tool, "Offset", "0", "mm")), options = mapOf("Plane" to "YZ", "Result" to "New body"), componentId = componentId)
-            SolidTool.Sweep, SolidTool.Loft -> ToolState(tool, emptyList(), options = mapOf("Result" to "New body"), componentId = componentId)
+            SolidTool.Mirror -> ToolState(tool, listOf(f(tool, "Offset", "0", "mm")), options = mapOf("Plane" to "YZ", "Result" to tx(R.string.new_body)), componentId = componentId)
+            SolidTool.Sweep, SolidTool.Loft -> ToolState(tool, emptyList(), options = mapOf("Result" to tx(R.string.new_body)), componentId = componentId)
             SolidTool.Plane -> ToolState(tool, listOf(f(tool, "Offset", "10", "mm"), f(tool, "Tilt", "0", "°")),
                 options = mapOf("Base" to "XY"), componentId = componentId)
         }
@@ -224,7 +226,7 @@ fun ToolPanel(
                     // Round patterns spread over an angle, rows over a distance.
                     if (state.tool == SolidTool.Pattern && key == "Type") {
                         val f = next.fields.toMutableList()
-                        f[1] = if (choice == "Round") ToolField("Total angle", "360", "°") else ToolField("Spacing", "20", "mm")
+                        f[1] = if (choice == "Round") ToolField(tx(R.string.total_angle), "360", "°") else ToolField("Spacing", "20", "mm")
                         next = next.copy(fields = f, options = axisDefault(choice, next), field = 0, fresh = true)
                     }
                     onChange(next)
@@ -235,32 +237,32 @@ fun ToolPanel(
         if (state.tool == SolidTool.Measure) {
             state.measureText?.let { Text(it, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { onChange(state.copy(refs = emptyList(), measureText = null)) }) { Text("Clear") }
-                TextButton(onClick = onCancel) { Text("Close") }
+                TextButton(onClick = { onChange(state.copy(refs = emptyList(), measureText = null)) }) { Text(tx(R.string.clear)) }
+                TextButton(onClick = onCancel) { Text(tx(R.string.close)) }
             }
             return@Column
         }
 
         // Ready-made screw holes.
         if (state.tool == SolidTool.Hole) {
-            Label("Screw size (fills the values)", colors)
+            Label(tx(R.string.screw_size_fills_the_values), colors)
             Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (fit in listOf("Clearance", "Tap drill", "Insert", "Cap screw")) {
+                for (fit in listOf("Clearance", tx(R.string.tap_drill), "Insert", tx(R.string.cap_screw))) {
                     SmallChip(fit, state.option("Fit").ifEmpty { "Clearance" } == fit, colors) { onChange(state.copy(options = state.options + ("Fit" to fit))) }
                 }
             }
             Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (size in HoleSizes) SmallChip(size.name, false, colors) { onChange(holePreset(state, size)) }
             }
-            if (state.option("Fit") == "Insert") Text("Insert sizes are typical; check your insert's datasheet.", color = colors.muted, fontSize = 11.sp)
+            if (state.option("Fit") == "Insert") Text(tx(R.string.insert_sizes_are_typical_check_your), color = colors.muted, fontSize = 11.sp)
         }
 
         val shown = state.shownFields
         if (state.fields.isEmpty() || shown.isEmpty()) {
             if (error != null) Text(error, color = Color(0xFFFF9F43), fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onCancel) { Text("Cancel") }
-                TextButton(onClick = onOk) { Text("OK") }
+                TextButton(onClick = onCancel) { Text(tx(R.string.cancel)) }
+                TextButton(onClick = onOk) { Text(tx(R.string.ok)) }
             }
             return@Column
         }
@@ -301,13 +303,13 @@ private fun holePreset(state: ToolState, size: HoleSize): ToolState {
     val f = state.fields.toMutableList()
     var options = state.options
     when (state.option("Fit").ifEmpty { "Clearance" }) {
-        "Tap drill" -> { f[0] = f[0].copy(text = fmt(size.tap)); options = options + ("Type" to "Plain") }
+        tx(R.string.tap_drill) -> { f[0] = f[0].copy(text = fmt(size.tap)); options = options + ("Type" to "Plain") }
         "Insert" -> {
             f[0] = f[0].copy(text = fmt(size.insert ?: size.clearance))
             size.insertDepth?.let { f[1] = f[1].copy(text = fmt(it)); options = options + ("Depth" to "Distance") }
             options = options + ("Type" to "Plain")
         }
-        "Cap screw" -> {
+        tx(R.string.cap_screw) -> {
             f[0] = f[0].copy(text = fmt(size.clearance))
             f[2] = f[2].copy(text = fmt(size.bore)); f[3] = f[3].copy(text = fmt(size.boreDepth))
             options = options + ("Type" to "Counterbore")
@@ -325,7 +327,7 @@ private fun axisDefault(type: String, s: ToolState): Map<String, String> =
 /** Section view options: which axis it cuts across, and which side stays. */
 @Composable
 fun SectionOptions(axis: Int, flip: Boolean, colors: SketchColors, onAxis: (Int) -> Unit, onFlip: (Boolean) -> Unit) {
-    Label("Cut across", colors)
+    Label(tx(R.string.cut_across), colors)
     Segmented(listOf("X", "Y", "Z"), listOf("X", "Y", "Z")[axis], colors) { onAxis(listOf("X", "Y", "Z").indexOf(it)) }
     Label("Keep", colors)
     Segmented(listOf("Below", "Above"), if (flip) "Above" else "Below", colors) { onFlip(it == "Above") }

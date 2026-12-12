@@ -1,5 +1,7 @@
 package app.styluscad.feature
 
+import app.styluscad.tx
+import app.styluscad.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,7 +26,7 @@ import androidx.compose.ui.unit.sp
 import app.styluscad.sketch.Keypad
 import app.styluscad.sketch.SketchColors
 
-enum class ExtrudeOp(val label: String, val code: Int) { NewBody("New body", 0), Join("Join", 1), Cut("Cut", 2) }
+enum class ExtrudeOp(val label: String, val code: Int) { NewBody(tx(R.string.new_body), 0), Join("Join", 1), Cut("Cut", 2) }
 
 /**
  * Part: one component with any number of bodies.
@@ -33,9 +35,9 @@ enum class ExtrudeOp(val label: String, val code: Int) { NewBody("New body", 0),
  * "part" / "assembly".
  */
 enum class DesignKind(val label: String, val description: String, val fileName: String) {
-    Part("Part", "One component, any number of bodies. For single printed parts.", "part"),
-    Assembly("Assembly", "Several components positioned together, like parts that fit or move. " +
-        "Components, moving and joints are being added step by step.", "assembly"),
+    Part("Part", tx(R.string.one_component_any_number_of_bodies), "part"),
+    Assembly("Assembly", tx(R.string.several_components_positioned_together_l) +
+        tx(R.string.components_moving_and_joints_are_being), "assembly"),
 }
 
 /** Operations offered: a first extrude always makes a new body. */
@@ -112,7 +114,7 @@ fun ExtrudePanel(
         }
 
         Label("Direction", colors)
-        Segmented(listOf("One side", "Symmetric"), if (settings.symmetric) "Symmetric" else "One side", colors) {
+        Segmented(listOf(tx(R.string.one_side), "Symmetric"), if (settings.symmetric) "Symmetric" else tx(R.string.one_side), colors) {
             onChange(settings.copy(symmetric = it == "Symmetric"))
         }
         if (!settings.symmetric) {
@@ -124,13 +126,13 @@ fun ExtrudePanel(
         // Tap a value to type into it.
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ValueBox(
-                label = if (settings.symmetric) "Total distance" else "Distance",
+                label = if (settings.symmetric) tx(R.string.total_distance) else "Distance",
                 text = settings.distanceText,
                 selected = settings.field == ExtrudeField.Distance,
                 colors = colors,
             ) { onChange(settings.copy(field = ExtrudeField.Distance, fresh = true)) }
             ValueBox(
-                label = "Start offset",
+                label = tx(R.string.start_offset),
                 text = settings.offsetText,
                 selected = settings.field == ExtrudeField.Offset,
                 colors = colors,

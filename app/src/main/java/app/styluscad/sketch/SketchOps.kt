@@ -1,5 +1,7 @@
 package app.styluscad.sketch
 
+import app.styluscad.tx
+import app.styluscad.R
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -226,7 +228,7 @@ fun Sketch.trim(e: SketchEntity, x: Double, y: Double, tolerance: Double): Strin
         if (p in e.allPoints) continue
         if (distanceTo(e, p.x, p.y) < tolerance * 0.05 + 1e-6) paramOf(e, p.x, p.y)?.let { cuts += Cut(it, doubleArrayOf(p.x, p.y), null) }
     }
-    val tap = paramOf(e, x, y) ?: return "Tap on the part to trim."
+    val tap = paramOf(e, x, y) ?: return tx(R.string.tap_on_the_part_to_trim)
 
     fun pointAt(cut: Cut): SketchPoint {
         // Reuse a point already there (e.g. from trimming the other line first).
@@ -253,7 +255,7 @@ fun Sketch.trim(e: SketchEntity, x: Double, y: Double, tolerance: Double): Strin
             if (e.closed) {
                 val sorted = cuts.distinctBy { (it.t * 1e6).toLong() }.sortedBy { it.t }
                 if (sorted.isEmpty()) { remove(listOf(e)); return null }
-                if (sorted.size < 2) return "A closed spline needs two crossings to be trimmed. Delete it with Select instead."
+                if (sorted.size < 2) return tx(R.string.a_closed_spline_needs_two_crossings)
                 val after = sorted.firstOrNull { it.t > tap } ?: sorted.first()
                 val before = sorted.lastOrNull { it.t < tap } ?: sorted.last()
                 // Keep from 'after' round to 'before' (the long way, past the joint).
@@ -277,7 +279,7 @@ fun Sketch.trim(e: SketchEntity, x: Double, y: Double, tolerance: Double): Strin
         is SketchEntity.Circle -> {
             val angles = cuts.map { it }.distinctBy { (it.t * 1e6).toLong() }.sortedBy { it.t }
             if (angles.isEmpty()) { remove(listOf(e)); return null }
-            if (angles.size < 2) return "A circle needs two crossings to be trimmed. Delete it with Select instead."
+            if (angles.size < 2) return tx(R.string.a_circle_needs_two_crossings_to)
             // The gap is between the crossings either side of the tap (going round).
             val after = angles.firstOrNull { it.t > tap } ?: angles.first()
             val before = angles.lastOrNull { it.t < tap } ?: angles.last()
@@ -395,15 +397,15 @@ fun Sketch.chainEntities(e: SketchEntity): List<SketchEntity> = chainOf(e).first
  * drawing direction for open chains. Returns an error, or null when done.
  */
 fun Sketch.offset(e: SketchEntity, distance: Double, keepCorners: Boolean = true): String? {
-    if (abs(distance) < 1e-9) return "Use a distance other than zero."
+    if (abs(distance) < 1e-9) return tx(R.string.use_a_distance_other_than_zero)
     if (e is SketchEntity.Circle) {
         val r = e.radius + distance
-        if (r <= 1e-6) return "That's further in than the circle's radius."
+        if (r <= 1e-6) return tx(R.string.that_s_further_in_than_the)
         entities += SketchEntity.Circle(e.center, r)
         return null
     }
     val (steps, closed) = chainOf(e)
-    if (steps.isEmpty()) return "Nothing to offset."
+    if (steps.isEmpty()) return tx(R.string.nothing_to_offset)
 
     // Orientation of a closed loop: positive area = anticlockwise.
     var area = 0.0
@@ -479,7 +481,7 @@ fun Sketch.offset(e: SketchEntity, distance: Double, keepCorners: Boolean = true
         }
     }
     val offs = allOffs.filterNotNull().toMutableList()
-    if (offs.isEmpty() || (closed && offs.size < 2 && offs[0].entity !is SketchEntity.Spline)) return "That offset is more than the shape allows. Try a smaller distance."
+    if (offs.isEmpty() || (closed && offs.size < 2 && offs[0].entity !is SketchEntity.Spline)) return tx(R.string.that_offset_is_more_than_the)
 
     // Joints between neighbouring offsets.
     fun join(a: Off, b: Off, original: SketchPoint): DoubleArray {
@@ -521,7 +523,7 @@ fun Sketch.offset(e: SketchEntity, distance: Double, keepCorners: Boolean = true
     val at = startsOf()
     val endAt = endOf(at)
     // Too far: a piece turns round or vanishes when the shape can't shrink that much.
-    val tooFar = "That offset is more than the shape allows. Try a smaller distance."
+    val tooFar = tx(R.string.that_offset_is_more_than_the)
     for (k in 0 until n) {
         val a0 = at[k]; val a1 = if (k == n - 1) endAt else at[k + 1]
         if (a0.any { !it.isFinite() } || a1.any { !it.isFinite() }) return tooFar
@@ -590,10 +592,10 @@ private fun Sketch.copyPieces(items: List<SketchEntity>, flips: Boolean, m: (Ske
 fun Sketch.mirror(items: List<SketchEntity>, axis: SketchEntity.Line): String? {
     val dx0 = axis.end.x - axis.start.x; val dy0 = axis.end.y - axis.start.y
     val len = hypot(dx0, dy0)
-    if (len < 1e-9) return "That line has no length."
+    if (len < 1e-9) return tx(R.string.that_line_has_no_length)
     val dx = dx0 / len; val dy = dy0 / len
     val pieces = items.filter { it !== axis }
-    if (pieces.isEmpty()) return "Select what to mirror first, then tap the mirror line."
+    if (pieces.isEmpty()) return tx(R.string.select_what_to_mirror_first_then)
     val map = HashMap<SketchPoint, SketchPoint>()
     copyPieces(pieces, flips = true) { p ->
         map.getOrPut(p) {
@@ -613,9 +615,9 @@ fun Sketch.mirror(items: List<SketchEntity>, axis: SketchEntity.Line): String? {
  * includes the originals.
  */
 fun Sketch.pattern(items: List<SketchEntity>, round: Boolean, alongV: Boolean, count: Int, spacing: Double): String? {
-    if (items.isEmpty()) return "Select what to copy first."
-    if (count < 2) return "Use a count of 2 or more."
-    if (count > 100) return "Use a count of 100 or fewer."
+    if (items.isEmpty()) return tx(R.string.select_what_to_copy_first)
+    if (count < 2) return tx(R.string.use_a_count_of_2_or)
+    if (count > 100) return tx(R.string.use_a_count_of_100_or)
     val step = if (!round) spacing else if (kotlin.math.abs(kotlin.math.abs(spacing) - 360) < 1e-9) spacing / count else spacing / (count - 1)
     for (k in 1 until count) {
         val map = HashMap<SketchPoint, SketchPoint>()
@@ -639,7 +641,7 @@ fun Sketch.roundCorner(p: SketchPoint, r: Double): String? {
     val meeting = entities.filter { (it is SketchEntity.Line || it is SketchEntity.Arc) && p in it.ends }
     return if (meeting.size == 2 && meeting.all { it is SketchEntity.Line }) filletCorner(p, r)
     else if (meeting.size == 2 && meeting.count { it is SketchEntity.Line } == 1) filletLineArc(p, r)
-    else "Tap a corner where two pieces (lines, or a line and an arc) meet."
+    else tx(R.string.tap_a_corner_where_two_pieces)
 }
 
 /**
@@ -647,46 +649,46 @@ fun Sketch.roundCorner(p: SketchPoint, r: Double): String? {
  * a new arc touching both, the line and arc shortened to it.
  */
 fun Sketch.filletLineArc(p: SketchPoint, r: Double): String? {
-    if (r <= 0) return "Use a radius above zero."
-    val line = entities.filterIsInstance<SketchEntity.Line>().singleOrNull { p === it.start || p === it.end } ?: return "No line at that corner."
-    val arc = entities.filterIsInstance<SketchEntity.Arc>().singleOrNull { p === it.start || p === it.end } ?: return "No arc at that corner."
+    if (r <= 0) return tx(R.string.use_a_radius_above_zero)
+    val line = entities.filterIsInstance<SketchEntity.Line>().singleOrNull { p === it.start || p === it.end } ?: return tx(R.string.no_line_at_that_corner)
+    val arc = entities.filterIsInstance<SketchEntity.Arc>().singleOrNull { p === it.start || p === it.end } ?: return tx(R.string.no_arc_at_that_corner)
     val a = if (line.start === p) line.end else line.start
     val la = hypot(a.x - p.x, a.y - p.y)
-    if (la < 1e-9) return "That line has no length."
+    if (la < 1e-9) return tx(R.string.that_line_has_no_length)
     val dx = (a.x - p.x) / la; val dy = (a.y - p.y) / la
     // The arc's direction leaving p (along its sweep).
-    val c = arc.center; val R = arc.radius
+    val c = arc.center; val bigR = arc.radius
     val rx = p.x - c.x; val ry = p.y - c.y
     val ccw = if (arc.start === p) 1.0 else -1.0 // start→end runs anticlockwise
-    val tx = -ry / R * ccw; val ty = rx / R * ccw
-    val cross = dx * ty - dy * tx
-    if (kotlin.math.abs(cross) < 1e-3) return "The line and arc already meet smoothly; there's no corner to round."
-    // Fillet centre: r from the line, on the arc's side, and R ± r from the arc's centre.
+    val tanX = -ry / bigR * ccw; val tanY = rx / bigR * ccw
+    val cross = dx * tanY - dy * tanX
+    if (kotlin.math.abs(cross) < 1e-3) return tx(R.string.the_line_and_arc_already_meet)
+    // Fillet centre: r from the line, on the arc's side, and bigR ± r from the arc's centre.
     val nx = -dy * kotlin.math.sign(cross); val ny = dx * kotlin.math.sign(cross)
-    val probe = doubleArrayOf(p.x + (dx + tx) * 1e-3 * R, p.y + (dy + ty) * 1e-3 * R)
-    val inside = hypot(probe[0] - c.x, probe[1] - c.y) < R
-    val rr = if (inside) R - r else R + r
-    if (rr <= 1e-9) return "That radius is too big for this arc."
+    val probe = doubleArrayOf(p.x + (dx + tanX) * 1e-3 * bigR, p.y + (dy + tanY) * 1e-3 * bigR)
+    val inside = hypot(probe[0] - c.x, probe[1] - c.y) < bigR
+    val rr = if (inside) bigR - r else bigR + r
+    if (rr <= 1e-9) return tx(R.string.that_radius_is_too_big_for)
     // Points q = p + n r + d s with |q - c| = rr.
     val ox = p.x + nx * r - c.x; val oy = p.y + ny * r - c.y
     val b = 2 * (ox * dx + oy * dy); val cc = ox * ox + oy * oy - rr * rr
     val disc = b * b - 4 * cc
-    if (disc < 0) return "That radius is too big for these pieces."
+    if (disc < 0) return tx(R.string.that_radius_is_too_big_for_2)
     val sq = kotlin.math.sqrt(disc)
     val sOk = listOf((-b - sq) / 2, (-b + sq) / 2).filter { it > 1e-9 && it < la - 1e-9 }.minOrNull()
-        ?: return "That radius is too big for these pieces."
+        ?: return tx(R.string.that_radius_is_too_big_for_2)
     val ocx = p.x + nx * r + dx * sOk; val ocy = p.y + ny * r + dy * sOk
     val t1x = p.x + dx * sOk; val t1y = p.y + dy * sOk
     val ux = (ocx - c.x) / rr; val uy = (ocy - c.y) / rr
-    val t2x = c.x + ux * R; val t2y = c.y + uy * R
-    if (paramOf(arc, t2x, t2y) == null) return "That radius is too big for this arc."
+    val t2x = c.x + ux * bigR; val t2y = c.y + uy * bigR
+    if (paramOf(arc, t2x, t2y) == null) return tx(R.string.that_radius_is_too_big_for)
     val t1 = addPoint(t1x, t1y); val t2 = addPoint(t2x, t2y); val oc = addPoint(ocx, ocy)
     val newLine = SketchEntity.Line(a, t1).also { it.construction = line.construction }
     entities += newLine
     for (k in constraints.filter { it.owner === line && (it.type == ConstraintType.Horizontal || it.type == ConstraintType.Vertical) }) {
         constraints += Constraint(k.type, newLine.start, newLine.end, owner = newLine)
     }
-    val newArc = if (arc.start === p) SketchEntity.Arc(c, t2, arc.end, R) else SketchEntity.Arc(c, arc.start, t2, R)
+    val newArc = if (arc.start === p) SketchEntity.Arc(c, t2, arc.end, bigR) else SketchEntity.Arc(c, arc.start, t2, bigR)
     newArc.construction = arc.construction
     addArc(newArc)
     for (k in constraints.filter { it.owner === arc && it.type == ConstraintType.Radius }) {
@@ -702,9 +704,9 @@ fun Sketch.filletLineArc(p: SketchPoint, r: Double): String? {
 }
 
 fun Sketch.filletCorner(p: SketchPoint, r: Double): String? {
-    if (r <= 0) return "Use a radius above zero."
+    if (r <= 0) return tx(R.string.use_a_radius_above_zero)
     val lines = entities.filterIsInstance<SketchEntity.Line>().filter { it.start === p || it.end === p }
-    if (lines.size != 2) return "Tap a corner where exactly two lines meet."
+    if (lines.size != 2) return tx(R.string.tap_a_corner_where_exactly_two)
     val (l1, l2) = lines
     val a = if (l1.start === p) l1.end else l1.start
     val b = if (l2.start === p) l2.end else l2.start
@@ -712,9 +714,9 @@ fun Sketch.filletCorner(p: SketchPoint, r: Double): String? {
     val d1x = (a.x - p.x) / la; val d1y = (a.y - p.y) / la
     val d2x = (b.x - p.x) / lb; val d2y = (b.y - p.y) / lb
     val theta = kotlin.math.acos((d1x * d2x + d1y * d2y).coerceIn(-1.0, 1.0))
-    if (theta < Math.toRadians(1.0) || theta > Math.toRadians(179.0)) return "Those lines are (almost) in line; there's no corner to round."
+    if (theta < Math.toRadians(1.0) || theta > Math.toRadians(179.0)) return tx(R.string.those_lines_are_almost_in_line)
     val t = r / kotlin.math.tan(theta / 2)
-    if (t >= la - 1e-6 || t >= lb - 1e-6) return "That radius is too big for these lines."
+    if (t >= la - 1e-6 || t >= lb - 1e-6) return tx(R.string.that_radius_is_too_big_for_3)
     val bx = d1x + d2x; val by = d1y + d2y
     val bl = hypot(bx, by)
     val dist = r / sin(theta / 2)

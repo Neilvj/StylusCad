@@ -1,5 +1,7 @@
 package app.styluscad.viewport
 
+import app.styluscad.tx
+import app.styluscad.R
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -87,7 +89,7 @@ fun ViewNavigator(
         Canvas(
             Modifier
                 .size(120.dp)
-                .semantics { contentDescription = "View navigator: tap an axis end to look along it, drag to orbit" }
+                .semantics { contentDescription = tx(R.string.view_navigator_tap_an_axis_end) }
                 .pointerInput(Unit) {
                     detectTapGestures { tap ->
                         val proj = NavProjector(yaw, pitch)

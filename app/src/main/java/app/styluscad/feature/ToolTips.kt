@@ -1,5 +1,7 @@
 package app.styluscad.feature
 
+import app.styluscad.tx
+import app.styluscad.R
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.RichTooltip
 import androidx.compose.material3.Text
@@ -15,55 +17,55 @@ import androidx.compose.runtime.Composable
 object ToolTips {
     private val tips: Map<String, Pair<String, String>> = mapOf(
         // Sketch tools
-        "Line" to ("Draw straight lines." to "Drag with the pen. Lines within 3° snap horizontal or vertical; ends snap to points so shapes close."),
-        "Arc" to ("Draw a curved line through three points." to "Drag one stroke: start, bend, end. The arc passes through the bend."),
-        "Circle" to ("Draw a circle." to "Put the pen on the centre and drag out to the size. Type the exact diameter in its box."),
-        "Polygon" to ("Draw a regular polygon." to "Pick the number of sides, then drag from the centre to a corner. The sides stay equal; size it by its diameter."),
-        "Spline" to ("Draw a smooth curve." to "Draw it in one stroke; a smooth curve is fitted through a few points of it. Drag the points to reshape it. End on the start to close it."),
-        "Sweep" to ("Move a shape along a path." to "Tap the profile sketch (a closed shape), then a line, arc or spline in another sketch as the path. Start the path on the profile."),
-        "Loft" to ("A smooth solid between shapes." to "Tap two or more sketches on separate planes, in order. The solid passes through the closed shape of each."),
-        "Mirror" to ("Mirror a body through a plane." to "Tap the body, pick the plane (XY, XZ, YZ or one of yours) and whether the copy is a new body or joined on."),
-        "Rectangle" to ("Draw a rectangle." to "Drag from one corner to the opposite one. Sides stay horizontal and vertical."),
-        "Select" to ("Pick pieces of the sketch." to "Tap pieces, or drag a box: left to right takes what's fully inside, right to left what it touches. Then delete, constrain, mirror or pattern them."),
-        "Dimension" to ("Add a size to a piece." to "Tap a line, circle or arc, then tap its box to type the value. Drag the box to move it."),
-        "Constraint" to ("Add a rule between pieces." to "Pick a rule (parallel, tangent, equal…) in the bar, then tap the pieces it applies to."),
-        "Trim" to ("Cut away part of a line, circle or arc." to "Hover or rest the pen to see the piece in red; lift on the spot to cut it, up to where it crosses something."),
-        "Offset" to ("Copy a whole shape at a distance." to "Tap the shape, type the distance. Positive goes outwards, negative inwards."),
-        "Fillet" to ("Round a corner." to "In a sketch: tap a corner where two lines meet and type the radius. On the model: tap edges and type the radius."),
-        "Project" to ("Copy part of the model into the sketch." to "Tap an edge, face or corner; it becomes fixed lines you can snap to and build shapes from."),
+        "Line" to (tx(R.string.draw_straight_lines) to tx(R.string.drag_with_the_pen_lines_within)),
+        "Arc" to (tx(R.string.draw_a_curved_line_through_three) to tx(R.string.drag_one_stroke_start_bend_end)),
+        "Circle" to (tx(R.string.draw_a_circle) to tx(R.string.put_the_pen_on_the_centre)),
+        "Polygon" to (tx(R.string.draw_a_regular_polygon) to tx(R.string.pick_the_number_of_sides_then)),
+        "Spline" to (tx(R.string.draw_a_smooth_curve) to tx(R.string.draw_it_in_one_stroke_a)),
+        "Sweep" to (tx(R.string.move_a_shape_along_a_path) to tx(R.string.tap_the_profile_sketch_a_closed_2)),
+        "Loft" to (tx(R.string.a_smooth_solid_between_shapes) to tx(R.string.tap_two_or_more_sketches_on)),
+        "Mirror" to (tx(R.string.mirror_a_body_through_a_plane) to tx(R.string.tap_the_body_pick_the_plane)),
+        "Rectangle" to (tx(R.string.draw_a_rectangle) to tx(R.string.drag_from_one_corner_to_the)),
+        "Select" to (tx(R.string.pick_pieces_of_the_sketch) to tx(R.string.tap_pieces_or_drag_a_box)),
+        "Dimension" to (tx(R.string.add_a_size_to_a_piece) to tx(R.string.tap_a_line_circle_or_arc)),
+        "Constraint" to (tx(R.string.add_a_rule_between_pieces) to tx(R.string.pick_a_rule_parallel_tangent_equal)),
+        "Trim" to (tx(R.string.cut_away_part_of_a_line) to tx(R.string.hover_or_rest_the_pen_to)),
+        "Offset" to (tx(R.string.copy_a_whole_shape_at_a) to tx(R.string.tap_the_shape_type_the_distance)),
+        "Fillet" to (tx(R.string.round_a_corner) to tx(R.string.in_a_sketch_tap_a_corner)),
+        "Project" to (tx(R.string.copy_part_of_the_model_into) to tx(R.string.tap_an_edge_face_or_corner_2)),
         // Solid tools
-        "Extrude" to ("Turn a closed sketch shape into a solid." to "Choose new body, join or cut, then type the distance. Negative goes the other way."),
-        "Revolve" to ("Spin a sketch shape round an axis." to "Pick the U or V axis, or tap a sketch line, then type the angle (360 = all round)."),
-        "Chamfer" to ("Bevel edges." to "Tap the edges, then type the distance. Tap an edge again to drop it."),
-        "Shell" to ("Hollow a body out." to "Tap the faces to leave open (none = closed hollow), then type the wall thickness."),
-        "Hole" to ("Drill a round hole." to "Tap the face where it goes. Pick a screw size (M2–M10) or type the diameter, depth or through-all, and a counterbore."),
-        "Pattern" to ("Copy a body in a row or round an axis." to "Tap the body, pick row or round and the axis, then the count and spacing or angle."),
-        "Combine" to ("Join, cut or intersect bodies." to "Tap the body to keep, then the bodies to combine with it."),
-        "Press/pull" to ("Push or pull a flat face." to "Tap the face and type the distance: positive pulls out, negative pushes in."),
-        "Draft" to ("Tilt side faces, for easier release or printing." to "Tap the faces, pick the pull direction and type the angle."),
-        "Split" to ("Cut a body in two with a plane." to "Tap the body, pick XY, XZ, YZ (with an offset) or one of your planes."),
-        "Plane" to ("Make a plane to sketch on or split with." to "Start from XY, XZ, YZ or a tapped face, then move it and tilt it."),
-        "Move" to ("Move or turn a component." to "Type how far along X, Y, Z and an angle about an axis through its centre."),
-        "Joint" to ("Fit one component to another." to "Tap a spot on the part that moves, then on the part it fits to. Choose rigid, hinge or slider."),
-        "Measure" to ("Measure the model." to "Tap one thing for its size, or two for the distance and angle between them."),
+        "Extrude" to (tx(R.string.turn_a_closed_sketch_shape_into) to tx(R.string.choose_new_body_join_or_cut)),
+        "Revolve" to (tx(R.string.spin_a_sketch_shape_round_an) to tx(R.string.pick_the_u_or_v_axis)),
+        "Chamfer" to (tx(R.string.bevel_edges) to tx(R.string.tap_the_edges_then_type_the)),
+        "Shell" to (tx(R.string.hollow_a_body_out) to tx(R.string.tap_the_faces_to_leave_open)),
+        "Hole" to (tx(R.string.drill_a_round_hole) to tx(R.string.tap_the_face_where_it_goes)),
+        "Pattern" to (tx(R.string.copy_a_body_in_a_row) to tx(R.string.tap_the_body_pick_row_or)),
+        "Combine" to (tx(R.string.join_cut_or_intersect_bodies) to tx(R.string.tap_the_body_to_keep_then)),
+        "Press/pull" to (tx(R.string.push_or_pull_a_flat_face) to tx(R.string.tap_the_face_and_type_the)),
+        "Draft" to (tx(R.string.tilt_side_faces_for_easier_release) to tx(R.string.tap_the_faces_pick_the_pull)),
+        "Split" to (tx(R.string.cut_a_body_in_two_with) to tx(R.string.tap_the_body_pick_xy_xz)),
+        "Plane" to (tx(R.string.make_a_plane_to_sketch_on) to tx(R.string.start_from_xy_xz_yz_or)),
+        "Move" to (tx(R.string.move_or_turn_a_component) to tx(R.string.type_how_far_along_x_y)),
+        "Joint" to (tx(R.string.fit_one_component_to_another) to tx(R.string.tap_a_spot_on_the_part_2)),
+        "Measure" to (tx(R.string.measure_the_model) to tx(R.string.tap_one_thing_for_its_size)),
         // Top bar
-        "≡" to ("Menu." to "New design, open, insert, save, export, settings."),
-        "Undo" to ("Step back one change." to "In a sketch it undoes sketch changes; otherwise design steps."),
-        "Redo" to ("Put back what Undo took away." to "Works while sketching."),
-        "Design" to ("The design section." to "Sketch and model the part."),
-        "Print" to ("The print section." to "Turn the part for printing, see overhangs, add breakaway support fins and export as printed."),
-        "Sketch" to ("Start a sketch." to "Pick XY, XZ, YZ, a flat face or one of your planes."),
-        "Finish sketch" to ("Close the sketch." to "Its closed shapes are shaded and ready to extrude or revolve."),
-        "Finger draw" to ("Draw with a finger too." to "Off: only the pen draws and fingers move the view. Two fingers always pan and zoom."),
-        "Parameters" to ("Named values." to "Make values like wall = 2 and use them in any box with the ƒx key. Change one and the design follows."),
-        "Views ▾" to ("Standard views." to "Home, front, top and the rest, 90° turns, fit to screen, section view."),
+        "≡" to (tx(R.string.menu) to tx(R.string.new_design_open_insert_save_export)),
+        "Undo" to (tx(R.string.step_back_one_change) to tx(R.string.in_a_sketch_it_undoes_sketch)),
+        "Redo" to (tx(R.string.put_back_what_undo_took_away) to tx(R.string.works_while_sketching)),
+        "Design" to (tx(R.string.the_design_section) to tx(R.string.sketch_and_model_the_part)),
+        "Print" to (tx(R.string.the_print_section) to tx(R.string.turn_the_part_for_printing_see)),
+        "Sketch" to (tx(R.string.start_a_sketch) to tx(R.string.pick_xy_xz_yz_a_flat)),
+        tx(R.string.finish_sketch) to (tx(R.string.close_the_sketch) to tx(R.string.its_closed_shapes_are_shaded_and)),
+        tx(R.string.finger_draw) to (tx(R.string.draw_with_a_finger_too) to tx(R.string.off_only_the_pen_draws_and)),
+        "Parameters" to (tx(R.string.named_values) to tx(R.string.make_values_like_wall_2_and)),
+        tx(R.string.views) to (tx(R.string.standard_views) to tx(R.string.home_front_top_and_the_rest)),
     )
 
     /** Every tool with its tip, for the Help screen. */
     val all: List<Triple<String, String, String>> get() = tips.map { (k, v) -> Triple(k, v.first, v.second) }
 
     fun of(name: String): Pair<String, String>? = tips[name] ?: if (name == "Light" || name == "Dark") {
-        "Switch theme." to "Light or dark screen. Also in Settings."
+        tx(R.string.switch_theme) to tx(R.string.light_or_dark_screen_also_in)
     } else null
 }
 

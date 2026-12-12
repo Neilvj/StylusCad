@@ -1,5 +1,7 @@
 package app.styluscad.feature
 
+import app.styluscad.tx
+import app.styluscad.R
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,10 +29,10 @@ import app.styluscad.viewport.CameraState
 /** A tapped spot on a component: joint origin and axis. */
 data class PickHit(val componentId: Int, val kind: Int, val world: DoubleArray, val local: DoubleArray) {
     val kindLabel get() = when (kind) {
-        1 -> "face centre"
-        2 -> "hole / pin axis"
-        3 -> "edge middle"
-        4 -> "circle centre"
+        1 -> tx(R.string.face_centre)
+        2 -> tx(R.string.hole_pin_axis)
+        3 -> tx(R.string.edge_middle)
+        4 -> tx(R.string.circle_centre)
         5 -> "corner"
         else -> "face"
     }
@@ -93,20 +95,20 @@ fun JointPanel(
         modifier.width(280.dp).background(colors.panel, shape).border(1.5.dp, colors.line, shape).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(if (settings.editing >= 0) "Edit joint" else "Joint", color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(if (settings.editing >= 0) tx(R.string.edit_joint) else "Joint", color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         val moving = settings.moving
         val fixed = settings.fixed
         Text(
-            "1. Moves: " + if (moving == null) "tap a spot on the part that should move" else "$movingName · ${moving.kindLabel}",
+            tx(R.string.n_1_moves) + if (moving == null) tx(R.string.tap_a_spot_on_the_part) else "$movingName · ${moving.kindLabel}",
             color = if (settings.step == 1) colors.text else colors.muted, fontSize = 13.sp,
         )
         Text(
-            "2. Goes to: " + if (fixed == null) "tap where it should go, on another component" else "$fixedName · ${fixed.kindLabel}",
+            tx(R.string.n_2_goes_to) + if (fixed == null) tx(R.string.tap_where_it_should_go_on) else "$fixedName · ${fixed.kindLabel}",
             color = if (settings.step == 2) colors.text else colors.muted, fontSize = 13.sp,
         )
         if (settings.step < 3) {
             if (error != null) Text(error, color = Color(0xFFFF9F43), fontSize = 13.sp)
-            TextButton(onClick = onCancel) { Text("Cancel", color = colors.line) }
+            TextButton(onClick = onCancel) { Text(tx(R.string.cancel), color = colors.line) }
             return@Column
         }
 
@@ -115,8 +117,8 @@ fun JointPanel(
             onChange(settings.copy(kind = JointKind.entries.first { it.label == label }, valueText = "0", fresh = true))
         }
         Label("Direction", colors)
-        Segmented(listOf("Facing", "Same way"), if (settings.flip) "Same way" else "Facing", colors) {
-            onChange(settings.copy(flip = it == "Same way"))
+        Segmented(listOf("Facing", tx(R.string.same_way)), if (settings.flip) tx(R.string.same_way) else "Facing", colors) {
+            onChange(settings.copy(flip = it == tx(R.string.same_way)))
         }
         Row {
             ValueBox(settings.kind.valueLabel, settings.valueText, true, colors, unit = settings.kind.unit) {}

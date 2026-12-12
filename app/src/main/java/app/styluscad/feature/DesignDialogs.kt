@@ -1,5 +1,7 @@
 package app.styluscad.feature
 
+import app.styluscad.tx
+import app.styluscad.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -62,7 +64,7 @@ fun ParametersDialog(colors: SketchColors, onDismiss: () -> Unit, onApply: (List
             val n = r.name.trim()
             if (n.isEmpty() && r.value.isBlank()) continue
             if (!Regex("[A-Za-z][A-Za-z0-9_]*").matches(n)) { error = "\"$n\": names start with a letter and use letters, digits or _."; return null }
-            if (!names.add(n)) { error = "\"$n\" is used twice."; return null }
+            if (!names.add(n)) { error = tx(R.string.is_used_twice, (n)); return null }
             list += Parameter(n, if (r.length) Values.storeLength(r.value.trim()) else r.value.trim(), r.length, r.comment.trim())
         }
         // Every value must work out (with the new table in place).
@@ -70,35 +72,35 @@ fun ParametersDialog(colors: SketchColors, onDismiss: () -> Unit, onApply: (List
         Design.parameters.clear(); Design.parameters.addAll(list)
         val bad = list.firstOrNull { p -> (if (p.length) Values.length(p.text) else Values.number(p.text)) == null }
         Design.parameters.clear(); Design.parameters.addAll(old)
-        if (bad != null) { error = "\"${bad.name}\" doesn't work out to a number. Check its value and the names it uses."; return null }
+        if (bad != null) { error = tx(R.string.doesn_t_work_out_to_a, (bad.name)); return null }
         return list
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = { check()?.let(onApply) }) { Text("Apply") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-        title = { Text("Parameters") },
+        confirmButton = { TextButton(onClick = { check()?.let(onApply) }) { Text(tx(R.string.apply)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tx(R.string.cancel)) } },
+        title = { Text(tx(R.string.parameters)) },
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Use a name instead of a number in any value box (ƒx key), e.g. wall or wall*2. " +
-                    "Lengths are in ${Design.unit.label}.", fontSize = 13.sp)
+                Text(tx(R.string.use_a_name_instead_of_a) +
+                    tx(R.string.lengths_are_in, (Design.unit.label)), fontSize = 13.sp)
                 rows.forEachIndexed { i, r ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(r.name, { r.name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.width(130.dp))
-                            OutlinedTextField(r.value, { r.value = it }, label = { Text(if (r.length) "Value (${Design.unit.label})" else "Value") },
+                            OutlinedTextField(r.name, { r.name = it }, label = { Text(tx(R.string.name)) }, singleLine = true, modifier = Modifier.width(130.dp))
+                            OutlinedTextField(r.value, { r.value = it }, label = { Text(if (r.length) tx(R.string.value, (Design.unit.label)) else "Value") },
                                 singleLine = true, modifier = Modifier.width(150.dp))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(r.comment, { r.comment = it }, label = { Text("Comment") }, singleLine = true, modifier = Modifier.width(180.dp))
+                            OutlinedTextField(r.comment, { r.comment = it }, label = { Text(tx(R.string.comment)) }, singleLine = true, modifier = Modifier.width(180.dp))
                             Text(if (r.length) "Length" else "Number", fontSize = 13.sp)
                             Switch(r.length, { r.length = it })
-                            TextButton(onClick = { rows.removeAt(i) }) { Text("Delete", color = Color(0xFFE5534B)) }
+                            TextButton(onClick = { rows.removeAt(i) }) { Text(tx(R.string.delete_2), color = Color(0xFFE5534B)) }
                         }
                     }
                 }
-                TextButton(onClick = { rows += ParamRow("", "", true, "") }) { Text("+ Add parameter") }
+                TextButton(onClick = { rows += ParamRow("", "", true, "") }) { Text(tx(R.string.add_parameter)) }
                 error?.let { Text(it, color = Color(0xFFFF9F43), fontSize = 13.sp) }
             }
         },
@@ -117,8 +119,8 @@ fun SettingsDialog(
     val settings = app.styluscad.model.AppSettings
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-        title = { Text("Settings") },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tx(R.string.done)) } },
+        title = { Text(tx(R.string.settings_2)) },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Label("Units", colors)
@@ -128,12 +130,12 @@ fun SettingsDialog(
                     Design.gridStep = 0.0
                     settings.updateUnit(u)
                 }
-                Text("Values you've already typed keep their size; only how they're shown changes. New designs start in this unit.",
+                Text(tx(R.string.values_you_ve_already_typed_keep),
                     color = colors.muted, fontSize = 12.sp)
 
-                Label("Sketch grid", colors)
+                Label(tx(R.string.sketch_grid), colors)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Snap pen points to the grid", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text(tx(R.string.snap_pen_points_to_the_grid), fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Switch(Design.gridSnap, { Design.gridSnap = it })
                 }
                 val steps: List<Pair<String, Double>> = when (Design.unit) {
@@ -144,14 +146,14 @@ fun SettingsDialog(
                 Segmented(steps.map { it.first }, steps.firstOrNull { kotlin.math.abs(it.second - Design.gridStep) < 1e-9 }?.first ?: "Auto", colors) { label ->
                     Design.gridStep = steps.first { it.first == label }.second
                 }
-                Text("Auto follows the zoom. Step in ${Design.unit.label}.", color = colors.muted, fontSize = 12.sp)
+                Text(tx(R.string.auto_follows_the_zoom_step_in, (Design.unit.label)), color = colors.muted, fontSize = 12.sp)
 
                 Label("Theme", colors)
                 Segmented(listOf("Dark", "Light"), if (settings.dark) "Dark" else "Light", colors) { settings.updateDark(it == "Dark") }
 
                 Label("Pen", colors)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Side button undoes the last step", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text(tx(R.string.side_button_undoes_the_last_step), fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Switch(settings.penButtonUndo, { settings.updatePenButtonUndo(it) })
                 }
 
@@ -161,18 +163,18 @@ fun SettingsDialog(
                     settings.updateAutosave(if (label == "Off") 0 else label.removeSuffix(" min").toInt())
                 }
                 Text(
-                    if (settings.autosaveMinutes == 0) "Off: after a crash, unsaved work is lost."
-                    else "Unsaved work is kept inside the app and offered back after a crash. Your own files aren't touched.",
+                    if (settings.autosaveMinutes == 0) tx(R.string.off_after_a_crash_unsaved_work)
+                    else tx(R.string.unsaved_work_is_kept_inside_the),
                     color = colors.muted, fontSize = 12.sp,
                 )
 
-                Label("Save location", colors)
+                Label(tx(R.string.save_location), colors)
                 Text(saveLocation, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = onPickFolder) { Text("Change folder…") }
-                    if (settings.saveFolder != null) TextButton(onClick = onResetFolder) { Text("Use Downloads") }
+                    TextButton(onClick = onPickFolder) { Text(tx(R.string.change_folder)) }
+                    if (settings.saveFolder != null) TextButton(onClick = onResetFolder) { Text(tx(R.string.use_downloads)) }
                 }
-                Text("Projects and exports go here. Pick any folder, on the phone or an SD card. Save project as… still lets you choose each time.",
+                Text(tx(R.string.projects_and_exports_go_here_pick),
                     color = colors.muted, fontSize = 12.sp)
             }
         },
