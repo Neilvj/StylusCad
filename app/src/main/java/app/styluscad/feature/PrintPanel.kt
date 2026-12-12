@@ -1,5 +1,6 @@
 package app.styluscad.feature
 
+import app.styluscad.scaledWidth
 import app.styluscad.tx
 import app.styluscad.R
 import androidx.compose.foundation.background
@@ -163,7 +164,7 @@ fun PrintPanel(
     val onSupportsShape: (PrintSettings) -> Unit = {}
     val shape = RoundedCornerShape(14.dp)
     Column(
-        modifier.width(300.dp).heightIn(max = 620.dp).background(colors.panel, shape).border(1.5.dp, colors.line, shape)
+        modifier.scaledWidth(300.dp).heightIn(max = 620.dp).background(colors.panel, shape).border(1.5.dp, colors.line, shape)
             .verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

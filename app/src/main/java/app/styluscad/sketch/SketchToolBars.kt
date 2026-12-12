@@ -1,5 +1,6 @@
 package app.styluscad.sketch
 
+import app.styluscad.scaledWidth
 import app.styluscad.tx
 import app.styluscad.R
 import androidx.compose.foundation.background
@@ -57,7 +58,7 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
         androidx.compose.runtime.LaunchedEffect(round, alongV, countText, spacingText) {
             controller.previewPattern(round, alongV, app.styluscad.model.Values.number(countText)?.toInt(), spacing())
         }
-        Column(modifier.width(280.dp).then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier.scaledWidth(280.dp).then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(tx(R.string.pattern_of_piece_s, (controller.selection.size)), color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Chip(tx(R.string.row), !round, colors) { round = false; spacingText = "20"; fresh = true }
@@ -172,7 +173,7 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
                 var text by remember(controller.filletTarget) { mutableStateOf(app.styluscad.model.LastValues.length("sketch:fillet", "2")) }
                 var fresh by remember(controller.filletTarget) { mutableStateOf(true) }
                 androidx.compose.runtime.LaunchedEffect(controller.filletTarget, text) { controller.previewFillet(app.styluscad.model.Values.length(text)) }
-                Column(modifier.width(260.dp).then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier.scaledWidth(260.dp).then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(tx(R.string.corner_radius), color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Row { PadField("Radius", text, app.styluscad.model.Design.unit.label, true, colors, Modifier.weight(1f)) {} }
                     Keypad(true, colors, onKey = { text = padInput(text, fresh, it); fresh = false },
@@ -192,7 +193,7 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
                 var fresh by remember(controller.offsetTarget) { mutableStateOf(true) }
                 // Live preview of the copy for the typed distance.
                 androidx.compose.runtime.LaunchedEffect(controller.offsetTarget, text, controller.offsetKeepCorners) { controller.previewOffset(app.styluscad.model.Values.length(text)) }
-                Column(modifier.width(260.dp).then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier.scaledWidth(260.dp).then(panel), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(tx(R.string.offset_distance), color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Text(tx(R.string.positive_outwards_closed_shapes_or_to),
                         color = colors.muted, fontSize = 11.sp)

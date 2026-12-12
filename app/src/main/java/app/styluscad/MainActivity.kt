@@ -189,7 +189,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             // Dialogs and menus follow the app's own theme (Settings), so text stays readable.
             val dark = app.styluscad.model.AppSettings.dark
-            androidx.compose.material3.MaterialTheme(colorScheme = if (dark) AppDarkScheme else AppLightScheme) { CadScreen(loadError) }
+            androidx.compose.material3.MaterialTheme(colorScheme = if (dark) AppDarkScheme else AppLightScheme) {
+                WithTextSize(app.styluscad.model.AppSettings.textScale) { CadScreen(loadError) }
+            }
         }
     }
 }
@@ -930,7 +932,7 @@ private fun CadScreen(loadError: String?) {
             if (sectionOpen) {
                 val shape = RoundedCornerShape(14.dp)
                 Column(
-                    panelSpot().then(if (compact) Modifier else Modifier.width(280.dp))
+                    panelSpot().then(if (compact) Modifier else Modifier.scaledWidth(280.dp))
                         .background(p.panel, shape).border(1.5.dp, p.accent, shape).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {

@@ -37,6 +37,11 @@ object AppSettings {
     var penButtonUndo by mutableStateOf(true)
         private set
 
+    /** The app's text size on top of the phone's font size (1 = normal). */
+    var textScale by mutableStateOf(1f)
+        private set
+    val textScaleChoices = listOf(0.85f to "Small", 1f to "Normal", 1.15f to "Large", 1.3f to "Extra large")
+
     val autosaveChoices = listOf(0, 1, 2, 5, 10)
     private const val SUBFOLDER = "Stylus CAD"
 
@@ -47,6 +52,7 @@ object AppSettings {
         autosaveMinutes = p.getInt("autosave", 1)
         saveFolder = p.getString("folder", null)
         penButtonUndo = p.getBoolean("penUndo", true)
+        textScale = p.getFloat("textScale", 1f)
         recent = p.getString("recent", "").orEmpty().lines().mapNotNull { l ->
             l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] }
         }
@@ -66,6 +72,7 @@ object AppSettings {
     }
 
     fun updatePenButtonUndo(on: Boolean) { penButtonUndo = on; prefs?.edit()?.putBoolean("penUndo", on)?.apply() }
+    fun updateTextScale(v: Float) { textScale = v; prefs?.edit()?.putFloat("textScale", v)?.apply() }
     fun updateUnit(u: LengthUnit) { unit = u; prefs?.edit()?.putString("unit", u.label)?.apply() }
 
     /** Uses a folder the user picked; keeps access to it after restarts. */

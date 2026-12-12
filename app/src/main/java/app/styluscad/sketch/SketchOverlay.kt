@@ -1,5 +1,7 @@
 package app.styluscad.sketch
 
+import androidx.compose.foundation.layout.heightIn
+import app.styluscad.scaledWidth
 import app.styluscad.tx
 import app.styluscad.R
 import androidx.compose.foundation.Canvas
@@ -772,7 +774,7 @@ fun NumberPad(
                     IntOffset(x, y)
                 }
                 .onSizeChanged { size = it }
-                .width(232.dp)
+                .scaledWidth(232.dp)
                 .background(colors.panel, shape)
                 .border(1.5.dp, colors.line, shape)
                 .padding(10.dp),
@@ -807,7 +809,7 @@ fun Keypad(
         if (params.isNotEmpty()) Row {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.weight(1f).height(40.dp)
+                modifier = Modifier.weight(1f).heightIn(min = 40.dp)
                     .background(colors.line.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
                     .clickable { paramsOpen = true },
             ) {

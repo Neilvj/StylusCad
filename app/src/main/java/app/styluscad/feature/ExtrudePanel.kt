@@ -1,5 +1,7 @@
 package app.styluscad.feature
 
+import androidx.compose.foundation.layout.heightIn
+import app.styluscad.scaledWidth
 import app.styluscad.tx
 import app.styluscad.R
 import androidx.compose.foundation.background
@@ -100,7 +102,7 @@ fun ExtrudePanel(
     val shape = RoundedCornerShape(14.dp)
     Column(
         modifier
-            .width(280.dp)
+            .scaledWidth(280.dp)
             .background(colors.panel, shape)
             .border(1.5.dp, colors.line, shape)
             .padding(12.dp),
@@ -187,7 +189,7 @@ internal fun Segmented(options: List<String>, selected: String, colors: SketchCo
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp)
+                    .heightIn(min = 44.dp)
                     .background(if (on) colors.panel else Color.Transparent, RoundedCornerShape(8.dp))
                     .then(if (on) Modifier.border(1.dp, colors.line, RoundedCornerShape(8.dp)) else Modifier)
                     .clickable { onSelect(option) },

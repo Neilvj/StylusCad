@@ -1,5 +1,6 @@
 package app.styluscad.feature
 
+import app.styluscad.scaledWidth
 import app.styluscad.tx
 import app.styluscad.R
 import androidx.compose.foundation.BorderStroke
@@ -70,7 +71,7 @@ fun BrowserPanel(
         color = colors.panel,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, colors.border),
-        modifier = modifier.width(248.dp),
+        modifier = modifier.scaledWidth(248.dp),
     ) {
         Column(Modifier.padding(6.dp)) {
             Row(

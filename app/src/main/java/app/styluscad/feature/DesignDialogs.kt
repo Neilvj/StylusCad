@@ -1,5 +1,6 @@
 package app.styluscad.feature
 
+import app.styluscad.scaledWidth
 import app.styluscad.tx
 import app.styluscad.R
 import androidx.compose.ui.text.font.FontWeight
@@ -88,12 +89,12 @@ fun ParametersDialog(colors: SketchColors, onDismiss: () -> Unit, onApply: (List
                 rows.forEachIndexed { i, r ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(r.name, { r.name = it }, label = { Text(tx(R.string.name)) }, singleLine = true, modifier = Modifier.width(130.dp))
+                            OutlinedTextField(r.name, { r.name = it }, label = { Text(tx(R.string.name)) }, singleLine = true, modifier = Modifier.scaledWidth(130.dp))
                             OutlinedTextField(r.value, { r.value = it }, label = { Text(if (r.length) tx(R.string.value, (Design.unit.label)) else "Value") },
-                                singleLine = true, modifier = Modifier.width(150.dp))
+                                singleLine = true, modifier = Modifier.scaledWidth(150.dp))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(r.comment, { r.comment = it }, label = { Text(tx(R.string.comment)) }, singleLine = true, modifier = Modifier.width(180.dp))
+                            OutlinedTextField(r.comment, { r.comment = it }, label = { Text(tx(R.string.comment)) }, singleLine = true, modifier = Modifier.scaledWidth(180.dp))
                             Text(if (r.length) "Length" else "Number", fontSize = 13.sp)
                             Switch(r.length, { r.length = it })
                             TextButton(onClick = { rows.removeAt(i) }) { Text(tx(R.string.delete_2), color = Color(0xFFE5534B)) }
@@ -147,6 +148,13 @@ fun SettingsDialog(
                     Design.gridStep = steps.first { it.first == label }.second
                 }
                 Text(tx(R.string.auto_follows_the_zoom_step_in, (Design.unit.label)), color = colors.muted, fontSize = 12.sp)
+
+                Label(tx(R.string.text_size), colors)
+                Segmented(settings.textScaleChoices.map { it.second },
+                    settings.textScaleChoices.minByOrNull { kotlin.math.abs(it.first - settings.textScale) }!!.second, colors) { label ->
+                    settings.updateTextScale(settings.textScaleChoices.first { it.second == label }.first)
+                }
+                Text(tx(R.string.text_size_note), color = colors.muted, fontSize = 12.sp)
 
                 Label("Theme", colors)
                 Segmented(listOf("Dark", "Light"), if (settings.dark) "Dark" else "Light", colors) { settings.updateDark(it == "Dark") }

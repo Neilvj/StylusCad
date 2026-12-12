@@ -1,5 +1,6 @@
 package app.styluscad.feature
 
+import app.styluscad.scaledWidth
 import app.styluscad.tx
 import app.styluscad.R
 import androidx.compose.foundation.Canvas
@@ -92,7 +93,7 @@ fun JointPanel(
 ) {
     val shape = RoundedCornerShape(14.dp)
     Column(
-        modifier.width(280.dp).background(colors.panel, shape).border(1.5.dp, colors.line, shape).padding(12.dp),
+        modifier.scaledWidth(280.dp).background(colors.panel, shape).border(1.5.dp, colors.line, shape).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(if (settings.editing >= 0) tx(R.string.edit_joint) else "Joint", color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)

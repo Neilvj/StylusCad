@@ -1,5 +1,6 @@
 package app.styluscad.feature
 
+import app.styluscad.scaledWidth
 import app.styluscad.tx
 import app.styluscad.R
 import androidx.compose.foundation.background
@@ -70,7 +71,7 @@ fun MovePanel(
 ) {
     val shape = RoundedCornerShape(14.dp)
     Column(
-        modifier.width(280.dp).background(colors.panel, shape).border(1.5.dp, colors.line, shape).padding(12.dp),
+        modifier.scaledWidth(280.dp).background(colors.panel, shape).border(1.5.dp, colors.line, shape).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(title, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)

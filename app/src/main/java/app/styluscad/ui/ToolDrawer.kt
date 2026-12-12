@@ -1,5 +1,6 @@
 package app.styluscad.ui
 
+import app.styluscad.scaledWidth
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -196,7 +197,7 @@ internal fun ToolDrawer(
       Row(Modifier.height(IntrinsicSize.Min)) {
         // Tab rail: × on top, then Sketch, Solid, Print stacked vertically.
         Column(
-            Modifier.width(if (compact) 46.dp else 62.dp).fillMaxHeight().background(p.selectedFill.copy(alpha = 0.35f)).padding(if (compact) 2.dp else 4.dp),
+            Modifier.scaledWidth(if (compact) 46.dp else 62.dp).fillMaxHeight().background(p.selectedFill.copy(alpha = 0.35f)).padding(if (compact) 2.dp else 4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -208,7 +209,7 @@ internal fun ToolDrawer(
                 val on = t == tab
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxWidth().height(if (compact) 52.dp else 48.dp).clip(RoundedCornerShape(8.dp))
+                    modifier = Modifier.fillMaxWidth().heightIn(min = if (compact) 52.dp else 48.dp).clip(RoundedCornerShape(8.dp))
                         .background(if (on) p.panel else Color.Transparent)
                         .then(if (on) Modifier.border(1.dp, p.accent, RoundedCornerShape(8.dp)) else Modifier)
                         .semantics { contentDescription = "$t tools" }
@@ -229,7 +230,7 @@ internal fun ToolDrawer(
         }
         Box(Modifier.width(1.dp).fillMaxHeight().background(p.border))
         // Scrolls when the list is taller than the screen.
-        Column(Modifier.width(if (compact) 116.dp else 136.dp).verticalScroll(rememberScrollState()).padding(if (compact) 4.dp else 6.dp),
+        Column(Modifier.scaledWidth(if (compact) 116.dp else 136.dp).verticalScroll(rememberScrollState()).padding(if (compact) 4.dp else 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
             groups.forEach { (group, tools) ->
                 val single = tools.size == 1
@@ -240,7 +241,7 @@ internal fun ToolDrawer(
                     ToolRow(p, tools[0], tools[0] in enabled, tools[0] == selected, indent = false) { onSelect(tools[0]) }
                 } else {
                     Row(
-                        Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(10.dp))
+                        Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp))
                             .background(if (current != null && !expanded) p.selectedFill else Color.Transparent)
                             .clickable { open = if (expanded) "" else group }
                             .padding(horizontal = 6.dp),
@@ -269,7 +270,7 @@ internal fun ToolDrawer(
 internal fun ToolRow(p: Palette, tool: String, on: Boolean, isSelected: Boolean, indent: Boolean, onClick: () -> Unit) = WithTip(tool) {
     Box(
         contentAlignment = Alignment.CenterStart,
-        modifier = Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp))
+        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
             .background(if (isSelected) p.selectedFill else Color.Transparent)
             .clickable(enabled = on, onClick = onClick)
             .padding(start = if (indent) 22.dp else 6.dp),

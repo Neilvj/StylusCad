@@ -886,4 +886,9 @@
     <string name="engine_use_a_wall_thickness_above_zero">"Use a wall thickness above zero."</string>
     <string name="engine_use_an_angle_between_0_and">"Use an angle between 0 and 89 degrees."</string>
     <string name="engine_use_an_angle_other_than_zero">"Use an angle other than zero."</string>
+    <string name="text_size">Text size</string>
+    <string name="text_size_note">On top of your phone\'s own font size. Panels grow to fit.</string>
+    <string name="ui_small">Small</string>
+    <string name="ui_large">Large</string>
+    <string name="ui_extra_large">Extra large</string>
 </resources>
