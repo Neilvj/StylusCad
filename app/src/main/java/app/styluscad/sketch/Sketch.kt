@@ -164,7 +164,9 @@ class Constraint(
 }
 
 /** Outcome of a solve: degrees of freedom left, or why it failed. */
-data class SolveOutcome(val ok: Boolean, val degreesOfFreedom: Int, val conflict: Boolean)
+data class SolveOutcome(val ok: Boolean, val degreesOfFreedom: Int, val conflict: Boolean,
+                        /** The constraints the solver found fighting each other (user ones, not built-in). */
+                        val conflicts: List<Constraint> = emptyList())
 
 /**
  * A 2D sketch on a plane. [frame] is the plane in component coordinates:
@@ -270,7 +272,11 @@ class Sketch(val frame: DoubleArray, val label: String) {
         val status = out[0].toInt()
         val dof = out[1].toInt()
         val nConflict = out[2].toInt()
-        if (status != 0) return SolveOutcome(false, dof, status == 2 || nConflict > 0)
+        if (status != 0) {
+            val fighting = (0 until nConflict).mapNotNull { all.getOrNull(out[3 + it].toInt() - 1) }
+                .filter { !it.internal && it.type != ConstraintType.FixX && it.type != ConstraintType.FixY }.distinct()
+            return SolveOutcome(false, dof, status == 2 || nConflict > 0, fighting)
+        }
 
         val solved = 3 + nConflict
         for (p in points) {

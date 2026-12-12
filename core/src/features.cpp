@@ -163,7 +163,7 @@ std::string guarded(F&& f) {
     try {
         return f();
     } catch (const Standard_Failure& e) {
-        return std::string("Open CASCADE error: ") + e.GetMessageString();
+        return detail::engineError("This", e);
     } catch (const std::exception& e) {
         return std::string("Error: ") + e.what();
     }

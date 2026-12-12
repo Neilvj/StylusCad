@@ -29,6 +29,7 @@
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <Poly_Triangulation.hxx>
+#include <gp_Quaternion.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
@@ -158,6 +159,83 @@ void designPrintView(bool on, const double rot[9], double thresholdDeg, Model& o
         designCurrent(out);
     } catch (const Standard_Failure&) {
         designCurrent(out);
+    }
+}
+
+bool designPrintSuggest(double thresholdDeg, double rot[9], double& overhangArea) {
+    std::lock_guard lock(detail::designMutex());
+    try {
+        // Every triangle of the design (design coordinates), with its area and normal.
+        struct Tri { gp_Pnt p[3]; gp_Vec n; double area; };
+        std::vector<Tri> tris;
+        struct Flat { gp_Vec n; double area; };
+        std::vector<Flat> flats;
+        double total = 0;
+        for (const auto& shape : detail::designUnturnedShapes()) {
+            Model scratch;
+            detail::tessellateShape(shape, detail::defaultChordTolerance(shape), scratch);
+            for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+                const TopoDS_Face face = TopoDS::Face(it.Current());
+                TopLoc_Location loc;
+                const Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(face, loc);
+                if (tri.IsNull()) continue;
+                const gp_Trsf t = loc.Transformation();
+                const bool reversed = face.Orientation() == TopAbs_REVERSED;
+                gp_Vec faceN(0, 0, 0);
+                double faceArea = 0;
+                for (int i = 1; i <= tri->NbTriangles(); ++i) {
+                    int a, b, c;
+                    tri->Triangle(i).Get(a, b, c);
+                    if (reversed) std::swap(b, c);
+                    Tri tr{{tri->Node(a).Transformed(t), tri->Node(b).Transformed(t), tri->Node(c).Transformed(t)}, {}, 0};
+                    gp_Vec n = gp_Vec(tr.p[0], tr.p[1]).Crossed(gp_Vec(tr.p[0], tr.p[2]));
+                    tr.area = n.Magnitude() / 2;
+                    if (tr.area < 1e-12) continue;
+                    faceN += n;
+                    faceArea += tr.area;
+                    tr.n = n.Normalized();
+                    tris.push_back(tr);
+                }
+                total += faceArea;
+                if (BRepAdaptor_Surface(face).GetType() == GeomAbs_Plane && faceN.Magnitude() > 1e-12)
+                    flats.push_back({faceN.Normalized(), faceArea});
+            }
+        }
+        if (tris.empty()) return false;
+        // Candidate "down" directions: the six axes, and the biggest flat faces.
+        std::vector<gp_Vec> downs = {{0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}};
+        std::sort(flats.begin(), flats.end(), [](const Flat& a, const Flat& b) { return a.area > b.area; });
+        for (std::size_t k = 0; k < flats.size() && k < 8; ++k) if (flats[k].area > total * 0.02) downs.push_back(flats[k].n);
+
+        const double limit = -std::sin(std::clamp(thresholdDeg, 5.0, 85.0) * M_PI / 180.0);
+        double bestScore = 1e300;
+        gp_Trsf best;
+        double bestOver = 0;
+        for (const gp_Vec& d : downs) {
+            // Turn so d points straight down.
+            gp_Trsf r;
+            const gp_Vec target(0, 0, -1);
+            if (d.IsOpposite(target, 1e-9)) r.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)), M_PI);
+            else if (!d.IsParallel(target, 1e-9)) r.SetRotation(gp_Quaternion(d, target));
+            double zmin = 1e300, zmax = -1e300;
+            for (const auto& tr : tris) for (const auto& p : tr.p) { const double z = p.Transformed(r).Z(); zmin = std::min(zmin, z); zmax = std::max(zmax, z); }
+            double over = 0, contact = 0;
+            for (const auto& tr : tris) {
+                const double nz = tr.n.Transformed(r).Z();
+                double lo = 1e300, hi = -1e300;
+                for (const auto& p : tr.p) { const double z = p.Transformed(r).Z(); lo = std::min(lo, z); hi = std::max(hi, z); }
+                if (nz < -0.98 && hi < zmin + 0.2) contact += tr.area;
+                else if (nz < limit && lo > zmin + 0.2) over += tr.area;
+            }
+            // Overhang matters most; bed contact helps it stick; lower is faster and steadier.
+            const double score = over - 0.25 * contact + 0.002 * std::sqrt(total) * (zmax - zmin);
+            if (score < bestScore - 1e-6) { bestScore = score; best = r; bestOver = over; }
+        }
+        for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) rot[3 * i + j] = best.Value(i + 1, j + 1);
+        overhangArea = bestOver;
+        return true;
+    } catch (const Standard_Failure&) {
+        return false;
     }
 }
 

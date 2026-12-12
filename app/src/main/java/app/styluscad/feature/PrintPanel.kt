@@ -44,14 +44,14 @@ data class PrintSettings(
     val rot: DoubleArray = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
     val fields: List<PrintField> = listOf(
         PrintField(tx(R.string.overhang_limit), "45", false),
-        PrintField(tx(R.string.fin_wall), tx(R.string.n_0_8_mm), true),
-        PrintField(tx(R.string.tooth_height), tx(R.string.n_0_3_mm), true),
-        PrintField(tx(R.string.fin_spacing), tx(R.string.n_5_mm), true),
-        PrintField(tx(R.string.tooth_width), tx(R.string.n_1_mm), true),
-        PrintField(tx(R.string.tooth_spacing), tx(R.string.n_3_mm), true),
-        PrintField(tx(R.string.foot_height), tx(R.string.n_0_6_mm), true),
-        PrintField(tx(R.string.foot_width), tx(R.string.n_4_mm), true),
-        PrintField(tx(R.string.tooth_thickness), tx(R.string.n_0_mm), true),
+        PrintField(tx(R.string.fin_wall), "0.8 [mm]", true),
+        PrintField(tx(R.string.tooth_height), "0.3 [mm]", true),
+        PrintField(tx(R.string.fin_spacing), "5 [mm]", true),
+        PrintField(tx(R.string.tooth_width), "1 [mm]", true),
+        PrintField(tx(R.string.tooth_spacing), "3 [mm]", true),
+        PrintField(tx(R.string.foot_height), "0.6 [mm]", true),
+        PrintField(tx(R.string.foot_width), "4 [mm]", true),
+        PrintField(tx(R.string.tooth_thickness), "0 [mm]", true),
         PrintField(tx(R.string.teeth_per_fin), "0", false),
     ),
     /** Fin shape: walls standing on the bed, or triangles hanging from a side wall where possible. */
@@ -154,6 +154,7 @@ fun PrintPanel(
     onPick: (PrintPick) -> Unit,
     onTurn: (Int, Double) -> Unit,
     onReset: () -> Unit,
+    onSuggest: () -> Unit,
     onSupports: (Boolean) -> Unit,
     onExport: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -189,6 +190,7 @@ fun PrintPanel(
             Small(if (pick == PrintPick.FaceDown) tx(R.string.tap_a_face) else tx(R.string.face_on_bed), pick == PrintPick.FaceDown, colors) {
                 onPick(if (pick == PrintPick.FaceDown) PrintPick.None else PrintPick.FaceDown)
             }
+            Small(tx(R.string.suggest_orientation), false, colors) { onSuggest() }
             Small("Reset", false, colors) { onReset() }
         }
 

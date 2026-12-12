@@ -343,6 +343,26 @@ std::vector<TopoDS_Face> buildFaces(const PlaneFrame& f, const std::vector<doubl
 
 namespace detail {
 
+std::string engineError(const char* what, const Standard_Failure& e) {
+    const std::string kind = e.DynamicType()->Name();
+    const std::string detail = e.GetMessageString() ? e.GetMessageString() : "";
+    std::string why;
+    if (kind.find("ConstructionError") != std::string::npos || kind.find("DomainError") != std::string::npos)
+        why = "the shape it would make isn't possible (a piece may be too thin, have no length, or turn back on itself). Try a slightly different size or position.";
+    else if (kind.find("NotDone") != std::string::npos)
+        why = "the geometry engine couldn't finish it. Shapes that only touch along an edge or at a point, or faces lying exactly on top of each other, often cause this; make them overlap a little (e.g. 0.1 mm).";
+    else if (kind.find("OutOfRange") != std::string::npos || kind.find("NoSuchObject") != std::string::npos)
+        why = "something it refers to has changed (an edge or face picked earlier may be gone). Pick it again.";
+    else if (kind.find("NumericError") != std::string::npos || kind.find("DivideByZero") != std::string::npos)
+        why = "a size came out as zero or too small to work with. Check the values.";
+    else
+        why = "the geometry engine ran into a problem it couldn't solve. Try a slightly different size, or do it in two smaller steps.";
+    std::string out = (std::string(what) == "This" ? std::string("That") : std::string(what)) + " didn't work: " + why;
+    // The engine's own words, for the error log and for fixing faults.
+    out += " (" + kind + (detail.empty() ? "" : ": " + detail) + ")";
+    return out;
+}
+
 // One lock for the whole design, shared with features.cpp and print.cpp.
 // Recursive, so a locked function may call another locked one.
 std::recursive_mutex& designMutex() { return gMutex; }
@@ -568,11 +588,11 @@ std::string combineTool(const TopoDS_Shape& existing, const TopoDS_Shape& tool, 
         result = both;
     } else if (operation == ExtrudeOperation::Join) {
         BRepAlgoAPI_Fuse fuse(existing, tool);
-        if (!fuse.IsDone()) return "Join failed for these shapes.";
+        if (!fuse.IsDone()) return "The new shape couldn't be joined to the body. This usually happens when they only touch along an edge or at a point, or have faces lying exactly on each other. Make them overlap a little (e.g. 0.1 mm), or choose New body.";
         result = fuse.Shape();
     } else {
         BRepAlgoAPI_Cut cut(existing, tool);
-        if (!cut.IsDone()) return "Cut failed for these shapes.";
+        if (!cut.IsDone()) return "The cut couldn't be made. This usually happens when the cutting shape only touches the body along an edge or at a point, or its faces lie exactly on the body's faces. Make it go a little past the surface (e.g. 0.1 mm).";
         result = cut.Shape();
     }
     if (result.IsNull()) return "The result is empty.";
@@ -672,7 +692,7 @@ std::string designExtrudeOn(const SketchFrame& frame, const std::vector<double>&
         }
         return applyTool(current, tool, operation, commit, out);
     } catch (const Standard_Failure& e) {
-        return std::string("Open CASCADE error: ") + e.GetMessageString();
+        return detail::engineError("Extrude", e);
     } catch (const std::exception& e) {
         return std::string("Error: ") + e.what();
     }
@@ -710,7 +730,7 @@ std::string designRevolve(const SketchFrame& frame, const std::vector<double>& p
         }
         return applyTool(current, tool, operation, commit, out);
     } catch (const Standard_Failure& e) {
-        return std::string("Open CASCADE error: ") + e.GetMessageString();
+        return detail::engineError("Revolve", e);
     } catch (const std::exception& e) {
         return std::string("Error: ") + e.what();
     }
@@ -777,7 +797,7 @@ std::string designSweep(const SketchFrame& frame, const std::vector<double>& pro
             return "The sweep folds into itself. Use gentler bends in the path, or a smaller profile.";
         return applyTool(current, tool, operation, commit, out);
     } catch (const Standard_Failure& e) {
-        return std::string("Open CASCADE error: ") + e.GetMessageString();
+        return detail::engineError("Sweep", e);
     } catch (const std::exception& e) {
         return std::string("Error: ") + e.what();
     }
@@ -804,7 +824,7 @@ std::string designLoft(const std::vector<SketchFrame>& frames, const std::vector
             return "The loft couldn't be built. The sketches should sit on separate planes, one after another.";
         return applyTool(current, loft.Shape(), operation, commit, out);
     } catch (const Standard_Failure& e) {
-        return std::string("Open CASCADE error: ") + e.GetMessageString();
+        return detail::engineError("Loft", e);
     } catch (const std::exception& e) {
         return std::string("Error: ") + e.what();
     }
@@ -855,7 +875,7 @@ std::string designMeshToSolid(Model& out) {
         out = combined(gState);
         return {};
     } catch (const Standard_Failure& e) {
-        return std::string("Open CASCADE error: ") + e.GetMessageString();
+        return detail::engineError("Making a solid", e);
     } catch (const std::exception& e) {
         return std::string("Error: ") + e.what();
     }
@@ -938,7 +958,7 @@ std::string designSaveComponentBrep(int id, const std::string& path) {
         if (!BRepTools::Write(shape, path.c_str())) return "The design's geometry couldn't be written.";
         return {};
     } catch (const Standard_Failure& e) {
-        return std::string("Open CASCADE error: ") + e.GetMessageString();
+        return detail::engineError("Saving", e);
     }
 }
 
@@ -969,7 +989,7 @@ std::string designLoadComponents(const std::vector<ComponentFile>& files, int ac
         out = combined(gState);
         return {};
     } catch (const Standard_Failure& e) {
-        return std::string("Open CASCADE error: ") + e.GetMessageString();
+        return detail::engineError("Opening", e);
     }
 }
 
@@ -1012,7 +1032,7 @@ std::string designMoveComponent(int id, double dx, double dy, double dz, int axi
         }
         return {};
     } catch (const Standard_Failure& e) {
-        return std::string("Open CASCADE error: ") + e.GetMessageString();
+        return detail::engineError("Move", e);
     }
 }
 
@@ -1036,7 +1056,7 @@ std::string designInsertBrepComponent(const std::string& name, const std::vector
         if (!any) return "That design has no bodies to insert.";
         return detail::designAddShapeComponent(name, all, out);
     } catch (const Standard_Failure& e) {
-        return std::string("Open CASCADE error: ") + e.GetMessageString();
+        return detail::engineError("Insert", e);
     }
 }
 
@@ -1134,11 +1154,11 @@ std::string designCombine(int targetId, const double targetPoint[3], const std::
             const TopoDS_Shape tool = solid.Moved(TopLoc_Location(toTarget * c->placement));
             if (operation == 0) {
                 BRepAlgoAPI_Fuse op(result, tool);
-                if (!op.IsDone()) return "Join failed for these bodies.";
+                if (!op.IsDone()) return "These bodies couldn't be joined. They may only touch along an edge or at a point; move one so they overlap a little.";
                 result = op.Shape();
             } else if (operation == 1) {
                 BRepAlgoAPI_Cut op(result, tool);
-                if (!op.IsDone()) return "Cut failed for these bodies.";
+                if (!op.IsDone()) return "One body couldn't be cut from the other. They may only touch along an edge or at a point; move one so they overlap a little.";
                 result = op.Shape();
             } else {
                 BRepAlgoAPI_Common op(result, tool);
@@ -1182,7 +1202,7 @@ std::string designCombine(int targetId, const double targetPoint[3], const std::
         }
         return {};
     } catch (const Standard_Failure& e) {
-        return std::string("Open CASCADE error: ") + e.GetMessageString();
+        return detail::engineError("Combine", e);
     }
 }
 

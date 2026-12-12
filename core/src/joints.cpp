@@ -181,7 +181,7 @@ std::string designJoint(int movingId, const double movingFrame[6], int fixedId, 
         const gp_Trsf placement = motion * frameToWorld(target) * toA;
         return detail::designSetPlacement(movingId, placement, commit, out);
     } catch (const Standard_Failure& e) {
-        return std::string("Open CASCADE error: ") + e.GetMessageString();
+        return detail::engineError("Joint", e);
     }
 }
 

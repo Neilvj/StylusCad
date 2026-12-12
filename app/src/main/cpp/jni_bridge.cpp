@@ -653,6 +653,17 @@ Java_app_styluscad_NativeCore_split(JNIEnv* env, jobject, jint id, jdoubleArray 
     return finish(env, scad::designSplit(id, refs[0], frameOf(doubles(env, plane)), commit, model), model);
 }
 
+// [rot 3x3, overhang mm^2 left], or empty if there's nothing to turn.
+JNIEXPORT jdoubleArray JNICALL
+Java_app_styluscad_NativeCore_printSuggest(JNIEnv* env, jobject, jdouble threshold) {
+    double rot[9];
+    double over = 0;
+    if (!scad::designPrintSuggest(threshold, rot, over)) return toJavaD(env, {});
+    std::vector<double> out(rot, rot + 9);
+    out.push_back(over);
+    return toJavaD(env, out);
+}
+
 JNIEXPORT jstring JNICALL
 Java_app_styluscad_NativeCore_mirror(JNIEnv* env, jobject, jint id, jdoubleArray body, jdoubleArray plane, jboolean join, jboolean commit) {
     const auto refs = refsOf(doubles(env, body));

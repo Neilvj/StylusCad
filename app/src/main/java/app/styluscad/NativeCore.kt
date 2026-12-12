@@ -181,6 +181,8 @@ object NativeCore {
     external fun sweep(frame: DoubleArray, profile: DoubleArray, pathFrame: DoubleArray, path: DoubleArray, operation: Int, commit: Boolean): String
     /** Loft through sections: frames 9 numbers each, one profile per section. */
     external fun loft(frames: DoubleArray, profiles: Array<DoubleArray>, operation: Int, commit: Boolean): String
+    /** Suggested print turn: 9 numbers (world -> print) and the overhang area left, or empty. */
+    external fun printSuggest(threshold: Double): DoubleArray
     /** Turns an opened STL mesh into an editable solid. */
     external fun meshToSolid(): String
     /** Section view (display only); then read currentModel(). */

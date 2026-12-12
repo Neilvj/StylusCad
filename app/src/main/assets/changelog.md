@@ -1,5 +1,13 @@
 # Stylus CAD patch notes
 
+## 12 Dec 2026 — Print suggestion and clearer errors
+- New: Print → Suggest turns the part the way that needs the least support (then the most bed contact, then the lowest height). It tries each side and each big flat face down.
+- Changed: when constraints fight in a sketch, the message names them (e.g. "That conflicts with: Horizontal, Distance 20 mm") and says how to fix it.
+- Changed: engine failures are explained in plain words (too thin, only touching at an edge, a picked edge no longer there…) with what to try; the technical cause is kept in brackets for the error log.
+- Changed: failed joins and cuts say why they usually fail and suggest overlapping by about 0.1 mm.
+- Fixed: the fin settings' default values had been moved into the text file by mistake; they're values again.
+- Behind the scenes: the main screen's code is split into smaller files (top bar, toolbox, timeline, dialogs, theme), so changes are safer.
+
 ## 12 Dec 2026 — Text moved out of the code
 - Changed: all text shown in the app (messages, hints, buttons, dialogs, help, tool tips, step names) now lives in one file, res/values/strings.xml, instead of in the code. The app looks the same; this makes a translation possible later without touching the code.
 

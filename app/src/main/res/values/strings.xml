@@ -288,21 +288,13 @@
     <string name="no_notes_found">"No notes found."</string>
     <string name="overhang_limit">"Overhang limit"</string>
     <string name="fin_wall">"Fin wall"</string>
-    <string name="n_0_8_mm">"0.8 [mm]"</string>
     <string name="tooth_height">"Tooth height"</string>
-    <string name="n_0_3_mm">"0.3 [mm]"</string>
     <string name="fin_spacing">"Fin spacing"</string>
-    <string name="n_5_mm">"5 [mm]"</string>
     <string name="tooth_width">"Tooth width"</string>
-    <string name="n_1_mm">"1 [mm]"</string>
     <string name="tooth_spacing">"Tooth spacing"</string>
-    <string name="n_3_mm">"3 [mm]"</string>
     <string name="foot_height">"Foot height"</string>
-    <string name="n_0_6_mm">"0.6 [mm]"</string>
     <string name="foot_width">"Foot width"</string>
-    <string name="n_4_mm">"4 [mm]"</string>
     <string name="tooth_thickness">"Tooth thickness"</string>
-    <string name="n_0_mm">"0 [mm]"</string>
     <string name="teeth_per_fin">"Teeth per fin"</string>
     <string name="print_setup">"Print setup"</string>
     <string name="height_on_the_bed">"Height %1$s · %2$s × %3$s on the bed"</string>
@@ -779,4 +771,10 @@
     <string name="ui_vertical">"Vertical"</string>
     <string name="ui_wall">"Wall"</string>
     <string name="ui_where">"Where"</string>
+    <string name="suggest_orientation">"Suggest"</string>
+    <string name="finding_the_best_way_to_print">"Finding the best way to print…"</string>
+    <string name="nothing_to_turn">"There's nothing to turn."</string>
+    <string name="suggested_no_supports">"Turned so nothing needs support. Check it suits the part (looks, strength along the layers)."</string>
+    <string name="suggested_with_supports">"Turned for the least support (about %1$s mm² still overhangs). Check it suits the part."</string>
+    <string name="conflicts_with_list">"That conflicts with: %1$s. Remove or change one of them (select the piece, then Remove constraints)."</string>
 </resources>

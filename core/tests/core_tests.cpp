@@ -248,6 +248,15 @@ int main() {
             const std::string e = scad::designFillet(fid, edges, 8, false, shown);
             report(e.find("About") != std::string::npos, "Fillet too big gives a size", 0, e);
         }
+        // Print orientation: an L-shaped bracket standing on its end is suggested lying flat.
+        {
+            scad::designClear(shown);
+            const std::vector<double> ell = {1, 1, 0, 6, 0, 0, 40, 0, 40, 5, 5, 5, 5, 30, 0, 30};
+            scad::designExtrude(0, ell, 10, 0, false, false, scad::ExtrudeOperation::NewBody, true, shown);
+            double rot[9], over = -1;
+            const bool ok = scad::designPrintSuggest(45, rot, over);
+            report(ok && over < 1, "Print orientation suggestion, overhang left", over, "");
+        }
         // An STL-style cube mesh made solid: 1000 mm3 with 6 faces.
         {
             scad::Model m;

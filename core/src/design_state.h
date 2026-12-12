@@ -7,12 +7,16 @@
 
 #include <vector>
 
+#include <Standard_Failure.hxx>
 #include <TopoDS_Shape.hxx>
 #include <gp_Trsf.hxx>
 
 #include "scad/core.h"
 
 namespace scad::detail {
+
+// A plain-words message for an Open CASCADE failure during [what] ("Sweep", "Fillet"…).
+std::string engineError(const char* what, const Standard_Failure& e);
 
 // The one lock around the design state (recursive).
 std::recursive_mutex& designMutex();

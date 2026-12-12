@@ -365,6 +365,12 @@ struct PrintInfo {
 // design (plus fins). on = false goes back to the design view.
 void designPrintView(bool on, const double rot[9], double thresholdDeg, Model& out, Model& overhangs, PrintInfo& info);
 
+// Suggests how to turn the design for printing: tries each axis and each big
+// flat face facing down, and picks the least overhang (then the most bed
+// contact, then the lowest height). rot gets the turn (3x3 row-major, world ->
+// print); returns false if there's nothing to turn. overhangArea: mm^2 left.
+bool designPrintSuggest(double thresholdDeg, double rot[9], double& overhangArea);
+
 struct SupportSettings {
     double thickness = 0.8;     // fin wall
     double gap = 0.3;           // between fin top and part, bridged by teeth

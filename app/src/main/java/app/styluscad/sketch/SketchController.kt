@@ -685,7 +685,7 @@ class SketchController {
         val outcome = s.solve()
         if (!outcome.ok) {
             sketch = before
-            message = if (outcome.conflict) tx(R.string.that_value_conflicts_with_other_constrai)
+            message = if (outcome.conflict) conflictMessage(outcome, tx(R.string.that_value_conflicts_with_other_constrai))
             else tx(R.string.the_sketch_couldn_t_be_solved)
             changed()
             return false
@@ -886,7 +886,7 @@ class SketchController {
         val outcome = s.solve()
         if (!outcome.ok) {
             sketch = before
-            message = if (outcome.conflict) tx(R.string.that_conflicts_with_constraints_already) else tx(R.string.the_sketch_couldn_t_be_solved_2)
+            message = if (outcome.conflict) conflictMessage(outcome, tx(R.string.that_conflicts_with_constraints_already)) else tx(R.string.the_sketch_couldn_t_be_solved_2)
         } else {
             undoStack.addLast(before)
             redoStack.clear()
@@ -1385,6 +1385,20 @@ class SketchController {
     }
 
     /** The stroke's corner points (Douglas–Peucker): drops points within [tolerance] of the line between kept ones. */
+    /** "That conflicts with: Horizontal, Length 20 mm. Remove or change one of them." */
+    private fun conflictMessage(outcome: SolveOutcome, plain: String): String {
+        val names = outcome.conflicts.take(4).map { c ->
+            when {
+                c.type == ConstraintType.Angle || c.type == ConstraintType.LineAngle -> "${shown(c.type.label)} ${formatNumber(c.value)}°"
+                c.isDimension -> "${shown(c.type.label)} ${app.styluscad.model.Values.lengthLabel(kotlin.math.abs(if (c.type == ConstraintType.Radius) c.value else c.value))}"
+                else -> shown(c.type.label)
+            }
+        }.distinct()
+        return if (names.isEmpty()) plain else tx(R.string.conflicts_with_list, names.joinToString(", "))
+    }
+
+    private fun formatNumber(v: Double): String = if (v == Math.rint(v)) v.toLong().toString() else "%.2f".format(v).trimEnd('0').trimEnd('.')
+
     private fun simplifyStroke(pts: List<DoubleArray>, tolerance: Double): List<DoubleArray> {
         if (pts.size < 3) return pts
         val keep = BooleanArray(pts.size); keep[0] = true; keep[pts.size - 1] = true
