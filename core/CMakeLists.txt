@@ -61,5 +61,7 @@ endif()
 if(SCAD_BUILD_TESTS)
   add_executable(core_tests tests/core_tests.cpp)
   target_link_libraries(core_tests PRIVATE scad_core)
+  # The tests also reach into the design state (e.g. to load a mesh), which uses OCCT types.
+  target_include_directories(core_tests PRIVATE ${SCAD_OCCT_DIR}/include/opencascade)
   set_target_properties(core_tests PROPERTIES BUILD_RPATH "${SCAD_OCCT_DIR}/lib")
 endif()
