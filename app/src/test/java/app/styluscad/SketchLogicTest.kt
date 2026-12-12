@@ -14,6 +14,7 @@ import app.styluscad.sketch.openEnds
 import app.styluscad.sketch.profileData
 import app.styluscad.sketch.filletLineArc
 import app.styluscad.sketch.trim
+import app.styluscad.sketch.Dxf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -227,5 +228,32 @@ class SketchLogicTest {
         val made = s.entities.drop(before).filterIsInstance<SketchEntity.Arc>()
         assertEquals(2, made.count { kotlin.math.abs(it.radius - 2.0) < 1e-6 })
         assertEquals(2, s.closedOutlines().size)
+    }
+
+    // ---- DXF ----
+
+    @Test fun dxfRoundTripKeepsAClosedShape() {
+        val (s, _) = rectangle(20.0, 10.0)
+        s.entities += SketchEntity.Circle(s.addPoint(10.0, 5.0), 2.0)
+        val text = Dxf.export(s)
+        val back = Sketch(SketchPlane.XY)
+        val r = Dxf.import(back, text)
+        assertEquals(5, r.added)
+        assertEquals(2, back.closedOutlines().size)
+    }
+
+    @Test fun dxfPolylineWithBulgeAndInches() {
+        // A closed 1 x 1 inch square whose top side bulges (bulge 1 = half circle), drawn in inches.
+        val text = listOf("0", "SECTION", "2", "HEADER", "9", "\$INSUNITS", "70", "1", "0", "ENDSEC",
+            "0", "SECTION", "2", "ENTITIES", "0", "LWPOLYLINE", "8", "0", "90", "4", "70", "1",
+            "10", "0", "20", "0", "10", "1", "20", "0", "10", "1", "20", "1", "42", "1", "10", "0", "20", "1",
+            "0", "ENDSEC", "0", "EOF").joinToString("\n")
+        val s = Sketch(SketchPlane.XY)
+        val r = Dxf.import(s, text)
+        assertEquals(4, r.added)
+        assertEquals("inches", r.unitNote)
+        val arc = s.entities.filterIsInstance<SketchEntity.Arc>().single()
+        assertEquals(12.7, arc.radius, 1e-6)
+        assertEquals(1, s.closedOutlines().size)
     }
 }

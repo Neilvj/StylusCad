@@ -152,12 +152,22 @@ import kotlinx.coroutines.launch
 import java.io.File
 import kotlinx.coroutines.withContext
 
+/** A file handed to the app from outside (file manager "Open with"), waiting to be opened. */
+object IncomingFile {
+    var uri by androidx.compose.runtime.mutableStateOf<Uri?>(null)
+}
+
 /** Keyboard shortcuts: the screen sets the handler; the activity passes key presses to it. */
 object Shortcuts {
     var handler: ((android.view.KeyEvent) -> Boolean)? = null
 }
 
 class MainActivity : ComponentActivity() {
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == android.content.Intent.ACTION_VIEW) intent.data?.let { IncomingFile.uri = it }
+    }
+
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.action == android.view.KeyEvent.ACTION_DOWN && Shortcuts.handler?.invoke(event) == true) return true
         return super.dispatchKeyEvent(event)
@@ -175,6 +185,7 @@ class MainActivity : ComponentActivity() {
         val loadError = NativeCore.load()
         if (loadError == null) runCatching { NativeCore.installCrashMarker(CrashLog.nativeMarkerPath()) }
             .onFailure { CrashLog.error("crash marker", it) }
+        intent?.takeIf { it.action == android.content.Intent.ACTION_VIEW }?.data?.let { IncomingFile.uri = it }
         setContent {
             // Dialogs and menus follow the app's own theme (Settings), so text stays readable.
             val dark = app.styluscad.model.AppSettings.dark
@@ -534,6 +545,20 @@ private fun CadScreen(loadError: String?) {
         val name = displayName(context, uri) ?: run { sketcher.message = tx(R.string.that_file_can_t_be_reached); app.styluscad.model.AppSettings.forgetRecent(uri.toString()); return }
         app.styluscad.model.AppSettings.addRecent(uri.toString(), name)
         val ext0 = name.substringAfterLast('.', "").lowercase()
+        if (ext0 == "dxf") {
+            // A 2D drawing goes into a sketch: the open one, or a new one on XY.
+            val text = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.ISO_8859_1) } }.getOrNull()
+                ?: run { importError = tx(R.string.file_couldnt_be_opened); return }
+            if (!sketcher.active) {
+                sketcher.start(SketchPlane.XY, activeComponent?.placement ?: NativeCore.IDENTITY)
+                viewer?.showView(SketchPlane.XY.view)
+                leftOpen = true; toolTab = "Sketch"
+            }
+            sketcher.importDxf(text)
+            viewer?.fitView()
+            CrashLog.note("Import DXF: $name")
+            return
+        }
         // A project, by its ending or (if a file app renamed it) by what's inside: a zip with project.json.
         val looksLikeProject = ext0 == ProjectFile.EXTENSION || (ext0 !in setOf("step", "stp", "stl", "obj", "3mf", "brep", "iges", "igs") &&
             runCatching {
@@ -585,6 +610,15 @@ private fun CadScreen(loadError: String?) {
         }
     }
     SideEffect { openUriRef.value = { u -> openUri(u) } }
+    // Opened from a file manager ("Open with Stylus CAD").
+    val incoming = IncomingFile.uri
+    LaunchedEffect(incoming) {
+        if (incoming != null) {
+            IncomingFile.uri = null
+            CrashLog.note("Opened from outside")
+            if (loadError == null) guardUnsaved { openUri(incoming) }
+        }
+    }
 
     /** STL → editable solid: the result becomes the design's first step, like a STEP import. */
     fun meshToSolid() {
@@ -610,10 +644,16 @@ private fun CadScreen(loadError: String?) {
     }
     // Export: the user picks where to save, then the core writes the file.
     var exportFormat by remember { mutableStateOf<ExportFormat?>(null) }
+    // STL/OBJ: write inches instead of mm (set in the Export window).
+    var exportInches by remember { mutableStateOf(false) }
+    /** The sketch a DXF export draws: the open one, or the newest visible one. */
+    fun dxfSketch(): Sketch? = sketcher.sketch ?: sketcher.finished.lastOrNull { sketchVisible(it) }
     fun exportTo(format: ExportFormat, uri: Uri, where: String? = null) {
         busy = tx(R.string.exporting, (format.label))
+        val dxf = if (format == ExportFormat.Dxf) dxfSketch()?.let { app.styluscad.sketch.Dxf.export(it) } else null
+        val inches = exportInches
         scope.launch {
-            val error = withContext(Dispatchers.IO) { Exporter.export(context, format, uri) }
+            val error = withContext(Dispatchers.IO) { Exporter.export(context, format, uri, inches, dxf) }
             busy = null
             if (error.isEmpty()) {
                 sketcher.message = if (where != null) tx(R.string.exported_to, displayName(context, uri) ?: format.label, where)
@@ -2532,7 +2572,14 @@ private fun CadScreen(loadError: String?) {
                             ExportFormat.Stl -> tx(R.string.stl_triangle_mesh_for_any_slicer)
                             ExportFormat.ThreeMf -> tx(R.string.n_3mf_mesh_with_units_for_modern)
                             ExportFormat.Obj -> tx(R.string.obj_mesh_for_3d_and_render)
+                            ExportFormat.Dxf -> dxfSketch()?.let { tx(R.string.dxf_2d_drawing_of, it.label) } ?: tx(R.string.no_sketch_to_export)
                         }, fontSize = 12.sp)
+                        if (!asProject && (format == ExportFormat.Stl || format == ExportFormat.Obj)) {
+                            // These formats carry no units: say which the numbers are in.
+                            app.styluscad.feature.Label("Units in file", sketchColors)
+                            app.styluscad.feature.Segmented(listOf("mm", "inch"), if (exportInches) "inch" else "mm", sketchColors) { exportInches = it == "inch" }
+                            Text(if (exportInches) tx(R.string.stl_units_inch_note) else tx(R.string.stl_units_mm_note), fontSize = 12.sp)
+                        }
                         app.styluscad.feature.Label("Name", sketchColors)
                         androidx.compose.material3.OutlinedTextField(name, { name = it.take(60) }, singleLine = true,
                             suffix = { Text(".$ending") }, modifier = Modifier.fillMaxWidth())

@@ -1386,6 +1386,19 @@ class SketchController {
     }
 
     /** The stroke's corner points (Douglas–Peucker): drops points within [tolerance] of the line between kept ones. */
+    /** Adds a DXF drawing (text) to the open sketch, in mm. */
+    fun importDxf(text: String) {
+        val s = sketch ?: return
+        val before = s.copy()
+        val r = Dxf.import(s, text)
+        if (r.added == 0) { settle(s, before, tx(R.string.dxf_nothing)); return }
+        settle(s, before, null)
+        if (sketch !== s) return
+        val skipped = r.skipped.entries.joinToString(", ") { (k, n) -> "$n $k" }
+        message = (if (r.unitNote != null) tx(R.string.dxf_imported_units, r.added, r.unitNote) else tx(R.string.dxf_imported, r.added)) +
+            (if (skipped.isNotEmpty()) tx(R.string.dxf_skipped, skipped) else "")
+    }
+
     /** "That conflicts with: Horizontal, Length 20 mm. Remove or change one of them." */
     private fun conflictMessage(outcome: SolveOutcome, plain: String): String {
         val names = outcome.conflicts.take(4).map { c ->

@@ -1,5 +1,11 @@
 # Stylus CAD patch notes
 
+## 12 Dec 2026 — Files: DXF, opening from file managers, STL units
+- New: DXF import. Open a .dxf and its lines, arcs, circles, polylines (with curved segments) and splines go into the open sketch, or a new sketch on XY. Inch, cm and metre drawings are converted to mm.
+- New: DXF export (Export → DXF) of the open sketch, or the newest visible one, in mm. Helper lines go on a CONSTRUCTION layer.
+- New: open projects, STEP, STL and DXF straight from a file manager ("Open with Stylus CAD").
+- New: STL and OBJ exports name their unit in the file, and the Export window says which unit the numbers are in. Choose inches if you need them (slicers expect mm).
+
 ## 12 Dec 2026 — Print suggestion and clearer errors
 - New: Print → Suggest turns the part the way that needs the least support (then the most bed contact, then the lowest height). It tries each side and each big flat face down.
 - Changed: when constraints fight in a sketch, the message names them (e.g. "That conflicts with: Horizontal, Distance 20 mm") and says how to fix it.

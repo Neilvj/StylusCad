@@ -139,7 +139,7 @@
     <string name="new_design">"New design"</string>
     <string name="that_didn_t_work">"That didn't work"</string>
     <string name="new_design_2">"New design…"</string>
-    <string name="open_project_step_stl">"Open… (project, STEP, STL)"</string>
+    <string name="open_project_step_stl">"Open… (project, STEP, STL, DXF)"</string>
     <string name="insert_component_project_step">"Insert component… (project, STEP)"</string>
     <string name="save_project">"Save project"</string>
     <string name="save_as_2">"Save as…"</string>
@@ -777,4 +777,12 @@
     <string name="suggested_no_supports">"Turned so nothing needs support. Check it suits the part (looks, strength along the layers)."</string>
     <string name="suggested_with_supports">"Turned for the least support (about %1$s mm² still overhangs). Check it suits the part."</string>
     <string name="conflicts_with_list">"That conflicts with: %1$s. Remove or change one of them (select the piece, then Remove constraints)."</string>
+    <string name="no_sketch_to_export">"There's no sketch to export. Open or show a sketch first."</string>
+    <string name="dxf_2d_drawing_of">"DXF: 2D drawing of %1$s, in mm, for laser cutters, CNC and other CAD."</string>
+    <string name="stl_units_mm_note">"STL and OBJ files don't store units. This one is in millimetres, which slicers expect."</string>
+    <string name="stl_units_inch_note">"Numbers are written in inches. Slicers read STL as mm, so tell your slicer it's inches (or it comes out 25.4× too small)."</string>
+    <string name="dxf_imported">"Imported %1$s pieces from the DXF."</string>
+    <string name="dxf_imported_units">"Imported %1$s pieces from the DXF (drawn in %2$s, converted to mm)."</string>
+    <string name="dxf_skipped">" Not imported: %1$s."</string>
+    <string name="dxf_nothing">"No lines, arcs, circles, polylines or splines were found in that DXF."</string>
 </resources>
