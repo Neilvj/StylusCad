@@ -27,6 +27,10 @@ object AppSettings {
         private set
     var unit by mutableStateOf(LengthUnit.MM)
         private set
+    /** Recently opened or saved files (link, name), newest first. */
+    var recent by mutableStateOf<List<Pair<String, String>>>(emptyList())
+        private set
+
     /** The pen's side button undoes the last step. */
     var penButtonUndo by mutableStateOf(true)
         private set
@@ -41,11 +45,24 @@ object AppSettings {
         autosaveMinutes = p.getInt("autosave", 1)
         saveFolder = p.getString("folder", null)
         penButtonUndo = p.getBoolean("penUndo", true)
+        recent = p.getString("recent", "").orEmpty().lines().mapNotNull { l ->
+            l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] }
+        }
         unit = LengthUnit.entries.firstOrNull { it.label == p.getString("unit", null) } ?: LengthUnit.MM
     }
 
     fun updateDark(on: Boolean) { dark = on; prefs?.edit()?.putBoolean("dark", on)?.apply() }
     fun updateAutosave(minutes: Int) { autosaveMinutes = minutes; prefs?.edit()?.putInt("autosave", minutes)?.apply() }
+    fun addRecent(uri: String, name: String) {
+        recent = (listOf(uri to name) + recent.filter { it.first != uri }).take(8)
+        prefs?.edit()?.putString("recent", recent.joinToString("\n") { "${it.first}\t${it.second.replace('\t', ' ')}" })?.apply()
+    }
+
+    fun forgetRecent(uri: String) {
+        recent = recent.filter { it.first != uri }
+        prefs?.edit()?.putString("recent", recent.joinToString("\n") { "${it.first}\t${it.second}" })?.apply()
+    }
+
     fun updatePenButtonUndo(on: Boolean) { penButtonUndo = on; prefs?.edit()?.putBoolean("penUndo", on)?.apply() }
     fun updateUnit(u: LengthUnit) { unit = u; prefs?.edit()?.putString("unit", u.label)?.apply() }
 

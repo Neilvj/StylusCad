@@ -59,6 +59,9 @@ object ToolTips {
         "Views ▾" to ("Standard views." to "Home, front, top and the rest, 90° turns, fit to screen, section view."),
     )
 
+    /** Every tool with its tip, for the Help screen. */
+    val all: List<Triple<String, String, String>> get() = tips.map { (k, v) -> Triple(k, v.first, v.second) }
+
     fun of(name: String): Pair<String, String>? = tips[name] ?: if (name == "Light" || name == "Dark") {
         "Switch theme." to "Light or dark screen. Also in Settings."
     } else null

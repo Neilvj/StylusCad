@@ -1,5 +1,14 @@
 # Stylus CAD patch notes
 
+## 12 Dec 2026 — Interface
+- New: Help (≡ → Help): getting started, moving around, sketching, dimensions, solids, timeline, print, files and shortcuts, plus every tool's tip. Searchable.
+- New: Recent files at the top of the ≡ menu (last opened or saved).
+- New: keyboard shortcuts: Ctrl+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O, Ctrl+E, Ctrl+N, Esc, Delete, F (fit), ? / F1 (help); in sketches L, A, C, R, G, B, S, D, T, O, K pick tools.
+- New: mouse support: left button draws or taps, right button turns the view, middle button pans, the wheel zooms.
+- Changed: undo works while a tool panel is open: the first undo cancels the open tool, the next undoes the last step.
+- Changed: on phones the toolbox is narrower, with symbols on its side tabs.
+- Changed: larger tap targets for tool rows, option chips and the toolbox handle; screen readers get names for the 3D view, toolbox and tabs.
+
 ## 12 Dec 2026 — 3D modelling
 - New: Sweep. Tap a profile sketch (closed shape), then a line, arc or spline in another sketch as the path. New body, join or cut.
 - New: Loft. Tap two or more sketches on separate planes, in order; a smooth solid passes through each shape. New body, join or cut.

@@ -239,6 +239,12 @@ class ModelViewer(private val surfaceView: SurfaceView) {
         surfaceView.setOnTouchListener { _, event -> checkStylusButton(event); onTouch(event); true }
         surfaceView.setOnGenericMotionListener { _, event ->
             checkStylusButton(event)
+            // Mouse wheel: zoom.
+            if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+                val v = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                if (v != 0f) { orbit.zoom(Math.pow(1.15, v.toDouble()).toFloat()); requestRender() }
+                return@setOnGenericMotionListener true
+            }
             val hover = hoverInput
             when {
                 hover == null -> false
@@ -932,8 +938,38 @@ class ModelViewer(private val surfaceView: SurfaceView) {
     private var lastPointers = 0
     private var lastTapTime = 0L
 
+    private var mouseX = 0f
+    private var mouseY = 0f
+
+    /**
+     * Mouse: left button draws and taps like the pen (or turns the view when
+     * nothing is being drawn), right button turns the view, middle button pans.
+     */
+    private fun onMouse(event: MotionEvent): Boolean {
+        if (event.getToolType(0) != MotionEvent.TOOL_TYPE_MOUSE) return false
+        val buttons = event.buttonState
+        val middle = buttons and MotionEvent.BUTTON_TERTIARY != 0
+        val right = buttons and MotionEvent.BUTTON_SECONDARY != 0
+        val draw = drawInput
+        if (!middle && !right && draw != null) {
+            draw(event.actionMasked, event.x, event.y)
+            return true
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { mouseX = event.x; mouseY = event.y }
+            MotionEvent.ACTION_MOVE -> {
+                setMoving(true)
+                if (middle) orbit.pan(event.x - mouseX, event.y - mouseY, heightPx) else orbit.orbit(event.x - mouseX, event.y - mouseY)
+                mouseX = event.x; mouseY = event.y
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> setMoving(false)
+        }
+        return middle || right
+    }
+
     private fun onTouch(event: MotionEvent) {
         requestRender()
+        if (onMouse(event)) return
         trackTap(event)
         val stylus = (0 until event.pointerCount).any { event.getToolType(it) == MotionEvent.TOOL_TYPE_STYLUS }
         val draw = drawInput

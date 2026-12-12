@@ -45,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -54,6 +55,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -148,7 +151,17 @@ import kotlinx.coroutines.launch
 import java.io.File
 import kotlinx.coroutines.withContext
 
+/** Keyboard shortcuts: the screen sets the handler; the activity passes key presses to it. */
+object Shortcuts {
+    var handler: ((android.view.KeyEvent) -> Boolean)? = null
+}
+
 class MainActivity : ComponentActivity() {
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && Shortcuts.handler?.invoke(event) == true) return true
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLog.init(applicationContext)
@@ -283,6 +296,7 @@ private fun CadScreen(loadError: String?) {
     var bodyCount by remember { mutableStateOf(0) } // bodies in the active component
     var newDesignOpen by remember { mutableStateOf(false) }
     var parametersOpen by remember { mutableStateOf(false) }
+    var helpOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
 
     // Components (from the C++ core) and which component each sketch belongs to.
@@ -490,6 +504,7 @@ private fun CadScreen(loadError: String?) {
                 projectUri = uri
                 displayName(context, uri)?.let { modelName = it.substringBeforeLast('.') }
                 sketcher.message = where?.let { "Saved to $it." } ?: "Saved."
+                app.styluscad.model.AppSettings.addRecent(uri.toString(), displayName(context, uri) ?: "$modelName.${ProjectFile.EXTENSION}")
                 if (data.features == features) markClean()
                 dropAutosave()
                 afterSave?.let { afterSave = null; it() }
@@ -561,9 +576,20 @@ private fun CadScreen(loadError: String?) {
         }
     }
 
+    val openUriRef = remember { mutableStateOf<((Uri) -> Unit)?>(null) }
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null || loadError != null) return@rememberLauncherForActivityResult
-        val name = displayName(context, uri) ?: "model"
+        if (uri != null) {
+            // Keep access, so it can be opened again from Recent files.
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+            openUriRef.value?.invoke(uri)
+        }
+    }
+    SideEffect { openUriRef.value = { u -> openUri(u) } }
+    fun openUri(uri: Uri) {
+        if (loadError != null) return
+        val name = displayName(context, uri) ?: run { sketcher.message = "That file can't be reached any more."; app.styluscad.model.AppSettings.forgetRecent(uri.toString()); return }
+        app.styluscad.model.AppSettings.addRecent(uri.toString(), name)
         val ext0 = name.substringAfterLast('.', "").lowercase()
         // A project, by its ending or (if a file app renamed it) by what's inside: a zip with project.json.
         val looksLikeProject = ext0 == ProjectFile.EXTENSION || (ext0 !in setOf("step", "stp", "stl", "obj", "3mf", "brep", "iges", "igs") &&
@@ -575,7 +601,7 @@ private fun CadScreen(loadError: String?) {
         if (looksLikeProject) {
             CrashLog.note("Open project: $name")
             openProject(uri, name)
-            return@rememberLauncherForActivityResult
+            return
         }
         busy = "Opening $name…"
         scope.launch {
@@ -1844,7 +1870,7 @@ private fun CadScreen(loadError: String?) {
                     }
                 }
             },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().semantics { contentDescription = "3D view. One finger turns, two fingers pan and zoom, double-tap fits the model." },
         )
 
         // Sketches are drawn over the 3D view, in the same pixel space.
@@ -1923,9 +1949,21 @@ private fun CadScreen(loadError: String?) {
                 val limited = place.heightIn(max = maxH)
                 return if (scrolls) limited.verticalScroll(androidx.compose.foundation.rememberScrollState()) else limited
             }
-            fun canUndoNow() = if (sketcher.active) sketcher.canUndo else designHistory.isNotEmpty() && extrudeSketch == null && !moveOpen &&
-                jointSettings == null && toolState == null && editEndCp == 0 && marker < 0
+            // A tool or panel open: undo cancels it (what it was about to change), then works as usual.
+            fun panelOpen() = extrudeSketch != null || moveOpen || jointSettings != null || toolState != null
+            fun canUndoNow() = if (sketcher.active) sketcher.canUndo else panelOpen() ||
+                (designHistory.isNotEmpty() && editEndCp == 0 && marker < 0)
             fun undoAction() {
+                if (!sketcher.active && panelOpen()) {
+                    when {
+                        toolState != null -> closeTool()
+                        extrudeSketch != null -> cancelExtrude()
+                        jointSettings != null -> cancelJoint()
+                        moveOpen -> cancelMove()
+                    }
+                    sketcher.message = "Cancelled. Undo again to undo the last step."
+                    return
+                }
                 if (sketcher.active) sketcher.undo()
                 else scope.launch {
                     val snap0 = designHistory.lastOrNull() ?: return@launch
@@ -1953,6 +1991,57 @@ private fun CadScreen(loadError: String?) {
                 }
             
             }
+            // Keyboard shortcuts (see Help → Pen, keys and shortcuts).
+            DisposableEffect(Unit) {
+                Shortcuts.handler = handler@{ e ->
+                    if (e.isCtrlPressed) {
+                        when (e.keyCode) {
+                            android.view.KeyEvent.KEYCODE_Z -> { if (canUndoNow()) undoAction(); true }
+                            android.view.KeyEvent.KEYCODE_S -> {
+                                if (e.isShiftPressed) { saveAsMode = true; exportAsk = ExportFormat.Step } else saveProject(askWhere = false); true
+                            }
+                            android.view.KeyEvent.KEYCODE_O -> { guardUnsaved { openFile.launch(arrayOf("*/*")) }; true }
+                            android.view.KeyEvent.KEYCODE_E -> { startExport(); true }
+                            android.view.KeyEvent.KEYCODE_N -> { guardUnsaved { newDesignOpen = true }; true }
+                            else -> false
+                        }
+                    } else when (e.keyCode) {
+                        android.view.KeyEvent.KEYCODE_ESCAPE -> {
+                            when {
+                                toolState != null -> closeTool()
+                                sketcher.active && sketcher.selection.isNotEmpty() -> { sketcher.selection.clear(); sketcher.selected = null }
+                                sketcher.active -> { sketcher.cancelPicks(); sketcher.tool = SketchTool.Select }
+                            }
+                            true
+                        }
+                        android.view.KeyEvent.KEYCODE_FORWARD_DEL, android.view.KeyEvent.KEYCODE_DEL ->
+                            if (sketcher.active && sketcher.selection.isNotEmpty()) { sketcher.deleteSelected(); true } else false
+                        android.view.KeyEvent.KEYCODE_F -> { viewer?.fitView(); true }
+                        android.view.KeyEvent.KEYCODE_F1 -> { helpOpen = true; true }
+                        else -> {
+                            if (e.unicodeChar.toChar() == '?') { helpOpen = true; return@handler true }
+                            if (!sketcher.active) return@handler false
+                            val tool = when (e.keyCode) {
+                                android.view.KeyEvent.KEYCODE_L -> SketchTool.Line
+                                android.view.KeyEvent.KEYCODE_A -> SketchTool.Arc
+                                android.view.KeyEvent.KEYCODE_C -> SketchTool.Circle
+                                android.view.KeyEvent.KEYCODE_R -> SketchTool.Rectangle
+                                android.view.KeyEvent.KEYCODE_G -> SketchTool.Polygon
+                                android.view.KeyEvent.KEYCODE_B -> SketchTool.Spline
+                                android.view.KeyEvent.KEYCODE_S -> SketchTool.Select
+                                android.view.KeyEvent.KEYCODE_D -> SketchTool.Dimension
+                                android.view.KeyEvent.KEYCODE_T -> SketchTool.Trim
+                                android.view.KeyEvent.KEYCODE_O -> SketchTool.Offset
+                                android.view.KeyEvent.KEYCODE_K -> SketchTool.Constraint
+                                else -> null
+                            } ?: return@handler false
+                            sketcher.tool = tool; sketcher.cancelPicks(); sketcher.selected = null
+                            true
+                        }
+                    }
+                }
+                onDispose { Shortcuts.handler = null }
+            }
             // The pen's side button: undo (Settings can switch this off).
             LaunchedEffect(viewer) {
                 viewer?.onStylusButton = {
@@ -1970,6 +2059,8 @@ private fun CadScreen(loadError: String?) {
                 onMenu = { menuOpen = true },
                 onMenuDismiss = { menuOpen = false },
                 onOpenFile = { menuOpen = false; if (printMode) exitPrint(); guardUnsaved { openFile.launch(arrayOf("*/*")) } },
+                onOpenRecent = { u -> menuOpen = false; if (printMode) exitPrint(); guardUnsaved { openUri(Uri.parse(u)) } },
+                onHelp = { menuOpen = false; helpOpen = true },
                 onTestPart = {
                     menuOpen = false
                     if (printMode) exitPrint()
@@ -2182,6 +2273,7 @@ private fun CadScreen(loadError: String?) {
                                 else -> SolidTool.entries.firstOrNull { t -> t.label == label }?.let { t -> startTool(t) }
                             }
                         },
+                        compact = compact,
                     ) { leftOpen = false }
                 }
             }
@@ -2527,6 +2619,7 @@ private fun CadScreen(loadError: String?) {
                 },
             )
         }
+        if (helpOpen) app.styluscad.feature.HelpScreen { helpOpen = false }
         if (logText == null && restoreOffer == null) notes?.let { (list, fresh) -> PatchNotesDialog(list, fresh) { notes = null } }
         logText?.let { (kind, text) ->
             ErrorLogDialog(crashed = kind == "CRASH", text = text,
@@ -2614,6 +2707,8 @@ private fun TopBar(
     onMenu: () -> Unit,
     onMenuDismiss: () -> Unit,
     onOpenFile: () -> Unit,
+    onOpenRecent: (String) -> Unit,
+    onHelp: () -> Unit,
     onTestPart: () -> Unit,
     onEngineCheck: () -> Unit,
     onErrorLog: () -> Unit,
@@ -2659,6 +2754,10 @@ private fun TopBar(
                 DropdownMenu(expanded = menuOpen, onDismissRequest = onMenuDismiss) {
                     DropdownMenuItem(text = { Text("New design…") }, onClick = onNewDesign)
                     DropdownMenuItem(text = { Text("Open… (project, STEP, STL)") }, onClick = onOpenFile)
+                    // Recent files: the last few opened or saved, newest first.
+                    app.styluscad.model.AppSettings.recent.take(5).forEach { (u, name) ->
+                        DropdownMenuItem(text = { Text("   $name", maxLines = 1) }, onClick = { onOpenRecent(u) })
+                    }
                     DropdownMenuItem(text = { Text("Insert component… (project, STEP)") }, onClick = onInsert)
                     DropdownMenuItem(text = { Text("Save project") }, onClick = onSave)
                     DropdownMenuItem(text = { Text("Save as…") }, onClick = onSaveAs)
@@ -2666,6 +2765,7 @@ private fun TopBar(
                     DropdownMenuItem(text = { Text("Settings…") }, onClick = onSettings)
                     DropdownMenuItem(text = { Text("Show test bracket") }, onClick = onTestPart)
                     DropdownMenuItem(text = { Text("Engine check") }, onClick = onEngineCheck)
+                    DropdownMenuItem(text = { Text("Help") }, onClick = onHelp)
                     DropdownMenuItem(text = { Text("What's new") }, onClick = onPatchNotes)
                     DropdownMenuItem(text = { Text("Error log…") }, onClick = onErrorLog)
                 }
@@ -2741,10 +2841,11 @@ private fun EdgeHandle(p: Palette, arrow: String, description: String, leftEdge:
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(width = 28.dp, height = 120.dp)
+            .size(width = 32.dp, height = 120.dp)
             .clip(shape)
             .background(p.panel)
             .border(1.dp, p.border, shape)
+            .semantics { contentDescription = description }
             .clickable(onClickLabel = description, onClick = onClick),
     ) {
         Text(arrow, color = p.muted, fontSize = 20.sp)
@@ -2762,6 +2863,7 @@ private fun ToolDrawer(
     selected: String?,
     note: String,
     onSelect: (String) -> Unit,
+    compact: Boolean = false,
     onClose: () -> Unit,
 ) {
     // One group open at a time; the one holding the current tool starts open.
@@ -2776,7 +2878,7 @@ private fun ToolDrawer(
       Row(Modifier.height(IntrinsicSize.Min)) {
         // Tab rail: × on top, then Sketch, Solid, Print stacked vertically.
         Column(
-            Modifier.width(62.dp).fillMaxHeight().background(p.selectedFill.copy(alpha = 0.35f)).padding(4.dp),
+            Modifier.width(if (compact) 46.dp else 62.dp).fillMaxHeight().background(p.selectedFill.copy(alpha = 0.35f)).padding(if (compact) 2.dp else 4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -2788,19 +2890,29 @@ private fun ToolDrawer(
                 val on = t == tab
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(8.dp))
+                    modifier = Modifier.fillMaxWidth().height(if (compact) 52.dp else 48.dp).clip(RoundedCornerShape(8.dp))
                         .background(if (on) p.panel else Color.Transparent)
                         .then(if (on) Modifier.border(1.dp, p.accent, RoundedCornerShape(8.dp)) else Modifier)
+                        .semantics { contentDescription = "$t tools" }
                         .clickable { onTab(t) },
                 ) {
-                    Text(t, color = if (on) p.accent else p.muted, fontSize = 12.sp,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                    if (compact) {
+                        // Phones: a symbol with a small name under it.
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(when (t) { "Sketch" -> "✎"; "Solid" -> "◼"; else -> "⎙" }, color = if (on) p.accent else p.muted, fontSize = 18.sp)
+                            Text(t, color = if (on) p.accent else p.muted, fontSize = 9.sp, maxLines = 1)
+                        }
+                    } else {
+                        Text(t, color = if (on) p.accent else p.muted, fontSize = 12.sp,
+                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                    }
                 }
             }
         }
         Box(Modifier.width(1.dp).fillMaxHeight().background(p.border))
         // Scrolls when the list is taller than the screen.
-        Column(Modifier.width(136.dp).verticalScroll(rememberScrollState()).padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.width(if (compact) 116.dp else 136.dp).verticalScroll(rememberScrollState()).padding(if (compact) 4.dp else 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)) {
             groups.forEach { (group, tools) ->
                 val single = tools.size == 1
                 val expanded = open == group && !single
@@ -2839,7 +2951,7 @@ private fun ToolDrawer(
 private fun ToolRow(p: Palette, tool: String, on: Boolean, isSelected: Boolean, indent: Boolean, onClick: () -> Unit) = WithTip(tool) {
     Box(
         contentAlignment = Alignment.CenterStart,
-        modifier = Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(10.dp))
+        modifier = Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp))
             .background(if (isSelected) p.selectedFill else Color.Transparent)
             .clickable(enabled = on, onClick = onClick)
             .padding(start = if (indent) 22.dp else 6.dp),

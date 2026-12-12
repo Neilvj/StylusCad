@@ -253,7 +253,7 @@ private fun Chip(label: String, on: Boolean, colors: SketchColors, enabled: Bool
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = 44.dp)
             .background(if (on) colors.line.copy(alpha = 0.25f) else colors.border.copy(alpha = 0.35f), shape)
             .then(if (on) Modifier.border(1.dp, colors.line, shape) else Modifier)
             .clickable(enabled = enabled, onClick = onClick)
