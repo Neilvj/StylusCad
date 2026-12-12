@@ -1,5 +1,11 @@
 # Stylus CAD patch notes
 
+## 12 Dec 2026 — Splines and rounded corners
+- New: Trim works on splines. The piece between crossings is cut away; the rest keeps its shape through its remaining points.
+- New: Offset works on splines and shapes that include them, open or closed.
+- New: the sketch Fillet tool rounds corners between a line and an arc, not just two lines.
+- Fixed: offset with "Same corners" now keeps rounded corners between a line and an arc at their radius too.
+
 ## 12 Dec 2026 — Patch notes and build numbers
 - New: patch notes. After an update the app shows what's new once; all notes are under ≡ → What's new.
 - New: every build has its own number (≡ → What's new and the error log show it), so builds can be told apart.

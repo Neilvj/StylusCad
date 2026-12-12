@@ -12,6 +12,8 @@ import app.styluscad.sketch.filletCorner
 import app.styluscad.sketch.offset
 import app.styluscad.sketch.openEnds
 import app.styluscad.sketch.profileData
+import app.styluscad.sketch.filletLineArc
+import app.styluscad.sketch.trim
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -173,5 +175,57 @@ class SketchLogicTest {
         val single = Sketch(SketchPlane.XY)
         single.entities += SketchEntity.Line(single.addPoint(0.0, 0.0), single.addPoint(5.0, 0.0))
         assertEquals(0, single.openEnds().size) // a lone line isn't flagged
+    }
+
+    // ---- Spline trim and offset, line-arc corners ----
+
+    @Test fun splineTrimmedByALine() {
+        val s = Sketch(SketchPlane.XY)
+        val pts = listOf(s.addPoint(0.0, 0.0), s.addPoint(5.0, 4.0), s.addPoint(10.0, 0.0), s.addPoint(15.0, 4.0), s.addPoint(20.0, 0.0))
+        val spline = SketchEntity.Spline(pts); s.entities += spline
+        s.entities += SketchEntity.Line(s.addPoint(10.0, -5.0), s.addPoint(10.0, 10.0)) // crosses at the middle fit point
+        assertNull(s.trim(spline, 16.0, 3.0, 1.0)) // cut away the right half
+        val left = s.entities.filterIsInstance<SketchEntity.Spline>()
+        assertEquals(1, left.size)
+        assertEquals(0.0, left[0].points.first().x, 1e-9)
+        assertEquals(10.0, left[0].points.last().x, 1e-3)
+    }
+
+    @Test fun closedSplineOffsetInwards() {
+        val s = Sketch(SketchPlane.XY)
+        val p = listOf(s.addPoint(0.0, 0.0), s.addPoint(20.0, 0.0), s.addPoint(20.0, 20.0), s.addPoint(0.0, 20.0))
+        val spline = SketchEntity.Spline(p + listOf(p[0])); s.entities += spline
+        assertNull(s.offset(spline, -2.0))
+        val made = s.entities.filterIsInstance<SketchEntity.Spline>().last()
+        assert(made !== spline && made.closed)
+        val b = boundsOf(made.sample())
+        val o = boundsOf(spline.sample())
+        assert(b[0] > o[0] + 1 && b[2] < o[2] - 1) { "offset spline should sit inside" }
+    }
+
+    /** A "D": straight bottom, half-circle top, corners rounded with radius 2. */
+    private fun roundedD(): Sketch {
+        val s = Sketch(SketchPlane.XY)
+        val a = s.addPoint(0.0, 0.0); val b = s.addPoint(20.0, 0.0); val c = s.addPoint(10.0, 0.0)
+        s.entities += SketchEntity.Line(a, b)
+        s.entities += SketchEntity.Arc(c, b, a, 10.0) // anticlockwise from (20,0) over the top to (0,0)
+        assertNull(s.filletLineArc(a, 2.0))
+        assertNull(s.filletLineArc(b, 2.0))
+        return s
+    }
+
+    @Test fun lineArcCornerIsRounded() {
+        val s = roundedD()
+        assertEquals(2, s.entities.filterIsInstance<SketchEntity.Arc>().count { kotlin.math.abs(it.radius - 2.0) < 1e-9 })
+        assertEquals(1, s.closedOutlines().size)
+    }
+
+    @Test fun lineArcCornersKeepTheirRadiusInOffset() {
+        val s = roundedD()
+        val before = s.entities.size
+        assertNull(s.offset(s.entities.first { it is SketchEntity.Line }, -1.0, keepCorners = true))
+        val made = s.entities.drop(before).filterIsInstance<SketchEntity.Arc>()
+        assertEquals(2, made.count { kotlin.math.abs(it.radius - 2.0) < 1e-6 })
+        assertEquals(2, s.closedOutlines().size)
     }
 }

@@ -165,7 +165,7 @@ fun SketchToolOptions(controller: SketchController, colors: SketchColors, modifi
         SketchTool.Project -> Hint("Tap an edge, face or corner of a part: it's copied onto the sketch, fixed in place.", colors, modifier.then(panel))
         SketchTool.Fillet -> {
             if (controller.filletTarget == null) {
-                Hint("Tap a corner where two lines meet to round it.", colors, modifier.then(panel))
+                Hint("Tap a corner where two lines, or a line and an arc, meet to round it.", colors, modifier.then(panel))
             } else {
                 var text by remember(controller.filletTarget) { mutableStateOf(app.styluscad.model.LastValues.length("sketch:fillet", "2")) }
                 var fresh by remember(controller.filletTarget) { mutableStateOf(true) }

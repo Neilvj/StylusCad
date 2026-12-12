@@ -736,8 +736,11 @@ class SketchController {
             SketchTool.Project -> projectHandler?.invoke(sx, sy)
             SketchTool.Fillet -> {
                 val p = pickAt(s, sx, sy, cam, wantPoints = true)?.point
-                val corner = p?.takeIf { pt -> s.entities.count { it is SketchEntity.Line && (it.start === pt || it.end === pt) } == 2 }
-                if (corner == null) { message = "Tap a corner where two lines meet."; return }
+                val corner = p?.takeIf { pt ->
+                    val meeting = s.entities.filter { (it is SketchEntity.Line || it is SketchEntity.Arc) && pt in it.ends }
+                    meeting.size == 2 && meeting.any { it is SketchEntity.Line }
+                }
+                if (corner == null) { message = "Tap a corner where two lines, or a line and an arc, meet."; return }
                 filletTarget = corner
                 changed()
             }
@@ -934,14 +937,14 @@ class SketchController {
     fun previewFillet(radius: Double?) {
         val p = filletTarget
         if (p == null || radius == null) { opPreview = null; return }
-        previewWith { c, _, mp -> c.filletCorner(mp(p), radius) }
+        previewWith { c, _, mp -> c.roundCorner(mp(p), radius) }
     }
 
     fun applyFillet(radius: Double) {
         val s = sketch ?: return
         val p = filletTarget ?: return
         val before = s.copy()
-        val error = s.filletCorner(p, radius)
+        val error = s.roundCorner(p, radius)
         settle(s, before, error)
         if (error == null) { filletTarget = null; opPreview = null }
     }
