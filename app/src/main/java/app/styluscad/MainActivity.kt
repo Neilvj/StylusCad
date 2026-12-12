@@ -585,7 +585,6 @@ private fun CadScreen(loadError: String?) {
             openUriRef.value?.invoke(uri)
         }
     }
-    SideEffect { openUriRef.value = { u -> openUri(u) } }
     fun openUri(uri: Uri) {
         if (loadError != null) return
         val name = displayName(context, uri) ?: run { sketcher.message = "That file can't be reached any more."; app.styluscad.model.AppSettings.forgetRecent(uri.toString()); return }
@@ -641,6 +640,7 @@ private fun CadScreen(loadError: String?) {
             }
         }
     }
+    SideEffect { openUriRef.value = { u -> openUri(u) } }
 
     /** STL → editable solid: the result becomes the design's first step, like a STEP import. */
     fun meshToSolid() {
