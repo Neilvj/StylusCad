@@ -152,7 +152,7 @@ import java.io.File
 import kotlinx.coroutines.withContext
 import app.styluscad.*
 
-Composable
+@Composable
 internal fun TopBar(
     p: Palette,
     dark: Boolean,

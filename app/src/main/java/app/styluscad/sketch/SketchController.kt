@@ -1,6 +1,7 @@
 package app.styluscad.sketch
 
 import app.styluscad.tx
+import app.styluscad.shown
 import app.styluscad.R
 import android.view.MotionEvent
 import androidx.compose.runtime.getValue
