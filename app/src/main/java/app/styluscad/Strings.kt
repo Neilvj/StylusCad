@@ -12,6 +12,8 @@ import android.content.Context
 object Strings {
     @Volatile private var context: Context? = null
 
+    fun appContext(): Context? = context
+
     /** Called first thing at start. */
     fun init(context: Context) { this.context = context.applicationContext }
 

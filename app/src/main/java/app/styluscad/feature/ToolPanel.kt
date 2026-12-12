@@ -259,7 +259,7 @@ fun ToolPanel(
 
         val shown = state.shownFields
         if (state.fields.isEmpty() || shown.isEmpty()) {
-            if (error != null) Text(error, color = Color(0xFFFF9F43), fontSize = 13.sp)
+            if (error != null) Text(app.styluscad.engineText(error) ?: error, color = Color(0xFFFF9F43), fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onCancel) { Text(tx(R.string.cancel)) }
                 TextButton(onClick = onOk) { Text(tx(R.string.ok)) }
@@ -276,7 +276,7 @@ fun ToolPanel(
                 }
             }
         }
-        if (error != null) Text(error, color = Color(0xFFFF9F43), fontSize = 13.sp)
+        if (error != null) Text(app.styluscad.engineText(error) ?: error, color = Color(0xFFFF9F43), fontSize = 13.sp)
         Keypad(true, colors, onKey = onKey, onCancel = onCancel, onDone = onOk, doneLabel = "OK")
     }
 }

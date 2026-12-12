@@ -101,7 +101,7 @@ fun ParametersDialog(colors: SketchColors, onDismiss: () -> Unit, onApply: (List
                     }
                 }
                 TextButton(onClick = { rows += ParamRow("", "", true, "") }) { Text(tx(R.string.add_parameter)) }
-                error?.let { Text(it, color = Color(0xFFFF9F43), fontSize = 13.sp) }
+                error?.let { Text(app.styluscad.engineText(it) ?: it, color = Color(0xFFFF9F43), fontSize = 13.sp) }
             }
         },
     )

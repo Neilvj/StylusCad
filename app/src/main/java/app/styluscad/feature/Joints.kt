@@ -107,7 +107,7 @@ fun JointPanel(
             color = if (settings.step == 2) colors.text else colors.muted, fontSize = 13.sp,
         )
         if (settings.step < 3) {
-            if (error != null) Text(error, color = Color(0xFFFF9F43), fontSize = 13.sp)
+            if (error != null) Text(app.styluscad.engineText(error) ?: error, color = Color(0xFFFF9F43), fontSize = 13.sp)
             TextButton(onClick = onCancel) { Text(tx(R.string.cancel), color = colors.line) }
             return@Column
         }
@@ -123,7 +123,7 @@ fun JointPanel(
         Row {
             ValueBox(settings.kind.valueLabel, settings.valueText, true, colors, unit = settings.kind.unit) {}
         }
-        if (error != null) Text(error, color = Color(0xFFFF9F43), fontSize = 13.sp)
+        if (error != null) Text(app.styluscad.engineText(error) ?: error, color = Color(0xFFFF9F43), fontSize = 13.sp)
         Keypad(colors = colors, onKey = onKey, onCancel = onCancel, onDone = onOk, doneLabel = "OK")
     }
 }

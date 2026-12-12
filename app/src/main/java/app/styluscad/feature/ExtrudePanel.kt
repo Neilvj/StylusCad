@@ -138,7 +138,7 @@ fun ExtrudePanel(
                 colors = colors,
             ) { onChange(settings.copy(field = ExtrudeField.Offset, fresh = true)) }
         }
-        if (error != null) Text(error, color = Color(0xFFFF9F43), fontSize = 13.sp)
+        if (error != null) Text(app.styluscad.engineText(error) ?: error, color = Color(0xFFFF9F43), fontSize = 13.sp)
         Keypad(
             allowNegative = true,
             colors = colors, onKey = onKey, onCancel = onCancel, onDone = onOk, doneLabel = "OK",

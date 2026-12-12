@@ -2297,7 +2297,7 @@ private fun CadScreen(loadError: String?) {
                     color = p.panel, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, Color(0xFFFF9F43)),
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = 124.dp),
                 ) {
-                    Text(it, color = p.text, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                    Text(engineText(it) ?: it, color = p.text, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
                 }
             }
 
@@ -2694,7 +2694,7 @@ private fun CadScreen(loadError: String?) {
                 onDismissRequest = { importError = null },
                 confirmButton = { TextButton(onClick = { importError = null }) { Text(tx(R.string.ok)) } },
                 title = { Text(tx(R.string.that_didn_t_work)) },
-                text = { Text(message) },
+                text = { Text(engineText(message) ?: message) },
             )
         }
     }

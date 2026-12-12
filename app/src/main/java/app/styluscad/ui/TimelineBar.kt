@@ -221,7 +221,7 @@ internal fun TimelineBar(
                                 )
                             }
                             DropdownMenu(expanded = menuIndex == i, onDismissRequest = onDismissMenu) {
-                                step.error?.let { DropdownMenuItem(text = { Text(it, color = failed, fontSize = 13.sp) }, onClick = onDismissMenu) }
+                                step.error?.let { DropdownMenuItem(text = { Text(engineText(it) ?: it, color = failed, fontSize = 13.sp) }, onClick = onDismissMenu) }
                                 when {
                                     step is SketchFeature -> DropdownMenuItem(text = { Text(tx(R.string.edit_sketch)) }, onClick = { onEdit(i) })
                                     step.editable -> DropdownMenuItem(text = { Text(tx(R.string.edit_values)) }, onClick = { onEdit(i) })

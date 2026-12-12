@@ -225,7 +225,7 @@ fun PrintPanel(
                 }
             }
         }
-        if (error != null) Text(error, color = Color(0xFFFF9F43), fontSize = 13.sp)
+        if (error != null) Text(app.styluscad.engineText(error) ?: error, color = Color(0xFFFF9F43), fontSize = 13.sp)
         Text(tx(R.string.teeth_per_fin_0_one_every), color = colors.muted, fontSize = 11.sp)
         if (settings.field >= 0) {
             Keypad(true, colors, onKey = onKey, onCancel = { onChange(settings.copy(field = -1)) },
