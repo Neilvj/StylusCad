@@ -1,5 +1,8 @@
 # Stylus CAD patch notes
 
+## 12 Dec 2026 — Settings fix
+- Fixed: changing Text size closed Settings, and Settings then wouldn't open again until the app was restarted. Settings now stays open and shows the new size straight away.
+
 ## 12 Dec 2026 — Bigger text
 - New: Text size in Settings (Small, Normal, Large, Extra large). It works on top of your phone's own font size, so you can make Stylus CAD bigger without changing other apps.
 - Fixed: with large text, the tool drawer, tool panels, sketch options and Parameters now grow to fit their labels (up to the screen width) instead of cutting them off. Buttons get taller when their text wraps.

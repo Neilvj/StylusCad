@@ -1217,6 +1217,16 @@ private fun CadScreen(loadError: String?) {
             Design.parameters.clear(); Design.parameters.addAll(list)
             Design.version++
         }
+        // A new text size changes the screen density, which drops the open dialog window
+        // (Compose rebuilds dialogs on a density change). Close and reopen it a frame later.
+        val textScale = app.styluscad.model.AppSettings.textScale
+        LaunchedEffect(textScale) {
+            if (settingsOpen) {
+                settingsOpen = false
+                androidx.compose.runtime.withFrameNanos { }
+                settingsOpen = true
+            }
+        }
         if (settingsOpen) SettingsDialog(sketchColors, app.styluscad.model.AppSettings.saveLocationLabel(),
             onPickFolder = { pickFolder.launch(null) },
             onResetFolder = { app.styluscad.model.AppSettings.updateFolder(context, null) }) { settingsOpen = false }
