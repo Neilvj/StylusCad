@@ -14,8 +14,10 @@ android {
         applicationId = "app.styluscad"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // Each GitHub build gets its own number, so builds can be told apart and updates install in order.
+        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = build
+        versionName = "0.2.$build"
 
         ndk {
             // Tablets and modern phones only. Add "x86_64" later for the emulator.

@@ -61,6 +61,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.styluscad.feature.PatchNotes
+import app.styluscad.feature.PatchNotesDialog
 import app.styluscad.feature.AddComponentFeature
 import app.styluscad.feature.BrowserPanel
 import app.styluscad.feature.DeleteComponentFeature
@@ -233,6 +235,11 @@ private fun CadScreen(loadError: String?) {
     var showChecks by remember { mutableStateOf(false) }
     // Error log: opens by itself after a crash, or from the ≡ menu.
     var logText by remember { mutableStateOf(CrashLog.pendingReport()?.let { "CRASH" to it }) }
+    // Patch notes: the newest update once after installing a new build; all of them from the menu.
+    val notesContext = LocalContext.current
+    var notes by remember {
+        mutableStateOf(if (PatchNotes.shouldShow(notesContext)) PatchNotes.load(notesContext).take(1).takeIf { it.isNotEmpty() }?.let { it to true } else null)
+    }
     var viewer by remember { mutableStateOf<ModelViewer?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var modelName by remember { mutableStateOf("Untitled") }
@@ -1862,6 +1869,7 @@ private fun CadScreen(loadError: String?) {
                 },
                 onEngineCheck = { menuOpen = false; showChecks = true },
                 onErrorLog = { menuOpen = false; logText = "LOG" to CrashLog.fullLog() },
+                onPatchNotes = { menuOpen = false; notes = PatchNotes.load(context) to false },
                 onExport = { startExport() },
                 onInsert = {
                     menuOpen = false
@@ -2390,6 +2398,7 @@ private fun CadScreen(loadError: String?) {
                 },
             )
         }
+        if (logText == null && restoreOffer == null) notes?.let { (list, fresh) -> PatchNotesDialog(list, fresh) { notes = null } }
         logText?.let { (kind, text) ->
             ErrorLogDialog(crashed = kind == "CRASH", text = text,
                 onClear = { CrashLog.clear(); logText = "LOG" to CrashLog.fullLog() }) { CrashLog.markSeen(); logText = null }
@@ -2479,6 +2488,7 @@ private fun TopBar(
     onTestPart: () -> Unit,
     onEngineCheck: () -> Unit,
     onErrorLog: () -> Unit,
+    onPatchNotes: () -> Unit,
     onExport: () -> Unit,
     onInsert: () -> Unit,
     onSave: () -> Unit,
@@ -2527,6 +2537,7 @@ private fun TopBar(
                     DropdownMenuItem(text = { Text("Settings…") }, onClick = onSettings)
                     DropdownMenuItem(text = { Text("Show test bracket") }, onClick = onTestPart)
                     DropdownMenuItem(text = { Text("Engine check") }, onClick = onEngineCheck)
+                    DropdownMenuItem(text = { Text("What's new") }, onClick = onPatchNotes)
                     DropdownMenuItem(text = { Text("Error log…") }, onClick = onErrorLog)
                 }
             }

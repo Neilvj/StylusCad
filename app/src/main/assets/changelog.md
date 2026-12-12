@@ -1,0 +1,34 @@
+# Stylus CAD patch notes
+
+## 12 Dec 2026 — Patch notes and build numbers
+- New: patch notes. After an update the app shows what's new once; all notes are under ≡ → What's new.
+- New: every build has its own number (≡ → What's new and the error log show it), so builds can be told apart.
+
+## 12 Dec 2026 — Sketching
+- New: Spline tool. Draw a curve in one stroke; a smooth curve is fitted through it. Drag its points to reshape. End on the start to close it. Extrudes as a true curve (smooth in STEP).
+- New: Polygon tool, 3–12 sides, centre to corner. Sides stay equal; sized by its diameter.
+- New snaps: crossings (X), tangent to circles and arcs while drawing a line, perpendicular onto a line (⊥), and along a line's extension past its end (◇).
+- New: loose ends that keep a shape from closing are marked with a red ring.
+- New dimensions: angle between two lines, and point to line distance.
+- Fixed: offset no longer fails when a short edge would disappear; it's left out and its neighbours are joined.
+
+## 11 Dec 2026 — Stability
+- Fixed: the engine could crash if autosave, a preview and a tool ran at the same moment.
+- Fixed: undo could restore the wrong state; it now goes back exactly. Renaming a step can be undone.
+- Fixed: copies of imported geometry piled up in the app's storage; unused ones are now removed.
+- Fixed: changing units, grid, parameters or print settings didn't count as an unsaved change.
+- Fixed: a failed save or export left an empty file behind.
+- New: automatic tests for values, closed shapes and offset run on every build.
+
+## 11 Dec 2026 — Dimensions, saving and settings
+- New: horizontal and vertical distance between two points, lines or circles.
+- New: dimensions drawn drafting-style, with extension lines, arrows, and diameter and radius leaders. Drag the value to move them.
+- New: Export… and Save as… in one window: format, name and place.
+- New: Settings for autosave (off or 1–10 min), save location (Downloads/Stylus CAD by default, any folder or SD card), theme, units (mm, cm, inch) and the pen side button.
+- New: pen side button undoes. A "•" by the design name shows unsaved changes. Timeline steps can be renamed; deleting asks first.
+- New: autosave with restore after a crash; "Save changes?" before New or Open; tools remember their last values; double-tap a line to dimension it; a short vibration on snap; middle and centre snapping.
+- New: error log (≡ → Error log…) with crash reports to copy or share.
+- Fixed: offset keeps rounded corners at their radius (or follows the offset, your choice) and no longer stops past the corner radius.
+- Fixed: Project could break the sketch it was used in; projected edges into an old sketch come in as helper lines.
+- Fixed: settings text was hard to read; dialogs follow the app theme.
+- Changed: one toolbox with Sketch, Solid and Print tabs down its side.
