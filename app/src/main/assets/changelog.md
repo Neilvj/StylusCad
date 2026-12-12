@@ -1,5 +1,9 @@
 # Stylus CAD patch notes
 
+## 12 Dec 2026 — Code health
+- Changed: error messages from the geometry engine now come from the app's text file like all other text, so every message the app shows can be reworded or translated in one place.
+- Changed: the main screen's code is split into clear parts (files, timeline, tools, print, and the screen itself) instead of one very long block. Nothing should look or work differently; this makes later fixes safer and quicker.
+
 ## 12 Dec 2026 — Files: DXF, opening from file managers, STL units
 - New: DXF import. Open a .dxf and its lines, arcs, circles, polylines (with curved segments) and splines go into the open sketch, or a new sketch on XY. Inch, cm and metre drawings are converted to mm.
 - New: DXF export (Export → DXF) of the open sketch, or the newest visible one, in mm. Helper lines go on a CONSTRUCTION layer.
